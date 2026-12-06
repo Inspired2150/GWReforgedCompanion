@@ -1151,8 +1151,21 @@ namespace {
     enum class Job { None, Identify, Salvage };
     enum class Stage { Idle, Prompt, Running };
 
+    // The item with this id in this slot, if it is still there. (Looking it up by id alone can find the record of an
+    // item that has since been used up.)
+    GW::Item* ItemAt(const GW::Constants::Bag bag, const uint32_t slot, const uint32_t item_id)
+    {
+        if (!item_id || bag == GW::Constants::Bag::None) {
+            return nullptr;
+        }
+        const auto item = GW::Items::GetItemBySlot(GW::Items::GetBag(bag), slot + 1);
+        return item && item->item_id == item_id ? item : nullptr;
+    }
+
     struct Candidate {
         uint32_t item_id = 0;
+        GW::Constants::Bag bag = GW::Constants::Bag::None;
+        uint32_t slot = 0;
         ImU32 color = 0;
         bool proceed = true;
         EncString name;
@@ -1167,6 +1180,8 @@ namespace {
         size_t next = 0;
         size_t finished = 0;
         uint32_t current_id = 0;
+        GW::Constants::Bag current_bag = GW::Constants::Bag::None;
+        uint32_t current_slot = 0;
         uint16_t current_quantity = 0;
         clock_t started = 0;
         clock_t last_action = 0;    // when the game was last asked to do something
@@ -1261,6 +1276,8 @@ namespace {
                 }
                 auto candidate = std::make_unique<Candidate>();
                 candidate->item_id = item->item_id;
+                candidate->bag = bag_id;
+                candidate->slot = item->slot;
                 candidate->color = RarityColor(item);
                 candidate->name.reset(item->complete_name_enc ? item->complete_name_enc : item->name_enc);
                 batch.items.push_back(std::move(candidate));
@@ -1304,7 +1321,7 @@ namespace {
             return;
         }
         if (batch.current_id) {
-            const auto current = GW::Items::GetItemById(batch.current_id);
+            const auto current = ItemAt(batch.current_bag, batch.current_slot, batch.current_id);
             if (batch.job == Job::Identify) {
                 if (current && !IsIdentified(current)) {
                     if (clock() - batch.started > 5 * CLOCKS_PER_SEC) {
@@ -1407,7 +1424,8 @@ namespace {
             StopBatch("Stopped: the kit is used up");
             return;
         }
-        const auto item = GW::Items::GetItemById(batch.items[batch.next]->item_id);
+        const auto& candidate = *batch.items[batch.next];
+        const auto item = ItemAt(candidate.bag, candidate.slot, candidate.item_id);
         batch.next++;
         if (!item) {
             return;
@@ -1432,6 +1450,8 @@ namespace {
             batch.baseline = VisibleFrames();
         }
         batch.current_id = item->item_id;
+        batch.current_bag = candidate.bag;
+        batch.current_slot = candidate.slot;
         batch.started = clock();
         batch.last_action = clock();
         batch.last_materials = 0;
