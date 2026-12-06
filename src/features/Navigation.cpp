@@ -307,6 +307,13 @@ namespace {
         }
 
         const auto index = detailed_world.index;
+        if (index + 1 >= detailed_world.path.size() && WorldMap::IsPoint(detailed_world.path[index]) && detailed_world.path[index] != GW::Map::GetMapID()) {
+            // the last zone is a town: the world map shows it as its icon, which the line already reaches
+            detailed_world.index++;
+            detailed_world.building = false;
+            detailed_world.ready = true;
+            return;
+        }
         GW::Vec2f exit{};
         GW::Vec2f next_entry{};
         if (index + 1 < detailed_world.path.size()) {

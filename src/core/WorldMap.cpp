@@ -278,9 +278,31 @@ bool WorldMap::MarkerPosition(const GW::Constants::MapID map_id, GW::Vec2f& worl
     return false;
 }
 
+bool WorldMap::IsPoint(const GW::Constants::MapID map_id)
+{
+    const auto area = GW::Map::GetMapInfo(map_id);
+    if (!area) {
+        return false;
+    }
+    switch (area->type) {
+        case GW::RegionType::Outpost:
+        case GW::RegionType::City:
+        case GW::RegionType::MissionOutpost:
+        case GW::RegionType::Marketplace:
+        case GW::RegionType::GuildHall:
+        case GW::RegionType::HeroBattleOutpost:
+            return true;
+        default:
+            return false;
+    }
+}
+
 bool WorldMap::PositionOnWorldMap(const GW::Constants::MapID map_id, const GW::Vec2f& game, GW::Vec2f& world, bool& exact)
 {
     exact = false;
+    if (IsPoint(map_id) && map_id != GW::Map::GetMapID()) {
+        return MarkerPosition(map_id, world);
+    }
     if (map_id == GW::Map::GetMapID()) {
         exact = GameToWorld(map_id, game, world);
         if (exact) {

@@ -39,6 +39,10 @@ namespace WorldMap {
     // The icon position the game itself uses for a marker on this map.
     bool MarkerPosition(GW::Constants::MapID map_id, GW::Vec2f& world);
 
+    // Towns and outposts are a single point on the world map: their own coordinates do not line up with the surrounding
+    // land, so nothing inside them can be placed on it, only the town's icon.
+    bool IsPoint(GW::Constants::MapID map_id);
+
     // Where a position in a map's own coordinates (a quest marker, say) sits on the world map. `exact` is false when the
     // position could not be trusted and the map's icon is used instead.
     bool PositionOnWorldMap(GW::Constants::MapID map_id, const GW::Vec2f& game, GW::Vec2f& world, bool& exact);
