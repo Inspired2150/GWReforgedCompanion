@@ -1159,7 +1159,8 @@ namespace {
         clock_t last_materials = 0; // when the materials were last chosen in the salvage window
         clock_t last_click = 0;     // when the warning was last clicked through
         bool seen_session = false;  // the salvage window has opened for the current item
-        int retries = 0;            // how many times the current salvage was asked for again
+        bool probed = false;        // what the game put on screen has been logged
+        std::set<uint32_t> baseline; // the frames showing when the salvage was requested
         std::string message;
         clock_t message_until = 0;
     };
@@ -1331,10 +1332,23 @@ namespace {
                         }
                     }
                 }
-                if (!info && !changed && !batch.seen_session && clock() - batch.last_action > CLOCKS_PER_SEC * 3 / 2 * (batch.retries + 1) && batch.retries < 2) {
-                    batch.retries++;
-                    const auto again = GW::Items::SalvageStart(batch.kit_id, batch.current_id);
-                    Log::Log("items: nothing happened, asked to salvage item %u again (attempt %d, returned %d)", batch.current_id, batch.retries + 1, again ? 1 : 0);
+                // what appeared on screen once the request had had time to be handled, for working out what the game wants
+                if (!batch.probed && !batch.seen_session && clock() - batch.last_action > CLOCKS_PER_SEC * 6 / 5) {
+                    batch.probed = true;
+                    const auto root = GW::UI::GetRootFrame();
+                    for (const auto id : VisibleFrames()) {
+                        if (batch.baseline.contains(id)) {
+                            continue;
+                        }
+                        const auto frame = GW::UI::GetFrameById(id);
+                        if (!frame) {
+                            continue;
+                        }
+                        const auto top_left = frame->position.GetContentTopLeft(root);
+                        const auto bottom_right = frame->position.GetContentBottomRight(root);
+                        const auto* parent = frame->relation.parent ? frame->relation.GetParent() : nullptr;
+                        Log::Log("items: after the salvage request a frame appeared: %u parent=%u offset=0x%X template=%u rect=%.0f,%.0f-%.0f,%.0f", id, parent ? parent->frame_id : 0u, frame->child_offset_id, frame->template_type, top_left.x, top_left.y, bottom_right.x, bottom_right.y);
+                    }
                 }
                 const bool complete = !info && (changed || (batch.seen_session && batch.last_materials && clock() - batch.last_materials > CLOCKS_PER_SEC / 2));
                 if (!complete) {
@@ -1390,7 +1404,8 @@ namespace {
             const auto started = GW::Items::SalvageStart(batch.kit_id, item->item_id);
             Log::Log("items: SalvageStart returned %d", started ? 1 : 0);
             batch.current_quantity = item->quantity;
-            batch.retries = 0;
+            batch.probed = false;
+            batch.baseline = VisibleFrames();
         }
         batch.current_id = item->item_id;
         batch.started = clock();
