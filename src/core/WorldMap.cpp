@@ -119,6 +119,36 @@ void WorldMap::Init()
         Log::Log("world map: could not read the portal connections");
         return;
     }
+    // A town and the explorable area around it share one set of coordinates (the portal between them has the same position
+    // on both sides). Some portals of that area are filed under the town in the data, though their positions are the
+    // area's: Arbor Bay's entrance to the Shards of Orr is filed under Vlox's Falls. Those are moved to the area, so a
+    // route to the dungeon starts at the entrance where it is, not in the town.
+    std::unordered_map<uint32_t, uint32_t> twin;
+    for (const auto& entry : document.connections) {
+        if (entry.from_x != entry.to_x || entry.from_y != entry.to_y) {
+            continue;
+        }
+        const auto from_town = IsPoint(static_cast<GW::Constants::MapID>(entry.from_map));
+        const auto to_town = IsPoint(static_cast<GW::Constants::MapID>(entry.to_map));
+        if (from_town != to_town) {
+            twin[from_town ? entry.from_map : entry.to_map] = from_town ? entry.to_map : entry.from_map;
+        }
+    }
+    Log::Log("world map: %zu towns share their coordinates with the area around them", twin.size());
+    for (auto& entry : document.connections) {
+        const auto from = twin.find(entry.from_map);
+        const auto to = twin.find(entry.to_map);
+        const bool link = (from != twin.end() && from->second == entry.to_map) || (to != twin.end() && to->second == entry.from_map);
+        if (link) {
+            continue;
+        }
+        if (from != twin.end()) {
+            entry.from_map = from->second;
+        }
+        if (to != twin.end()) {
+            entry.to_map = to->second;
+        }
+    }
     connections.reserve(document.connections.size());
     for (const auto& entry : document.connections) {
         Connection connection;

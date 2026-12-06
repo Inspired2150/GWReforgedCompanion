@@ -223,7 +223,7 @@ void ExperienceBar::Draw(IDirect3DDevice9*)
     DrawBar(draw_list, left_tab, display.x - right_tab, top, bottom, scale, progress.fraction);
 
     // left: the diamond, then the skill points
-    const auto centre_y = bottom - band * 0.5f - 1.f * scale;
+    const auto centre_y = bottom - tab_height * 0.47f;
     {
         const auto content = diamond_width + gap + left_extent.x;
         const auto x = (left_tab - content) / 2.f;
