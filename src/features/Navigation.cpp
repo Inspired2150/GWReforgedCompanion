@@ -931,7 +931,9 @@ void Navigation::Draw(IDirect3DDevice9*)
                 stub(to, from, segment_maps[i], false);
             }
         }
-        else {
+        else if (path.size() >= 2) {
+            // a rough line while the zones on the way are still loading (on this zone's own route the proper path is
+            // drawn below, so there is nothing rough to draw)
             for (size_t i = 0; i + 1 < path.size(); i++) {
                 GW::Vec2f from{}, to{};
                 if (!PortalLine(path[i], path[i + 1], from, to)) {

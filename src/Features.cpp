@@ -3,6 +3,7 @@
 #include "core/Feature.h"
 #include "features/DamageMeter.h"
 #include "features/ExperienceBar.h"
+#include "features/ItemTools.h"
 #include "features/Minimap.h"
 #include "features/MissionMap.h"
 #include "features/Navigation.h"
@@ -23,6 +24,7 @@ namespace {
             Features::Add(&Navigation::Instance());
             Features::Add(&NavigationTrail::Instance());
             Features::Add(&Minimap::Instance());
+            Features::Add(&ItemTools::Instance());
             Features::Add(&MissionMap::Instance());
             Features::Add(&CompanionWindow::Instance());
         }
