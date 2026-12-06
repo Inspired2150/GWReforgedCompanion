@@ -147,8 +147,12 @@ namespace {
             const auto line = std::max(1.f, std::round(scale));
             if (const auto art = Textures::FromAsset("gw2/xp_fill.png"); art && *art) {
                 // the bar's own gold texture, repeated along the bar at the height of the bar
+                // (one tile at a time: the texture is not set to repeat)
                 const auto tile = (inner_max.y - inner_min.y) * 276.f / 11.f;
-                draw_list->AddImage(*art, inner_min, {fill_right, inner_max.y}, {0.f, 0.f}, {(fill_right - inner_min.x) / tile, 1.f}, gold);
+                for (auto x = inner_min.x; x < fill_right; x += tile) {
+                    const auto end = std::min(x + tile, fill_right);
+                    draw_list->AddImage(*art, {x, inner_min.y}, {end, inner_max.y}, {0.f, 0.f}, {(end - x) / tile, 1.f}, gold);
+                }
             }
             else {
                 const ImU32 plain = IM_COL32(208, 150, 0, 255);
