@@ -529,6 +529,18 @@ namespace {
         }
     }
 
+
+    GW::HookEntry kit_hook_entry;
+    void OnKitMessage(GW::HookStatus*, const GW::UI::UIMessage message, void* wparam, void*)
+    {
+        if (!wparam) {
+            Log::Log("items: game message 0x%X", static_cast<unsigned>(message));
+            return;
+        }
+        const auto words = static_cast<const uint32_t*>(wparam);
+        Log::Log("items: game message 0x%X (%u, %u)", static_cast<unsigned>(message), words[0], words[1]);
+    }
+
     // ---- the item description hook ----
 
     using GetItemDescriptionFn = void(__cdecl*)(uint32_t item_id, uint32_t flags, uint32_t quantity, uint32_t unknown, wchar_t** out_name, wchar_t** out_description);
@@ -1147,6 +1159,7 @@ namespace {
         clock_t last_materials = 0; // when the materials were last chosen in the salvage window
         clock_t last_click = 0;     // when the warning was last clicked through
         bool seen_session = false;  // the salvage window has opened for the current item
+        int retries = 0;            // how many times the current salvage was asked for again
         std::string message;
         clock_t message_until = 0;
     };
@@ -1318,6 +1331,11 @@ namespace {
                         }
                     }
                 }
+                if (!info && !changed && !batch.seen_session && clock() - batch.last_action > CLOCKS_PER_SEC * 3 / 2 * (batch.retries + 1) && batch.retries < 2) {
+                    batch.retries++;
+                    const auto again = GW::Items::SalvageStart(batch.kit_id, batch.current_id);
+                    Log::Log("items: nothing happened, asked to salvage item %u again (attempt %d, returned %d)", batch.current_id, batch.retries + 1, again ? 1 : 0);
+                }
                 const bool complete = !info && (changed || (batch.seen_session && batch.last_materials && clock() - batch.last_materials > CLOCKS_PER_SEC / 2));
                 if (!complete) {
                     if (clock() - batch.started > 6 * CLOCKS_PER_SEC) {
@@ -1369,8 +1387,10 @@ namespace {
                 return;
             }
             Log::Log("items: salvage item %u (model %u, type %u) with kit %u", item->item_id, item->model_id, static_cast<unsigned>(item->type), batch.kit_id);
-            GW::Items::SalvageStart(batch.kit_id, item->item_id);
+            const auto started = GW::Items::SalvageStart(batch.kit_id, item->item_id);
+            Log::Log("items: SalvageStart returned %d", started ? 1 : 0);
             batch.current_quantity = item->quantity;
+            batch.retries = 0;
         }
         batch.current_id = item->item_id;
         batch.started = clock();
@@ -1742,6 +1762,9 @@ void ItemTools::Init()
     Settings::Register("Items", &options);
     CompanionWindow::RegisterPage("Items", ICON_FA_BOX_OPEN, "Right-click menu and tooltip extras for items", [this] { DrawPage(); }, 30.f);
 
+    for (const auto message : {GW::UI::UIMessage::kPreStartSalvage, GW::UI::UIMessage::kSalvageItem, GW::UI::UIMessage::kIdentifyItem}) {
+        GW::UI::RegisterUIMessageCallback(&kit_hook_entry, message, OnKitMessage);
+    }
     description_function = reinterpret_cast<GetItemDescriptionFn>(GW::Scanner::ToFunctionStart(GW::Scanner::Find("\x25\xfd\x00\x00\x00\x3c\xfd", "xxxxxxx")));
     if (description_function) {
         GW::Hook::CreateHook(reinterpret_cast<void**>(&description_function), OnGetItemDescription, reinterpret_cast<void**>(&description_original));
@@ -1754,6 +1777,7 @@ void ItemTools::Init()
 
 void ItemTools::Shutdown()
 {
+    GW::UI::RemoveUIMessageCallback(&kit_hook_entry);
     if (description_function) {
         GW::Hook::RemoveHook(description_function);
         description_function = nullptr;
