@@ -1454,6 +1454,64 @@ namespace {
         ImGui::PopStyleColor(kPanelColors);
     }
 
+
+    // Text the game shows while a salvage is going on (an error, a chat line, an on-screen message), decoded and logged
+    struct CapturedText {
+        std::string label;
+        std::unique_ptr<EncString> text;
+        clock_t at;
+    };
+    std::vector<CapturedText> captured_texts;
+
+    void CaptureText(const char* label, const wchar_t* encoded)
+    {
+        if (!encoded || !*encoded || captured_texts.size() > 24) {
+            return;
+        }
+        captured_texts.push_back({label, std::make_unique<EncString>(encoded), clock()});
+    }
+
+    void FlushCapturedTexts()
+    {
+        for (auto it = captured_texts.begin(); it != captured_texts.end();) {
+            const auto& text = it->text->wstring();
+            if (!text.empty()) {
+                std::string narrow;
+                for (const auto c : text) {
+                    narrow += c < 128 ? static_cast<char>(c) : '?';
+                }
+                Log::Log("items: the game said (%s): %s", it->label.c_str(), narrow.c_str());
+                it = captured_texts.erase(it);
+            }
+            else if (clock() - it->at > 4 * CLOCKS_PER_SEC) {
+                it = captured_texts.erase(it);
+            }
+            else {
+                ++it;
+            }
+        }
+    }
+
+    void OnGameText(GW::HookStatus*, const GW::UI::UIMessage message, void* wparam, void*)
+    {
+        if (!wparam || batch.job != Job::Salvage || batch.stage != Stage::Running) {
+            return;
+        }
+        switch (message) {
+            case GW::UI::UIMessage::kErrorMessage:
+                CaptureText("error", reinterpret_cast<wchar_t**>(wparam)[1]);
+                break;
+            case GW::UI::UIMessage::kWriteToChatLog:
+                CaptureText("chat", static_cast<GW::UI::UIPacket::kWriteToChatLog*>(wparam)->message);
+                break;
+            case GW::UI::UIMessage::kOnScreenMessage:
+                CaptureText("on screen", *static_cast<wchar_t**>(wparam));
+                break;
+            default:
+                break;
+        }
+    }
+
     // ---- the right-click menu ----
 
     struct MenuItem {
@@ -1785,6 +1843,9 @@ void ItemTools::Init()
     for (const auto message : {GW::UI::UIMessage::kPreStartSalvage, GW::UI::UIMessage::kSalvageItem, GW::UI::UIMessage::kIdentifyItem}) {
         GW::UI::RegisterUIMessageCallback(&kit_hook_entry, message, OnKitMessage);
     }
+    for (const auto message : {GW::UI::UIMessage::kErrorMessage, GW::UI::UIMessage::kWriteToChatLog, GW::UI::UIMessage::kOnScreenMessage}) {
+        GW::UI::RegisterUIMessageCallback(&kit_hook_entry, message, OnGameText);
+    }
     description_function = reinterpret_cast<GetItemDescriptionFn>(GW::Scanner::ToFunctionStart(GW::Scanner::Find("\x25\xfd\x00\x00\x00\x3c\xfd", "xxxxxxx")));
     if (description_function) {
         GW::Hook::CreateHook(reinterpret_cast<void**>(&description_function), OnGetItemDescription, reinterpret_cast<void**>(&description_original));
@@ -1812,6 +1873,7 @@ void ItemTools::Update(float)
     CaptureTooltips();
     StepBatch();
     StepMoves();
+    FlushCapturedTexts();
     if (options.show_prices) {
         Prices::Update();
         if (Prices::TakeChanged()) {
