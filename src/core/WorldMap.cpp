@@ -62,6 +62,21 @@ namespace {
 namespace {
     constexpr float GWINCHES_PER_WORLD_MAP_UNIT = 96.f;
 
+    PortalJson pending_document;
+    bool has_pending = false;
+    bool built = false;
+
+    // Whether the game's map information can be read yet. Asked without C++ objects so a bad read is caught.
+    bool InfoReady()
+    {
+        __try {
+            return GW::Map::GetMapInfo(GW::Constants::MapID::Lions_Arch_outpost) != nullptr;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            return false;
+        }
+    }
+
     struct Bounds {
         ImVec2 min{};
         ImVec2 max{};
@@ -119,6 +134,19 @@ void WorldMap::Init()
         Log::Log("world map: could not read the portal connections");
         return;
     }
+    pending_document = std::move(document);
+    has_pending = true;
+}
+
+
+// Builds the connections once the game's map information can be read (it cannot yet when the companion starts)
+void WorldMap::Build()
+{
+    if (built || !has_pending || !InfoReady()) {
+        return;
+    }
+    built = true;
+    auto& document = pending_document;
     // A town and the explorable area around it share one set of coordinates (the portal between them has the same position
     // on both sides). Some portals of that area are filed under the town in the data, though their positions are the
     // area's: Arbor Bay's entrance to the Shards of Orr is filed under Vlox's Falls. Those are moved to the area, so a
@@ -183,11 +211,13 @@ void WorldMap::Init()
 
 const std::vector<WorldMap::Connection>& WorldMap::Connections()
 {
+    Build();
     return connections;
 }
 
 bool WorldMap::Anchor(const GW::Constants::MapID map_id, GW::Vec2f& anchor)
 {
+    Build();
     const auto found = anchors.find(static_cast<uint32_t>(map_id));
     if (found != anchors.end()) {
         anchor = found->second;
@@ -260,6 +290,7 @@ bool WorldMap::MapAt(const GW::Vec2f& world, const GW::Continent continent, GW::
 
 bool WorldMap::NearestMap(const GW::Vec2f& world, const GW::Continent continent, GW::Constants::MapID& map_id)
 {
+    Build();
     float best_distance = FLT_MAX;
     float best_area = FLT_MAX;
     bool found = false;
@@ -371,6 +402,7 @@ bool WorldMap::SameContinent(const GW::Constants::MapID a, const GW::Constants::
 
 std::vector<GW::Constants::MapID> WorldMap::FindMapPath(const GW::Constants::MapID from, const GW::Constants::MapID to)
 {
+    Build();
     std::vector<GW::Constants::MapID> path;
     if (from == to) {
         path.push_back(from);
@@ -425,6 +457,7 @@ std::vector<GW::Constants::MapID> WorldMap::FindMapPath(const GW::Constants::Map
 
 bool WorldMap::PortalPositions(const GW::Constants::MapID from, const GW::Constants::MapID to, std::vector<GW::Vec2f>& positions)
 {
+    Build();
     positions.clear();
     for (const auto& connection : connections) {
         if (connection.from == from && connection.to == to) {

@@ -22,6 +22,8 @@ namespace WorldMap {
 
     // Loads the portal connections. Call once after Paths are ready.
     void Init();
+    // Builds the connections as soon as the game's map information can be read; the accessors below call it themselves.
+    void Build();
 
     const std::vector<Connection>& Connections();
 
