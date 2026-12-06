@@ -6,6 +6,7 @@
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/GameEntities/Item.h>
 #include <GWCA/GameEntities/Quest.h>
+#include <GWCA/Context/WorldContext.h>
 #include <GWCA/Managers/GameThreadMgr.h>
 #include <GWCA/Managers/ItemMgr.h>
 #include <GWCA/Managers/MemoryMgr.h>
@@ -1257,7 +1258,8 @@ namespace {
             return;
         }
         if (job == Job::Salvage) {
-            batch.stage = Stage::Prompt; // taking things apart cannot be undone, so it asks first
+            GW::Items::SalvageSessionCancel(); // as Toolbox does: no session left over from before
+            batch.stage = Stage::Prompt;       // taking things apart cannot be undone, so it asks first
             open_batch_prompt = true;
         }
         else {
@@ -1400,7 +1402,8 @@ namespace {
             if (!item->bag || !item->bag->IsInventoryBag()) {
                 return;
             }
-            Log::Log("items: salvage item %u (model %u, type %u) with kit %u", item->item_id, item->model_id, static_cast<unsigned>(item->type), batch.kit_id);
+            const auto world = GW::GetWorldContext();
+            Log::Log("items: salvage item %u (model %u, type %u, interaction 0x%X, value %u) with kit %u (kind %u, uses mods %u), session id %u, session info %p", item->item_id, item->model_id, static_cast<unsigned>(item->type), item->interaction, item->value, batch.kit_id, KitKind(kit), kit->mod_struct_size, world ? world->salvage_session_id : 0u, static_cast<const void*>(GW::Items::GetSalvageSessionInfo()));
             const auto started = GW::Items::SalvageStart(batch.kit_id, item->item_id);
             Log::Log("items: SalvageStart returned %d", started ? 1 : 0);
             batch.current_quantity = item->quantity;
@@ -1727,6 +1730,8 @@ namespace {
             const auto width = (360.f * GwUi::Scale() - 6.f) / 2.f;
             ImGui::BeginDisabled(chosen == 0);
             if (ImGui::Button(ICON_FA_CHECK "  Salvage", {width, 0.f})) {
+                cancel_salvage_session = true;
+                batch.last_action = clock() + CLOCKS_PER_SEC / 2; // gives the cancel time to be handled first
                 batch.stage = Stage::Running;
                 ImGui::CloseCurrentPopup();
             }
