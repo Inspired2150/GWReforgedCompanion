@@ -1,0 +1,1465 @@
+#include "../core/Common.h"
+
+#include <fstream>
+#include <windowsx.h>
+
+#include <GWCA/Constants/Constants.h>
+#include <GWCA/Context/GameplayContext.h>
+#include <GWCA/Context/MapContext.h>
+#include <GWCA/GameEntities/Agent.h>
+#include <GWCA/GameEntities/Map.h>
+#include <GWCA/GameEntities/NPC.h>
+#include <GWCA/GameEntities/Pathing.h>
+#include <GWCA/GameEntities/Quest.h>
+#include <GWCA/Managers/AgentMgr.h>
+#include <GWCA/Managers/GameThreadMgr.h>
+#include <GWCA/Managers/MapMgr.h>
+#include <GWCA/Managers/QuestMgr.h>
+#include <GWCA/Managers/UIMgr.h>
+
+#include <glaze/glaze.hpp>
+
+#include "../core/EncString.h"
+#include "../core/GameData.h"
+#include "../core/Input.h"
+#include "../core/MarkerLibrary.h"
+#include "../core/Paths.h"
+#include "../core/Settings.h"
+#include "../core/Textures.h"
+#include "../ui/CompanionWindow.h"
+#include "../ui/GwUi.h"
+#include "MissionMap.h"
+#include "Navigation.h"
+#include "WorldMapConstants.h"
+
+// These are serialised with glaze, which cannot reflect types with internal linkage.
+struct MissionMapPortalEntry {
+    uint32_t from_map = 0;
+    uint32_t to_map = 0;
+    float from_x = 0.f, from_y = 0.f, from_wm_x = 0.f, from_wm_y = 0.f;
+    float to_x = 0.f, to_y = 0.f, to_wm_x = 0.f, to_wm_y = 0.f;
+    int from_type = 0, to_type = 0;
+    bool one_way = false;
+    bool no_draw = false;
+};
+
+struct MissionMapPortalDocument {
+    std::vector<MissionMapPortalEntry> connections;
+};
+
+struct MissionMapPointRecord {
+    uint32_t map = 0;
+    float x = 0.f;
+    float y = 0.f;
+    int kind = 0;
+    std::string name;
+};
+
+struct MissionMapRememberedDocument {
+    std::vector<MissionMapPointRecord> places;
+};
+
+struct ToolboxMissionMapSettings {
+    std::optional<bool> show_walkable_terrain;
+    std::optional<bool> info_exits;
+    std::optional<bool> info_dungeon_entrances;
+    std::optional<bool> info_levels;
+    std::optional<bool> info_elite_bosses;
+    std::optional<bool> info_chests_and_shrines;
+    std::optional<bool> info_npcs;
+    std::optional<bool> info_mobs;
+    std::optional<std::string> terrain_outside_color;
+    std::optional<std::string> terrain_edge_color;
+    std::optional<std::string> terrain_glow_color;
+    std::optional<std::string> terrain_shade_color;
+    std::optional<std::string> terrain_border_color;
+};
+
+namespace {
+    MissionMap::Options options;
+
+    // The world map is 96 gwinches per unit, and its Y axis points down while the game's points up.
+    constexpr float GWINCHES_PER_WORLD_MAP_UNIT = 96.f;
+
+    constexpr float SAME_PLACE = 2500.f;
+    constexpr clock_t SCAN_INTERVAL_MS = 500;
+    constexpr clock_t SAVE_INTERVAL_MS = 10000;
+    constexpr float ICON_SCALE = 1.15f;
+
+    constexpr ImU32 PIN_COLOR = IM_COL32(95, 235, 95, 255);
+    constexpr ImU32 MOB_COLOR = IM_COL32(225, 75, 68, 240);
+    constexpr ImU32 EXIT_COLOR = IM_COL32(110, 200, 190, 255);
+    constexpr ImU32 DUNGEON_COLOR = IM_COL32(180, 140, 230, 255);
+    constexpr ImU32 BOSS_COLOR = IM_COL32(230, 190, 90, 255);
+    constexpr ImU32 CHEST_COLOR = IM_COL32(220, 180, 100, 255);
+    constexpr ImU32 OPENED_CHEST_COLOR = IM_COL32(110, 110, 110, 230);
+    constexpr ImU32 UNCONFIRMED_COLOR = IM_COL32(165, 170, 175, 170);
+    constexpr ImU32 SHRINE_COLOR = IM_COL32(170, 210, 240, 255);
+    constexpr ImU32 NPC_COLOR = IM_COL32(150, 210, 140, 230);
+    constexpr ImU32 UPPER_LEVEL_FILL = IM_COL32(235, 200, 140, 28);
+    constexpr ImU32 STAIR_COLOR = IM_COL32(240, 225, 195, 200);
+
+    enum class PointKind : uint8_t { Chest, Shrine, Npc };
+
+    struct Point {
+        GW::Vec2f game{};
+        std::wstring encoded;
+        std::string name;
+        PointKind kind = PointKind::Npc;
+        bool seen = false;
+    };
+
+    struct Marker {
+        GW::Vec2f world{};
+        GW::Constants::MapID destination = GW::Constants::MapID::None;
+        bool dungeon = false;
+        bool via_npc = false;
+    };
+
+    struct LevelQuad {
+        std::array<GW::Vec2f, 4> corners{};
+    };
+
+    struct Stair {
+        GW::Vec2f game{};
+    };
+
+    struct View {
+        ImVec2 top_left{};
+        ImVec2 bottom_right{};
+        ImVec2 centre{};
+        float scale_x = 1.f;
+        float scale_y = 1.f;
+        float zoom = 1.f;
+        GW::Vec2f pan{};
+        GW::Vec2f anchor_world{};
+        GW::Vec2f anchor_game{};
+        GW::Vec2f map_world_anchor{};
+        bool map_world_anchor_valid = false;
+        bool valid = false;
+
+        [[nodiscard]] GW::Vec2f GameToWorld(const GW::Vec2f& game) const
+        {
+            if (map_world_anchor_valid) {
+                return {
+                    game.x / GWINCHES_PER_WORLD_MAP_UNIT + map_world_anchor.x,
+                    -game.y / GWINCHES_PER_WORLD_MAP_UNIT + map_world_anchor.y,
+                };
+            }
+            return {
+                anchor_world.x + (game.x - anchor_game.x) / GWINCHES_PER_WORLD_MAP_UNIT,
+                anchor_world.y - (game.y - anchor_game.y) / GWINCHES_PER_WORLD_MAP_UNIT,
+            };
+        }
+
+        [[nodiscard]] GW::Vec2f WorldToGame(const GW::Vec2f& world) const
+        {
+            if (map_world_anchor_valid) {
+                return {
+                    (world.x - map_world_anchor.x) * GWINCHES_PER_WORLD_MAP_UNIT,
+                    -(world.y - map_world_anchor.y) * GWINCHES_PER_WORLD_MAP_UNIT,
+                };
+            }
+            return {
+                anchor_game.x + (world.x - anchor_world.x) * GWINCHES_PER_WORLD_MAP_UNIT,
+                anchor_game.y - (world.y - anchor_world.y) * GWINCHES_PER_WORLD_MAP_UNIT,
+            };
+        }
+
+        [[nodiscard]] ImVec2 WorldToScreen(const GW::Vec2f& world) const
+        {
+            return {
+                centre.x + (world.x - pan.x) * scale_x * zoom,
+                centre.y + (world.y - pan.y) * scale_y * zoom,
+            };
+        }
+
+        [[nodiscard]] ImVec2 GameToScreen(const GW::Vec2f& game) const
+        {
+            return WorldToScreen(GameToWorld(game));
+        }
+
+        [[nodiscard]] bool Contains(const ImVec2& point) const
+        {
+            return point.x >= top_left.x && point.x <= bottom_right.x && point.y >= top_left.y && point.y <= bottom_right.y;
+        }
+    };
+
+    std::vector<MissionMapPortalEntry> portals;
+    std::vector<Marker> markers;
+    std::vector<LevelQuad> upper_level;
+    std::vector<Stair> stairs;
+    std::vector<Point> points;
+    std::map<uint32_t, std::vector<MissionMapPointRecord>> remembered;
+
+    std::map<std::wstring, std::unique_ptr<EncString>> names;
+    std::vector<std::wstring> decoded_order;
+
+    View last_view{};
+    ImVec2 mission_menu_game{};
+    bool left_pressing = false;
+    bool left_dragged = false;
+    ImVec2 left_start{};
+
+    GW::Constants::MapID cached_map = GW::Constants::MapID::None;
+    clock_t map_cached_at = 0;
+    clock_t last_scan = 0;
+    clock_t last_save = 0;
+    bool remembered_loaded = false;
+    bool points_changed = false;
+    std::string tooltip;
+
+    struct TerrainGeometry {
+        IDirect3DTexture9** texture = nullptr;
+        GW::Vec2f min{};
+        GW::Vec2f max{};
+        bool valid = false;
+    };
+
+    TerrainGeometry terrain;
+    IDirect3DTexture9** terrain_texture = nullptr;
+    GW::Constants::MapID terrain_map = GW::Constants::MapID::None;
+
+    void LoadPortals()
+    {
+        portals.clear();
+        std::ifstream file(Paths::Assets() / L"mission_map" / L"portal_connections.json", std::ios::binary);
+        if (!file) {
+            Log::Log("mission map: portal connections not found");
+            return;
+        }
+        const std::string buffer{std::istreambuf_iterator(file), {}};
+        MissionMapPortalDocument document;
+        if (glz::read<glz::opts{.error_on_unknown_keys = false}>(document, buffer)) {
+            Log::Log("mission map: could not read the portal connections");
+            return;
+        }
+        portals = std::move(document.connections);
+        Log::Log("mission map: %zu portal connections", portals.size());
+    }
+
+    // A portal connection carries both the game position and the world-map position of the same spot, which is exactly
+    // the anchor that turns game coordinates into world-map coordinates for this map.
+    bool MapWorldAnchor(const GW::Constants::MapID map_id, GW::Vec2f& anchor)
+    {
+        const auto id = static_cast<uint32_t>(map_id);
+        for (const auto& connection : portals) {
+            if (connection.from_map == id && (connection.from_wm_x != 0.f || connection.from_wm_y != 0.f)) {
+                anchor = {connection.from_wm_x - connection.from_x / GWINCHES_PER_WORLD_MAP_UNIT, connection.from_wm_y + connection.from_y / GWINCHES_PER_WORLD_MAP_UNIT};
+                return true;
+            }
+            if (connection.to_map == id && (connection.to_wm_x != 0.f || connection.to_wm_y != 0.f)) {
+                anchor = {connection.to_wm_x - connection.to_x / GWINCHES_PER_WORLD_MAP_UNIT, connection.to_wm_y + connection.to_y / GWINCHES_PER_WORLD_MAP_UNIT};
+                return true;
+            }
+        }
+        return false;
+    }
+
+    ImU32 ParseToolboxColor(const std::string& text)
+    {
+        const auto value = static_cast<uint32_t>(strtoul(text.c_str(), nullptr, 0));
+        const auto alpha = (value >> 24) & 0xFF;
+        const auto red = (value >> 16) & 0xFF;
+        const auto green = (value >> 8) & 0xFF;
+        const auto blue = value & 0xFF;
+        return (alpha << IM_COL32_A_SHIFT) | (blue << IM_COL32_B_SHIFT) | (green << IM_COL32_G_SHIFT) | red;
+    }
+
+    // Toolbox's Mission Map settings carry the same toggles and colours, so import them once instead of starting from
+    // companion defaults (walkable terrain off, for example).
+    void ImportToolboxSettings()
+    {
+        const auto documents = Paths::Data().parent_path();
+        const auto toolbox = documents / L"GWToolboxpp";
+        std::error_code error;
+        if (!std::filesystem::exists(toolbox, error)) {
+            return;
+        }
+        std::filesystem::path source;
+        for (std::filesystem::recursive_directory_iterator it(toolbox, std::filesystem::directory_options::skip_permission_denied, error), end; it != end; it.increment(error)) {
+            if (error) {
+                break;
+            }
+            if (it->is_regular_file(error) && it->path().filename() == L"Mission Map.json") {
+                source = it->path();
+                break;
+            }
+        }
+        if (source.empty()) {
+            return;
+        }
+        std::ifstream file(source, std::ios::binary);
+        if (!file) {
+            return;
+        }
+        const std::string buffer{std::istreambuf_iterator(file), {}};
+        ToolboxMissionMapSettings document;
+        if (glz::read<glz::opts{.error_on_unknown_keys = false}>(document, buffer)) {
+            Log::Log("mission map: could not read the toolbox settings");
+            return;
+        }
+        const auto apply = [](const auto& from, auto& to) {
+            if (from) {
+                to = *from;
+            }
+        };
+        apply(document.show_walkable_terrain, options.show_walkable_terrain);
+        apply(document.info_exits, options.show_exits);
+        apply(document.info_dungeon_entrances, options.show_entrances);
+        apply(document.info_levels, options.show_levels);
+        apply(document.info_elite_bosses, options.show_bosses);
+        apply(document.info_chests_and_shrines, options.show_chests_and_shrines);
+        apply(document.info_npcs, options.show_npcs);
+        apply(document.info_mobs, options.show_mobs);
+        const auto apply_color = [](const std::optional<std::string>& from, Colors::SettingColor& to) {
+            if (from) {
+                to.value = ParseToolboxColor(*from);
+            }
+        };
+        apply_color(document.terrain_outside_color, options.terrain_outside_color);
+        apply_color(document.terrain_edge_color, options.terrain_edge_color);
+        apply_color(document.terrain_glow_color, options.terrain_glow_color);
+        Log::Log("mission map: imported the toolbox settings (walkable terrain %s)", options.show_walkable_terrain ? "on" : "off");
+    }
+
+    void LoadRemembered()
+    {
+        remembered.clear();
+        std::ifstream file(Paths::Data() / L"mission_map_places.json", std::ios::binary);
+        if (!file) {
+            remembered_loaded = true;
+            return;
+        }
+        const std::string buffer{std::istreambuf_iterator(file), {}};
+        MissionMapRememberedDocument document;
+        const auto error = glz::read<glz::opts{.error_on_unknown_keys = false}>(document, buffer);
+        remembered_loaded = !error;
+        if (error) {
+            Log::Log("mission map: could not read the remembered places");
+            return;
+        }
+        for (const auto& place : document.places) {
+            remembered[place.map].push_back(place);
+        }
+    }
+
+    void SaveRemembered()
+    {
+        if (!remembered_loaded) {
+            return;
+        }
+        MissionMapRememberedDocument document;
+        for (const auto& [map, places] : remembered) {
+            document.places.insert(document.places.end(), places.begin(), places.end());
+        }
+        std::string buffer;
+        if (glz::write<glz::opts{.prettify = true}>(document, buffer)) {
+            return;
+        }
+        std::ofstream file(Paths::Data() / L"mission_map_places.json", std::ios::binary | std::ios::trunc);
+        if (file) {
+            file.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        }
+        last_save = clock();
+    }
+
+    float DistanceSquared(const GW::Vec2f& a, const GW::Vec2f& b)
+    {
+        return (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y);
+    }
+
+    bool IsDungeon(const GW::Constants::MapID map_id)
+    {
+        const auto info = GW::Map::GetMapInfo(map_id);
+        return info && info->type == GW::RegionType::Dungeon;
+    }
+
+    const View CurrentView()
+    {
+        View view;
+        const auto context = GW::Map::GetMissionMapContext();
+        const auto gameplay = GW::GetGameplayContext();
+        if (!context || !gameplay) {
+            return view;
+        }
+        const auto frame = GW::UI::GetFrameById(context->frame_id);
+        if (!frame || !frame->IsCreated() || !frame->IsVisible()) {
+            return view;
+        }
+        const auto root = GW::UI::GetRootFrame();
+        if (!root) {
+            return view;
+        }
+        const auto top_left = frame->position.GetContentTopLeft(root);
+        const auto bottom_right = frame->position.GetContentBottomRight(root);
+        const auto scale = frame->position.GetViewportScale(root);
+        if (!std::isfinite(top_left.x) || !std::isfinite(top_left.y) || !std::isfinite(bottom_right.x) || !std::isfinite(bottom_right.y) || !std::isfinite(scale.x) || !std::isfinite(scale.y)) {
+            return view;
+        }
+        if (bottom_right.x <= top_left.x || bottom_right.y <= top_left.y) {
+            return view;
+        }
+        if (!(gameplay->mission_map_zoom > 0.f) || !std::isfinite(gameplay->mission_map_zoom) || !context->h003c) {
+            return view;
+        }
+        view.map_world_anchor_valid = MapWorldAnchor(GW::Map::GetMapID(), view.map_world_anchor);
+        if (!view.map_world_anchor_valid && (!std::isfinite(context->player_mission_map_pos.x) || !std::isfinite(context->player_mission_map_pos.y))) {
+            return view;
+        }
+        const auto player = GW::Agents::GetControlledCharacter();
+        if (!player) {
+            return view;
+        }
+        view.top_left = {top_left.x, top_left.y};
+        view.bottom_right = {bottom_right.x, bottom_right.y};
+        view.centre = {(top_left.x + bottom_right.x) / 2.f, (top_left.y + bottom_right.y) / 2.f};
+        view.scale_x = scale.x;
+        view.scale_y = scale.y;
+        view.zoom = gameplay->mission_map_zoom;
+        view.pan = context->h003c->mission_map_pan_offset;
+        view.anchor_world = context->player_mission_map_pos;
+        view.anchor_game = {player->pos.x, player->pos.y};
+        view.valid = true;
+        return view;
+    }
+
+    GW::Vec2f Center(const GW::PathingTrapezoid& trapezoid)
+    {
+        return {(trapezoid.XTL + trapezoid.XTR + trapezoid.XBL + trapezoid.XBR) / 4.f, (trapezoid.YT + trapezoid.YB) / 2.f};
+    }
+
+    void BuildMarkers(const GW::Constants::MapID map_id)
+    {
+        markers.clear();
+        const auto add = [map_id](const GW::Vec2f& world, const GW::Constants::MapID destination, const bool dungeon, const bool via_npc) {
+            if (destination == map_id || destination == GW::Constants::MapID::None) {
+                return;
+            }
+            const bool known = std::ranges::any_of(markers, [&world](const Marker& marker) {
+                return DistanceSquared(marker.world, world) < 25.f * 25.f;
+            });
+            if (known) {
+                return;
+            }
+            markers.push_back({world, destination, dungeon, via_npc});
+        };
+        for (const auto& connection : portals) {
+            if (connection.no_draw) {
+                continue;
+            }
+            if (connection.from_map == static_cast<uint32_t>(map_id) && connection.to_map != 0) {
+                const auto destination = static_cast<GW::Constants::MapID>(connection.to_map);
+                add({connection.from_wm_x, connection.from_wm_y}, destination, IsDungeon(destination) && !IsDungeon(map_id), connection.from_type == 2);
+            }
+            if (!connection.one_way && connection.to_map == static_cast<uint32_t>(map_id) && connection.from_map != 0) {
+                const auto destination = static_cast<GW::Constants::MapID>(connection.from_map);
+                add({connection.to_wm_x, connection.to_wm_y}, destination, IsDungeon(destination) && !IsDungeon(map_id), connection.to_type == 2);
+            }
+        }
+    }
+
+    void BuildLevels(const GW::MapContext* context)
+    {
+        upper_level.clear();
+        stairs.clear();
+        const auto path = context ? context->path : nullptr;
+        if (!path || !path->staticData) {
+            return;
+        }
+        for (const auto& plane : path->staticData->map) {
+            if (plane.zplane != UINT32_MAX) {
+                for (uint32_t i = 0; i < plane.trapezoid_count; i++) {
+                    const auto& trapezoid = plane.trapezoids[i];
+                    LevelQuad quad;
+                    quad.corners = {GW::Vec2f{trapezoid.XTL, trapezoid.YT}, GW::Vec2f{trapezoid.XTR, trapezoid.YT}, GW::Vec2f{trapezoid.XBR, trapezoid.YB}, GW::Vec2f{trapezoid.XBL, trapezoid.YB}};
+                    upper_level.push_back(quad);
+                }
+            }
+            for (uint32_t i = 0; i < plane.portal_count; i++) {
+                const auto& portal = plane.portals[i];
+                if (portal.portal_plane == portal.neighbor_plane || (portal.flags & 0x4) || !portal.trapezoids || portal.count == 0) {
+                    continue;
+                }
+                GW::Vec2f middle{0.f, 0.f};
+                for (uint32_t j = 0; j < portal.count; j++) {
+                    const auto center = Center(*portal.trapezoids[j]);
+                    middle.x += center.x / static_cast<float>(portal.count);
+                    middle.y += center.y / static_cast<float>(portal.count);
+                }
+                stairs.push_back({middle});
+            }
+        }
+    }
+
+    void RestorePoints(const GW::Constants::MapID map_id)
+    {
+        points.clear();
+        const auto entry = remembered.find(static_cast<uint32_t>(map_id));
+        if (entry == remembered.end()) {
+            return;
+        }
+        for (const auto& record : entry->second) {
+            points.push_back({{record.x, record.y}, {}, record.name, static_cast<PointKind>(std::clamp(record.kind, 0, 2)), false});
+        }
+    }
+
+    void StorePoints()
+    {
+        if (cached_map == GW::Constants::MapID::None) {
+            return;
+        }
+        auto& list = remembered[static_cast<uint32_t>(cached_map)];
+        list.clear();
+        for (const auto& point : points) {
+            list.push_back({static_cast<uint32_t>(cached_map), point.game.x, point.game.y, static_cast<int>(point.kind), point.name});
+        }
+    }
+
+    void CacheMap()
+    {
+        if (points_changed) {
+            StorePoints();
+            SaveRemembered();
+            points_changed = false;
+        }
+        cached_map = GW::Map::GetMapID();
+        BuildMarkers(cached_map);
+        BuildLevels(GW::GetMapContext());
+        RestorePoints(cached_map);
+        map_cached_at = clock();
+    }
+
+    bool ContainsWord(std::string text, const std::string_view word)
+    {
+        std::ranges::transform(text, text.begin(), [](const char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+        return text.find(word) != std::string::npos;
+    }
+
+    const std::string& DecodedName(const std::wstring& encoded)
+    {
+        auto& name = names[encoded];
+        if (!name) {
+            name = std::make_unique<EncString>(encoded.c_str());
+        }
+        return name->string();
+    }
+
+    void ScanAgents()
+    {
+        const auto agents = GW::Agents::GetAgentArray();
+        if (!agents) {
+            return;
+        }
+        for (const auto agent : *agents) {
+            if (!agent) {
+                continue;
+            }
+            const bool gadget = agent->GetIsGadgetType();
+            const auto living = agent->GetAsAgentLiving();
+            const bool friendly = living && living->login_number == 0 && (living->allegiance == GW::Constants::Allegiance::Npc_Minipet || living->allegiance == GW::Constants::Allegiance::Ally_NonAttackable);
+            if (!gadget && !friendly) {
+                continue;
+            }
+            const auto npc = friendly ? GW::Agents::GetNPCByID(living->player_number) : nullptr;
+            if (npc && (npc->IsHenchman() || npc->IsHero() || npc->IsSpirit() || npc->IsMinion())) {
+                continue;
+            }
+            const auto encoded = GW::Agents::GetAgentEncName(agent->agent_id);
+            if (!encoded) {
+                continue;
+            }
+            const std::wstring encoded_name = encoded;
+            const auto& decoded = DecodedName(encoded_name);
+            if (decoded.empty()) {
+                continue;
+            }
+            const bool chest = ContainsWord(decoded, "chest");
+            const bool shrine = ContainsWord(decoded, "shrine");
+            if ((gadget && !chest && !shrine) || ContainsWord(decoded, "invisible")) {
+                continue;
+            }
+            const auto kind = chest ? PointKind::Chest : shrine ? PointKind::Shrine : PointKind::Npc;
+            const GW::Vec2f position{agent->pos.x, agent->pos.y};
+            bool known = false;
+            for (auto& point : points) {
+                const bool same_name = point.encoded == encoded_name || (point.encoded.empty() && point.name == decoded);
+                if (point.kind == kind && same_name && DistanceSquared(point.game, position) < SAME_PLACE * SAME_PLACE) {
+                    point.game = position;
+                    point.encoded = encoded_name;
+                    point.name = decoded;
+                    point.seen = true;
+                    known = true;
+                    break;
+                }
+            }
+            if (!known) {
+                points.push_back({position, encoded_name, decoded, kind, true});
+                points_changed = true;
+            }
+        }
+    }
+
+    void BuildTerrain(const GW::Constants::MapID map_id)
+    {
+        terrain = {};
+        terrain_map = map_id;
+        const auto pathing = GW::Map::GetPathingMap();
+        if (!pathing || pathing->size() == 0) {
+            return;
+        }
+        struct Trapezoid {
+            float XTL, XTR, XBL, XBR, YB, YT;
+        };
+        std::vector<Trapezoid> trapezoids;
+        for (const auto& plane : *pathing) {
+            for (uint32_t i = 0; i < plane.trapezoid_count; i++) {
+                const auto& t = plane.trapezoids[i];
+                trapezoids.push_back({t.XTL, t.XTR, t.XBL, t.XBR, t.YB, t.YT});
+            }
+        }
+        if (trapezoids.empty()) {
+            return;
+        }
+
+        constexpr float CELL = 40.f;
+        constexpr int PADDING = 4;
+        constexpr int BLUR_PASSES = 2;
+
+        float min_x = FLT_MAX, min_y = FLT_MAX, max_x = -FLT_MAX, max_y = -FLT_MAX;
+        for (const auto& t : trapezoids) {
+            min_x = std::min({min_x, t.XTL, t.XBL});
+            max_x = std::max({max_x, t.XTR, t.XBR});
+            min_y = std::min(min_y, t.YB);
+            max_y = std::max(max_y, t.YT);
+        }
+        if (!(max_x > min_x) || !(max_y > min_y)) {
+            return;
+        }
+
+        const GW::Vec2f origin{min_x - PADDING * CELL, min_y - PADDING * CELL};
+        const int width = static_cast<int>(std::ceil((max_x - min_x) / CELL)) + 2 * PADDING + 1;
+        const int height = static_cast<int>(std::ceil((max_y - min_y) / CELL)) + 2 * PADDING + 1;
+        std::vector<float> field(static_cast<size_t>(width) * height, 0.f);
+        const auto at = [&field, width, height](const int x, const int y) {
+            return x < 0 || y < 0 || x >= width || y >= height ? 0.f : field[static_cast<size_t>(y) * width + x];
+        };
+
+        // Rasterise the walkable trapezoids into cells at half a cell, then average them down and soften.
+        const int sub_width = width * 2;
+        const int sub_height = height * 2;
+        constexpr float sub_cell = CELL / 2.f;
+        const GW::Vec2f sub_origin{origin.x - sub_cell / 2.f, origin.y - sub_cell / 2.f};
+        std::vector<uint8_t> covered(static_cast<size_t>(sub_width) * sub_height, 0);
+        for (const auto& t : trapezoids) {
+            const float rows = t.YT - t.YB;
+            if (rows <= 0.f) {
+                continue;
+            }
+            const int first_row = std::max(0, static_cast<int>(std::ceil((t.YB - sub_origin.y) / sub_cell)));
+            const int last_row = std::min(sub_height - 1, static_cast<int>(std::floor((t.YT - sub_origin.y) / sub_cell)));
+            for (int row = first_row; row <= last_row; row++) {
+                const float blend = std::clamp((sub_origin.y + static_cast<float>(row) * sub_cell - t.YB) / rows, 0.f, 1.f);
+                const float left = t.XBL + blend * (t.XTL - t.XBL);
+                const float right = t.XBR + blend * (t.XTR - t.XBR);
+                const int first = std::max(0, static_cast<int>(std::ceil((left - sub_origin.x) / sub_cell)));
+                const int last = std::min(sub_width - 1, static_cast<int>(std::floor((right - sub_origin.x) / sub_cell)));
+                for (int column = first; column <= last; column++) {
+                    covered[static_cast<size_t>(row) * sub_width + column] = 1;
+                }
+            }
+        }
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                const size_t base = static_cast<size_t>(y) * 2 * sub_width + static_cast<size_t>(x) * 2;
+                const int sum = covered[base] + covered[base + 1] + covered[base + sub_width] + covered[base + sub_width + 1];
+                field[static_cast<size_t>(y) * width + x] = static_cast<float>(sum) / 4.f;
+            }
+        }
+        std::vector<float> blurred(field.size());
+        for (int pass = 0; pass < BLUR_PASSES; pass++) {
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    blurred[static_cast<size_t>(y) * width + x] = (at(x - 1, y) + 2.f * at(x, y) + at(x + 1, y)) / 4.f;
+                }
+            }
+            field.swap(blurred);
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    blurred[static_cast<size_t>(y) * width + x] = (at(x, y - 1) + 2.f * at(x, y) + at(x, y + 1)) / 4.f;
+                }
+            }
+            field.swap(blurred);
+        }
+
+        const auto sample = [&field, width, height](const float x, const float y) {
+            const auto clamped_x = std::clamp(x, 0.f, static_cast<float>(width - 1));
+            const auto clamped_y = std::clamp(y, 0.f, static_cast<float>(height - 1));
+            const auto x0 = static_cast<int>(clamped_x);
+            const auto y0 = static_cast<int>(clamped_y);
+            const auto x1 = std::min(x0 + 1, width - 1);
+            const auto y1 = std::min(y0 + 1, height - 1);
+            const auto fx = clamped_x - static_cast<float>(x0);
+            const auto fy = clamped_y - static_cast<float>(y0);
+            const auto at = [&field, width](const int px, const int py) {
+                return field[static_cast<size_t>(py) * width + px];
+            };
+            const auto top = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * fx;
+            const auto bottom = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * fx;
+            return top + (bottom - top) * fy;
+        };
+
+        // Bake the field into one texture instead of drawing tens of thousands of triangles every frame. The texture
+        // spans the same game-space rectangle the trapezoids were rasterised into.
+        int texture_width = width;
+        int texture_height = height;
+        const auto longest = std::max(width, height);
+        if (longest > 1600) {
+            const auto factor = 1600.f / static_cast<float>(longest);
+            texture_width = std::max(2, static_cast<int>(static_cast<float>(width) * factor));
+            texture_height = std::max(2, static_cast<int>(static_cast<float>(height) * factor));
+        }
+
+        struct Rgba {
+            float r = 0.f, g = 0.f, b = 0.f, a = 0.f;
+        };
+        const auto unpack = [](const ImU32 color) {
+            return Rgba{static_cast<float>(color & 0xFF) / 255.f, static_cast<float>((color >> 8) & 0xFF) / 255.f, static_cast<float>((color >> 16) & 0xFF) / 255.f, static_cast<float>((color >> 24) & 0xFF) / 255.f};
+        };
+        const auto blend = [](Rgba& dst, const Rgba& src) {
+            const auto alpha = src.a + dst.a * (1.f - src.a);
+            if (alpha <= 0.0001f) {
+                dst = {};
+                return;
+            }
+            dst.r = (src.r * src.a + dst.r * dst.a * (1.f - src.a)) / alpha;
+            dst.g = (src.g * src.a + dst.g * dst.a * (1.f - src.a)) / alpha;
+            dst.b = (src.b * src.a + dst.b * dst.a * (1.f - src.a)) / alpha;
+            dst.a = alpha;
+        };
+        const auto outside = unpack(options.terrain_outside_color.value);
+        const auto edge = unpack(options.terrain_edge_color.value);
+        const auto glow = unpack(options.terrain_glow_color.value);
+
+        std::vector<uint32_t> pixels(static_cast<size_t>(texture_width) * texture_height);
+        for (int y = 0; y < texture_height; y++) {
+            const auto field_y = texture_height > 1 ? static_cast<float>(y) * static_cast<float>(height - 1) / static_cast<float>(texture_height - 1) : 0.f;
+            for (int x = 0; x < texture_width; x++) {
+                const auto field_x = texture_width > 1 ? static_cast<float>(x) * static_cast<float>(width - 1) / static_cast<float>(texture_width - 1) : 0.f;
+                const auto value = sample(field_x, field_y);
+                Rgba color;
+                auto outside_part = outside;
+                outside_part.a *= 1.f - std::clamp((value - 0.42f) / 0.08f, 0.f, 1.f);
+                blend(color, outside_part);
+                auto glow_part = glow;
+                glow_part.a *= 1.f - std::clamp(std::abs(value - 0.5f) / 0.3f, 0.f, 1.f);
+                blend(color, glow_part);
+                auto edge_part = edge;
+                edge_part.a *= 1.f - std::clamp(std::abs(value - 0.5f) / 0.08f, 0.f, 1.f);
+                blend(color, edge_part);
+                const auto alpha = static_cast<uint32_t>(std::clamp(color.a, 0.f, 1.f) * 255.f + 0.5f);
+                const auto red = static_cast<uint32_t>(std::clamp(color.r, 0.f, 1.f) * 255.f + 0.5f);
+                const auto green = static_cast<uint32_t>(std::clamp(color.g, 0.f, 1.f) * 255.f + 0.5f);
+                const auto blue = static_cast<uint32_t>(std::clamp(color.b, 0.f, 1.f) * 255.f + 0.5f);
+                pixels[static_cast<size_t>(y) * texture_width + x] = (alpha << 24) | (red << 16) | (green << 8) | blue;
+            }
+        }
+        if (!terrain_texture) {
+            terrain_texture = Textures::NewSlot();
+        }
+        Textures::QueueArgb(terrain_texture, std::move(pixels), texture_width, texture_height);
+        terrain.texture = terrain_texture;
+        terrain.min = {origin.x, origin.y};
+        terrain.max = {origin.x + static_cast<float>(width - 1) * CELL, origin.y + static_cast<float>(height - 1) * CELL};
+        terrain.valid = true;
+        Log::Log("mission map: walkable terrain for map %u: %dx%d texture", static_cast<unsigned>(map_id), texture_width, texture_height);
+    }
+
+    void DrawTerrain(ImDrawList* draw_list, const View& view)
+    {
+        if (!terrain.valid || !options.show_walkable_terrain || !terrain.texture || !*terrain.texture) {
+            return;
+        }
+        draw_list->AddImageQuad(
+            *terrain.texture,
+            view.GameToScreen(terrain.min),
+            view.GameToScreen({terrain.max.x, terrain.min.y}),
+            view.GameToScreen(terrain.max),
+            view.GameToScreen({terrain.min.x, terrain.max.y}),
+            {0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}, IM_COL32_WHITE);
+    }
+
+    void DrawLevels(ImDrawList* draw_list, const View& view)
+    {
+        const auto scale = GwUi::Scale() * ICON_SCALE;
+        for (const auto& quad : upper_level) {
+            const auto a = view.GameToScreen(quad.corners[0]);
+            const auto b = view.GameToScreen(quad.corners[1]);
+            const auto c = view.GameToScreen(quad.corners[2]);
+            const auto d = view.GameToScreen(quad.corners[3]);
+            if (std::max({a.x, b.x, c.x, d.x}) < view.top_left.x || std::min({a.x, b.x, c.x, d.x}) > view.bottom_right.x || std::max({a.y, b.y, c.y, d.y}) < view.top_left.y || std::min({a.y, b.y, c.y, d.y}) > view.bottom_right.y) {
+                continue;
+            }
+            draw_list->AddQuadFilled(a, b, c, d, UPPER_LEVEL_FILL);
+        }
+        const auto step = 3.f * scale;
+        for (const auto& stair : stairs) {
+            const auto pos = view.GameToScreen(stair.game);
+            if (!view.Contains(pos)) {
+                continue;
+            }
+            const ImVec2 stair_points[] = {
+                {pos.x - 1.5f * step, pos.y + step},
+                {pos.x - 0.5f * step, pos.y + step},
+                {pos.x - 0.5f * step, pos.y},
+                {pos.x + 0.5f * step, pos.y},
+                {pos.x + 0.5f * step, pos.y - step},
+                {pos.x + 1.5f * step, pos.y - step},
+            };
+            draw_list->AddPolyline(stair_points, IM_ARRAYSIZE(stair_points), IM_COL32(0, 0, 0, 180), ImDrawFlags_None, 3.f * scale);
+            draw_list->AddPolyline(stair_points, IM_ARRAYSIZE(stair_points), STAIR_COLOR, ImDrawFlags_None, 1.3f * scale);
+        }
+    }
+
+    void Badge(ImDrawList* draw_list, const ImVec2& pos, const float radius, const char* glyph, const ImU32 color, const float scale)
+    {
+        draw_list->AddCircleFilled(pos, radius, IM_COL32(15, 18, 22, 190));
+        draw_list->AddCircle(pos, radius, color, 0, 1.2f * scale);
+        if (!glyph || !*glyph) {
+            return;
+        }
+        const auto font = ImGui::GetFont();
+        const auto size = radius * 1.2f;
+        const auto extent = font->CalcTextSizeA(size, FLT_MAX, 0.f, glyph);
+        draw_list->AddText(font, size, {pos.x - extent.x / 2.f, pos.y - extent.y / 2.f}, color, glyph);
+    }
+
+    void Label(ImDrawList* draw_list, const ImVec2& below, const std::string& text, const ImU32 color)
+    {
+        if (text.empty()) {
+            return;
+        }
+        const auto font = ImGui::GetFont();
+        const auto size = ImGui::GetFontSize() * 0.82f;
+        const auto extent = font->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str());
+        const ImVec2 pos{below.x - extent.x / 2.f, below.y};
+        draw_list->AddText(font, size, {pos.x + 1.f, pos.y + 1.f}, IM_COL32(0, 0, 0, 220), text.c_str());
+        draw_list->AddText(font, size, pos, color, text.c_str());
+    }
+
+    void Hover(const ImVec2& pos, const float radius, const std::string& text)
+    {
+        if (text.empty()) {
+            return;
+        }
+        const auto mouse = ImGui::GetMousePos();
+        const auto dx = mouse.x - pos.x;
+        const auto dy = mouse.y - pos.y;
+        if (dx * dx + dy * dy <= radius * radius * 2.f) {
+            tooltip = text;
+        }
+    }
+
+    void DrawExits(ImDrawList* draw_list, const View& view)
+    {
+        const auto scale = GwUi::Scale() * ICON_SCALE;
+        const auto radius = 9.f * scale;
+        for (const auto& marker : markers) {
+            if (marker.dungeon ? !options.show_entrances : !options.show_exits) {
+                continue;
+            }
+            const auto pos = view.WorldToScreen(marker.world);
+            if (!view.Contains(pos)) {
+                continue;
+            }
+            const auto color = marker.dungeon ? DUNGEON_COLOR : EXIT_COLOR;
+            const auto name = GameData::MapName(marker.destination)->string();
+            Badge(draw_list, pos, radius, marker.dungeon ? ICON_FA_DUNGEON : ICON_FA_SIGN_OUT_ALT, color, scale);
+            Label(draw_list, {pos.x, pos.y + radius}, name, color);
+            Hover(pos, radius, std::format("{}{}{}", name, marker.via_npc ? "\nTravel by talking to an NPC" : "", marker.dungeon ? "\nDungeon entrance" : ""));
+        }
+    }
+
+    void DrawBosses(ImDrawList* draw_list, const View& view)
+    {
+        const auto scale = GwUi::Scale() * ICON_SCALE;
+        const auto half = 8.f * scale;
+        for (const auto& boss : WorldMapConstants::elite_boss_locations) {
+            if (boss.map_id != cached_map) {
+                continue;
+            }
+            const auto texture = GameData::SkillIcon(boss.skill_id);
+            for (const auto& coords : boss.coords) {
+                const auto pos = view.WorldToScreen(coords);
+                if (!view.Contains(pos)) {
+                    continue;
+                }
+                const ImVec2 top_left{pos.x - half, pos.y - half};
+                const ImVec2 bottom_right{pos.x + half, pos.y + half};
+                if (texture && *texture) {
+                    const auto uv1 = GwUi::UvCrop(*texture, {half * 2.f, half * 2.f});
+                    draw_list->AddImage(*texture, top_left, bottom_right, {0.f, 0.f}, uv1, IM_COL32(255, 255, 255, 220));
+                }
+                draw_list->AddRect(top_left, bottom_right, BOSS_COLOR, 0.f, 0, 1.2f * scale);
+                const auto& skill = GameData::SkillName(boss.skill_id)->string();
+                Hover(pos, half * 1.4f, std::format("{}\n{}{}{}", boss.boss_name, skill, boss.note ? "\n" : "", boss.note ? boss.note : ""));
+            }
+        }
+    }
+
+    struct Service {
+        const char* keyword;
+        const char* glyph;
+    };
+
+    constexpr Service services[] = {
+        {"weapon custom", ICON_FA_HAMMER},
+        {"weapon", nullptr},
+        {"armor", ICON_FA_TSHIRT},
+        {"fashion", ICON_FA_TSHIRT},
+        {"rare material", ICON_FA_GEM},
+        {"material", ICON_FA_CUBES},
+        {"rare scroll", ICON_FA_SCROLL},
+        {"scroll", ICON_FA_SCROLL},
+        {"rune", ICON_FA_CERTIFICATE},
+        {"dye", ICON_FA_TINT},
+        {"merchant", ICON_FA_SHOPPING_BAG},
+        {"collector", ICON_FA_EXCHANGE_ALT},
+        {"requisition", ICON_FA_EXCHANGE_ALT},
+        {"skill", ICON_FA_BOOK},
+        {"guild", ICON_FA_FLAG},
+        {"storage", ICON_FA_ARCHIVE},
+        {"priest", ICON_FA_PRAYING_HANDS},
+    };
+
+    const char* ServiceTag(const std::string& name, const char*& glyph)
+    {
+        const auto open = name.find('[');
+        if (open == std::string::npos) {
+            return nullptr;
+        }
+        const auto tag = name.substr(open);
+        for (const auto& service : services) {
+            if (ContainsWord(tag, service.keyword)) {
+                glyph = service.glyph;
+                return service.keyword;
+            }
+        }
+        glyph = ICON_FA_COMMENT_DOTS;
+        return "other";
+    }
+
+    void SwordBadge(ImDrawList* draw_list, const ImVec2& pos, const float radius, const ImU32 color, const float scale)
+    {
+        Badge(draw_list, pos, radius, "", color, scale);
+        const auto at = [&pos, radius](const float x, const float y) {
+            return ImVec2(pos.x + radius * x, pos.y + radius * y);
+        };
+        draw_list->AddLine(at(-0.25f, 0.25f), at(0.55f, -0.55f), color, radius * 0.22f);
+        draw_list->AddLine(at(-0.5f, 0.0f), at(0.0f, 0.5f), color, radius * 0.18f);
+        draw_list->AddLine(at(-0.25f, 0.25f), at(-0.55f, 0.55f), color, radius * 0.2f);
+    }
+
+    void DrawPoints(ImDrawList* draw_list, const View& view)
+    {
+        const auto scale = GwUi::Scale() * ICON_SCALE;
+        const auto radius = 9.f * scale;
+        for (const auto& point : points) {
+            if (point.kind == PointKind::Npc ? !options.show_npcs : !options.show_chests_and_shrines) {
+                continue;
+            }
+            const auto pos = view.GameToScreen(point.game);
+            if (!view.Contains(pos)) {
+                continue;
+            }
+            const auto shade = point.seen ? 255u : 150u;
+            const auto tint = [shade](const ImU32 color) {
+                return (color & 0x00FFFFFFu) | (shade << IM_COL32_A_SHIFT);
+            };
+            const auto hover_text = std::format("{}{}", point.name, point.seen ? "" : "\nRemembered from an earlier visit");
+            if (point.kind == PointKind::Npc) {
+                const char* glyph = nullptr;
+                const bool usable = ServiceTag(point.name, glyph) != nullptr;
+                if (!usable) {
+                    draw_list->AddCircleFilled(pos, 3.f * scale, tint(NPC_COLOR));
+                    draw_list->AddCircle(pos, 3.f * scale, IM_COL32(0, 0, 0, 200));
+                }
+                else if (glyph) {
+                    Badge(draw_list, pos, radius, glyph, tint(NPC_COLOR), scale);
+                }
+                else {
+                    SwordBadge(draw_list, pos, radius, tint(NPC_COLOR), scale);
+                }
+            }
+            else {
+                const bool chest = point.kind == PointKind::Chest;
+                Badge(draw_list, pos, radius, chest ? ICON_FA_BOX : ICON_FA_PRAYING_HANDS, tint(chest ? CHEST_COLOR : SHRINE_COLOR), scale);
+            }
+            Hover(pos, radius, hover_text);
+        }
+    }
+
+    void DrawToolboxMarkers(ImDrawList* draw_list, const View& view)
+    {
+        if (!options.show_toolbox_markers) {
+            return;
+        }
+        const auto map = static_cast<int>(GW::Map::GetMapID());
+        const auto scale = GwUi::Scale();
+        const auto pixels_per_unit = view.scale_x * view.zoom / GWINCHES_PER_WORLD_MAP_UNIT;
+        for (const auto& polygon : MarkerLibrary::Polygons()) {
+            if (!polygon.visible || polygon.map != map) {
+                continue;
+            }
+            for (size_t i = 0; i + 2 < polygon.points.size(); i += 3) {
+                const auto a = view.GameToScreen({polygon.points[i].x, polygon.points[i].y});
+                const auto b = view.GameToScreen({polygon.points[i + 1].x, polygon.points[i + 1].y});
+                const auto c = view.GameToScreen({polygon.points[i + 2].x, polygon.points[i + 2].y});
+                if (!view.Contains(a) && !view.Contains(b) && !view.Contains(c)) {
+                    continue;
+                }
+                if (polygon.filled) {
+                    draw_list->AddTriangleFilled(a, b, c, polygon.color);
+                }
+                else {
+                    draw_list->AddTriangle(a, b, c, polygon.color, 1.f);
+                }
+            }
+        }
+        for (const auto& line : MarkerLibrary::Lines()) {
+            if (!line.visible || line.map != map) {
+                continue;
+            }
+            const auto a = view.GameToScreen({line.x1, line.y1});
+            const auto b = view.GameToScreen({line.x2, line.y2});
+            if (view.Contains(a) || view.Contains(b)) {
+                draw_list->AddLine(a, b, line.color, std::max(1.f, 2.f * scale));
+            }
+        }
+        for (const auto& marker : MarkerLibrary::Markers()) {
+            if (!marker.visible || marker.map != map) {
+                continue;
+            }
+            const auto at = view.GameToScreen({marker.x, marker.y});
+            if (!view.Contains(at)) {
+                continue;
+            }
+            const auto radius = std::max(3.f * scale, marker.size * pixels_per_unit);
+            switch (marker.shape) {
+                case 1: {
+                    draw_list->AddRectFilled({at.x - radius, at.y - radius}, {at.x + radius, at.y + radius}, marker.color);
+                    draw_list->AddRect({at.x - radius, at.y - radius}, {at.x + radius, at.y + radius}, marker.color_sub);
+                } break;
+                case 2: {
+                    draw_list->AddQuadFilled({at.x, at.y - radius}, {at.x + radius, at.y}, {at.x, at.y + radius}, {at.x - radius, at.y}, marker.color);
+                    draw_list->AddQuad({at.x, at.y - radius}, {at.x + radius, at.y}, {at.x, at.y + radius}, {at.x - radius, at.y}, marker.color_sub, 1.f);
+                } break;
+                case 3: {
+                    draw_list->AddTriangleFilled({at.x, at.y - radius}, {at.x + radius, at.y + radius}, {at.x - radius, at.y + radius}, marker.color);
+                    draw_list->AddTriangle({at.x, at.y - radius}, {at.x + radius, at.y + radius}, {at.x - radius, at.y + radius}, marker.color_sub, 1.f);
+                } break;
+                default: {
+                    draw_list->AddCircleFilled(at, radius, marker.color, 20);
+                    draw_list->AddCircle(at, radius, marker.color_sub, 20, 1.f);
+                } break;
+            }
+            Hover(at, radius, marker.name);
+        }
+    }
+
+    void DrawQuestMarkers(ImDrawList* draw_list, const View& view)
+    {
+        const auto scale = GwUi::Scale() * ICON_SCALE;
+        const auto radius = 8.f * scale;
+        const auto draw_one = [&](const GW::Quest& quest, const bool is_active) {
+            if (quest.map_to != GW::Map::GetMapID() && quest.map_to != GW::Constants::MapID::None) {
+                return;
+            }
+            const auto at = view.GameToScreen({quest.marker.x, quest.marker.y});
+            if (!view.Contains(at)) {
+                return;
+            }
+            const auto color = is_active ? IM_COL32(255, 215, 90, 255) : IM_COL32(90, 230, 120, 235);
+            draw_list->AddCircleFilled(at, radius, IM_COL32(12, 18, 12, 210));
+            draw_list->AddCircle(at, radius, color, 0, 1.2f * scale);
+            const auto bar = std::max(1.4f, radius * 0.22f);
+            draw_list->AddRectFilled({at.x - bar / 2.f, at.y - radius * 0.55f}, {at.x + bar / 2.f, at.y + radius * 0.12f}, color);
+            draw_list->AddCircleFilled({at.x, at.y + radius * 0.45f}, bar * 0.62f, color);
+            Hover(at, radius, is_active ? "Your active quest" : "A quest in your log");
+        };
+        const auto active = GW::QuestMgr::GetActiveQuest();
+        if (active) {
+            draw_one(*active, true);
+        }
+        if (!options.show_all_quests) {
+            return;
+        }
+        if (const auto log = GW::QuestMgr::GetQuestLog()) {
+            for (const auto& quest : *log) {
+                if (active && quest.quest_id == active->quest_id) {
+                    continue;
+                }
+                draw_one(quest, false);
+            }
+        }
+    }
+
+    void DrawMobs(ImDrawList* draw_list, const View& view)
+    {
+        const auto agents = GW::Agents::GetAgentArray();
+        if (!agents) {
+            return;
+        }
+        const auto scale = GwUi::Scale() * ICON_SCALE;
+        for (const auto agent : *agents) {
+            const auto living = agent ? agent->GetAsAgentLiving() : nullptr;
+            if (!living || living->allegiance != GW::Constants::Allegiance::Enemy || !living->GetIsAlive()) {
+                continue;
+            }
+            const auto pos = view.GameToScreen({living->pos.x, living->pos.y});
+            if (!view.Contains(pos)) {
+                continue;
+            }
+            const bool boss = living->GetHasBossGlow();
+            const auto radius = (boss ? 5.f : 3.5f) * scale;
+            draw_list->AddCircleFilled(pos, radius, MOB_COLOR);
+            draw_list->AddCircle(pos, radius, IM_COL32(25, 5, 5, 220), 0, 1.2f * scale);
+            if (boss) {
+                draw_list->AddCircle(pos, radius + 2.f * scale, BOSS_COLOR, 0, 1.4f * scale);
+            }
+        }
+    }
+
+    void DrawNavigation(ImDrawList* draw_list, const View& view)
+    {
+        const auto state = Navigation::Snapshot();
+        if (!state.has_destination) {
+            return;
+        }
+        const auto scale = GwUi::Scale();
+        if (state.route.size() >= 2) {
+            std::vector<ImVec2> route;
+            route.reserve(state.route.size());
+            for (const auto& point : state.route) {
+                route.push_back(view.GameToScreen({point.x, point.y}));
+            }
+            draw_list->AddPolyline(route.data(), static_cast<int>(route.size()), IM_COL32(0, 0, 0, 170), ImDrawFlags_None, 5.f * scale);
+            draw_list->AddPolyline(route.data(), static_cast<int>(route.size()), GwUi::kGold, ImDrawFlags_None, 2.4f * scale);
+        }
+        if (state.on_other_map) {
+            return;
+        }
+        const auto destination = view.GameToScreen({state.destination.x, state.destination.y});
+        if (!view.Contains(destination)) {
+            return;
+        }
+        const auto radius = 9.f * scale;
+        Badge(draw_list, destination, radius, ICON_FA_MAP_MARKER_ALT, state.is_quest ? IM_COL32(255, 235, 120, 255) : PIN_COLOR, scale);
+        Hover(destination, radius, state.is_quest ? "Your quest marker" : "Your marker");
+    }
+
+    bool DrawToggles(const View& view)
+    {
+        if (!options.show_toggles) {
+            return false;
+        }
+        struct Toggle {
+            const char* label;
+            bool* enabled;
+            ImU32 color;
+        };
+        const Toggle toggles[] = {
+            {"Mobs", &options.show_mobs, MOB_COLOR},
+            {"Chests", &options.show_chests_and_shrines, CHEST_COLOR},
+            {"NPCs", &options.show_npcs, NPC_COLOR},
+            {"Elites", &options.show_bosses, BOSS_COLOR},
+        };
+        const auto scale = GwUi::Scale();
+        ImGui::SetNextWindowPos({view.bottom_right.x - 8.f * scale, view.top_left.y + 8.f * scale}, ImGuiCond_Always, {1.f, 0.f});
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(12, 16, 22, 205));
+        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(185, 222, 230, 70));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 7.f * scale);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {5.f * scale, 5.f * scale});
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0.f, 2.f * scale});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, {0.f, 0.f});
+        constexpr auto flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus;
+        bool hovered = false;
+        if (ImGui::Begin("##mission_map_toggles", nullptr, flags)) {
+            const auto font_size = ImGui::GetFontSize() * 0.9f;
+            const auto row_height = font_size + 6.f * scale;
+            const auto dot_area = 16.f * scale;
+            float width = 0.f;
+            for (const auto& toggle : toggles) {
+                width = std::max(width, ImGui::GetFont()->CalcTextSizeA(font_size, FLT_MAX, 0.f, toggle.label).x);
+            }
+            width += dot_area + 8.f * scale;
+
+            const auto draw_list = ImGui::GetWindowDrawList();
+            for (const auto& toggle : toggles) {
+                const auto min = ImGui::GetCursorScreenPos();
+                if (ImGui::InvisibleButton(toggle.label, {width, row_height})) {
+                    *toggle.enabled = !*toggle.enabled;
+                }
+                if (ImGui::IsItemHovered()) {
+                    draw_list->AddRectFilled(min, {min.x + width, min.y + row_height}, IM_COL32(255, 255, 255, 28), 4.f * scale);
+                }
+                const ImVec2 dot{min.x + dot_area / 2.f, min.y + row_height / 2.f};
+                if (*toggle.enabled) {
+                    draw_list->AddCircleFilled(dot, 4.f * scale, toggle.color);
+                }
+                else {
+                    draw_list->AddCircle(dot, 4.f * scale, IM_COL32(130, 135, 140, 200), 0, 1.2f * scale);
+                }
+                const auto text_color = *toggle.enabled ? IM_COL32(232, 238, 242, 255) : IM_COL32(135, 140, 146, 255);
+                draw_list->AddText(ImGui::GetFont(), font_size, {min.x + dot_area + 2.f * scale, min.y + 3.f * scale}, text_color, toggle.label);
+            }
+            hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+        }
+        ImGui::End();
+        ImGui::PopStyleVar(5);
+        ImGui::PopStyleColor(2);
+        return hovered;
+    }
+} // namespace
+
+void MissionMap::Init()
+{
+    Settings::Register("Mission Map", &options);
+    CompanionWindow::RegisterPage("Map Extras", ICON_FA_MAP_MARKED_ALT, "Extra information on the mission map", [this] { DrawPage(); }, 30.f);
+    LoadPortals();
+    LoadRemembered();
+}
+
+void MissionMap::Update(float)
+{
+    if (!options.imported_toolbox_settings) {
+        options.imported_toolbox_settings = true;
+        ImportToolboxSettings();
+        terrain_map = GW::Constants::MapID::None;
+    }
+    if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading || !GW::Map::GetIsMapLoaded()) {
+        return;
+    }
+    if (cached_map != GW::Map::GetMapID()) {
+        CacheMap();
+        if (options.show_walkable_terrain) {
+            BuildTerrain(cached_map);
+        }
+    }
+    if (options.show_walkable_terrain && terrain_map != cached_map) {
+        BuildTerrain(cached_map);
+    }
+    if (clock() - last_scan > SCAN_INTERVAL_MS) {
+        last_scan = clock();
+        ScanAgents();
+    }
+    if (points_changed && clock() - last_save > SAVE_INTERVAL_MS) {
+        StorePoints();
+        SaveRemembered();
+        points_changed = false;
+    }
+}
+
+void MissionMap::Draw(IDirect3DDevice9*)
+{
+    if ((!options.show_markers && !options.show_walkable_terrain && !options.show_navigation) || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
+        return;
+    }
+    const auto view = CurrentView();
+    if (!view.valid) {
+        last_view = {};
+        return;
+    }
+    last_view = view;
+    tooltip.clear();
+    auto* draw_list = ImGui::GetBackgroundDrawList();
+    draw_list->PushClipRect(view.top_left, view.bottom_right, true);
+
+    DrawTerrain(draw_list, view);
+    if (options.show_navigation) {
+        DrawNavigation(draw_list, view);
+    }
+    if (options.show_markers) {
+        if (options.show_levels) {
+            DrawLevels(draw_list, view);
+        }
+        if (options.show_mobs) {
+            DrawMobs(draw_list, view);
+        }
+        DrawPoints(draw_list, view);
+        if (options.show_bosses) {
+            DrawBosses(draw_list, view);
+        }
+        DrawExits(draw_list, view);
+        DrawToolboxMarkers(draw_list, view);
+        DrawQuestMarkers(draw_list, view);
+    }
+    draw_list->PopClipRect();
+
+    ImVec2 menu_game{};
+    if (ImVec2 click; Input::ConsumeRightClickIn(view.top_left, view.bottom_right, &click)) {
+        const auto scale_x = view.scale_x * view.zoom;
+        const auto scale_y = view.scale_y * view.zoom;
+        if (scale_x != 0.f && scale_y != 0.f) {
+            const GW::Vec2f world{view.pan.x + (click.x - view.centre.x) / scale_x, view.pan.y + (click.y - view.centre.y) / scale_y};
+            const auto game = view.WorldToGame(world);
+            mission_menu_game = {game.x, game.y};
+            menu_game = mission_menu_game;
+            ImGui::OpenPopup("##missionmapmenu");
+        }
+    }
+    else {
+        menu_game = mission_menu_game;
+    }
+
+    const bool over_toggles = options.show_markers && DrawToggles(view);
+    if (!over_toggles && !tooltip.empty()) {
+        ImGui::SetTooltip("%s", tooltip.c_str());
+    }
+    GwUi::PushTheme();
+    if (ImGui::BeginPopup("##missionmapmenu")) {
+        if (ImGui::MenuItem(ICON_FA_ROUTE "  Navigate here")) {
+            Navigation::SetDestination(menu_game);
+        }
+        ImGui::BeginDisabled(!Navigation::HasCustomMarker());
+        if (ImGui::MenuItem(ICON_FA_TIMES "  Clear my marker")) {
+            Navigation::Clear();
+        }
+        ImGui::EndDisabled();
+        ImGui::EndPopup();
+    }
+    GwUi::PopTheme();
+}
+
+void MissionMap::Shutdown()
+{
+    if (points_changed) {
+        StorePoints();
+    }
+    SaveRemembered();
+    names.clear();
+    points.clear();
+    markers.clear();
+    upper_level.clear();
+    stairs.clear();
+    terrain = {};
+    terrain_map = GW::Constants::MapID::None;
+    cached_map = GW::Constants::MapID::None;
+}
+
+bool MissionMap::WndProc(const UINT message, WPARAM, const LPARAM lparam)
+{
+    if (!options.click_to_target || !last_view.valid) {
+        return false;
+    }
+    const ImVec2 cursor{static_cast<float>(GET_X_LPARAM(lparam)), static_cast<float>(GET_Y_LPARAM(lparam))};
+    const auto inside = [&cursor] {
+        return cursor.x >= last_view.top_left.x && cursor.x <= last_view.bottom_right.x && cursor.y >= last_view.top_left.y && cursor.y <= last_view.bottom_right.y;
+    };
+    switch (message) {
+        case WM_LBUTTONDOWN:
+            if (inside()) {
+                left_pressing = true;
+                left_dragged = false;
+                left_start = cursor;
+            }
+            break;
+        case WM_MOUSEMOVE:
+            if (left_pressing) {
+                const auto dx = cursor.x - left_start.x;
+                const auto dy = cursor.y - left_start.y;
+                if (dx * dx + dy * dy > 25.f) {
+                    left_dragged = true;
+                }
+            }
+            break;
+        case WM_LBUTTONUP:
+            if (left_pressing) {
+                left_pressing = false;
+                if (!left_dragged && inside()) {
+                    const auto scale_x = last_view.scale_x * last_view.zoom;
+                    const auto scale_y = last_view.scale_y * last_view.zoom;
+                    if (scale_x != 0.f && scale_y != 0.f) {
+                        const GW::Vec2f world{last_view.pan.x + (cursor.x - last_view.centre.x) / scale_x, last_view.pan.y + (cursor.y - last_view.centre.y) / scale_y};
+                        const auto game = last_view.WorldToGame(world);
+                        if (const auto agents = GW::Agents::GetAgentArray()) {
+                            const GW::Agent* nearest = nullptr;
+                            auto best = 600.f * 600.f;
+                            for (const auto agent : *agents) {
+                                if (!agent || !agent->GetIsLivingType()) {
+                                    continue;
+                                }
+                                const auto dx = agent->pos.x - game.x;
+                                const auto dy = agent->pos.y - game.y;
+                                const auto distance = dx * dx + dy * dy;
+                                if (distance < best) {
+                                    best = distance;
+                                    nearest = agent;
+                                }
+                            }
+                            if (nearest) {
+                                const auto id = nearest->agent_id;
+                                GW::GameThread::Enqueue([id] { GW::Agents::ChangeTarget(id); });
+                            }
+                        }
+                    }
+                }
+            }
+            break;
+        default:
+            break;
+    }
+    return false;
+}
+
+void MissionMap::DrawPage()
+{
+    using namespace GwUi;
+    BeginCard("Mission map markers", ICON_FA_MAP_MARKED_ALT);
+    Toggle("Show mission map extras", &options.show_markers, "Everything below is drawn on the game's own mission map while it is open.");
+    Toggle("Zone exits", &options.show_exits);
+    Toggle("Dungeon entrances", &options.show_entrances);
+    Toggle("Upper levels and level changes", &options.show_levels);
+    Toggle("Elite skill bosses", &options.show_bosses);
+    Toggle("Chests and shrines you've seen", &options.show_chests_and_shrines, "Remembered between visits within this session, faint until seen again.");
+    Toggle("Enemies in range", &options.show_mobs);
+    Toggle("NPCs you've seen", &options.show_npcs, "Only NPCs that stand still are remembered.");
+    Toggle("All quest markers", &options.show_all_quests, "Show a marker for every quest in your log that is on this map, not only the active one.");
+    Toggle("Toolbox custom markers", &options.show_toolbox_markers, "Draw the markers, lines and polygons from your toolbox Markers.json.");
+    Toggle("Click to target", &options.click_to_target, "Left-click the mission map to target the nearest agent to where you clicked.");
+    Toggle("Marker switches on the map", &options.show_toggles, "A small strip in the corner of the mission map for switching the marker families.");
+    EndCard();
+
+    BeginCard("Walkable terrain", ICON_FA_MOUNTAIN);
+    Toggle("Show walkable terrain", &options.show_walkable_terrain, "Dims non-walkable parts of the map and outlines walkable terrain.");
+    if (options.show_walkable_terrain) {
+        bool changed = false;
+        changed |= ColorRow("Non-walkable shading", &options.terrain_outside_color.value);
+        changed |= ColorRow("Edge line", &options.terrain_edge_color.value);
+        changed |= ColorRow("Walkable glow", &options.terrain_glow_color.value);
+        if (changed) {
+            terrain_map = GW::Constants::MapID::None;
+        }
+    }
+    EndCard();
+
+    BeginCard("Navigation", ICON_FA_ROUTE);
+    Toggle("Show my route on the mission map", &options.show_navigation, "Draws the same line the minimap and the in-world trail show.");
+    if (Button(ICON_FA_ROUTE "  Open the navigation page")) {
+        CompanionWindow::Open("Navigation");
+    }
+    EndCard();
+
+    BeginCard("Terrain colours", ICON_FA_PALETTE);
+    if (Button(ICON_FA_UNDO "  Reset the walkable terrain colours")) {
+        const Options defaults;
+        options.terrain_outside_color = defaults.terrain_outside_color;
+        options.terrain_edge_color = defaults.terrain_edge_color;
+        options.terrain_glow_color = defaults.terrain_glow_color;
+        if (options.show_walkable_terrain) {
+            terrain_map = GW::Constants::MapID::None;
+        }
+    }
+    EndCard();
+}

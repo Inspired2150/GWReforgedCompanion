@@ -1,0 +1,251 @@
+#include "../core/Common.h"
+
+#include "../core/Fonts.h"
+#include "../core/Host.h"
+#include "../core/Paths.h"
+#include "../core/Settings.h"
+#include "CompanionWindow.h"
+#include "GwUi.h"
+
+#include <shellapi.h>
+
+namespace {
+    struct Page {
+        std::string name;
+        const char* icon = nullptr;
+        std::string subtitle;
+        std::function<void()> draw;
+        float weighting = 100.f;
+    };
+
+    std::vector<Page>& Pages()
+    {
+        static std::vector<Page> pages;
+        return pages;
+    }
+
+    CompanionWindow::Options settings;
+    int selected_page = 0;
+    constexpr float SIDEBAR_WIDTH = 214.f;
+    constexpr float NAV_ITEM_HEIGHT = 44.f;
+
+    void DrawBrand(ImDrawList* draw_list, const ImVec2& origin)
+    {
+        const ImVec2 title_pos{origin.x + 22.f, origin.y + 20.f};
+        GwUi::Diamond(draw_list, {title_pos.x + 4.f, title_pos.y + 11.f}, 5.f, GwUi::kGold);
+        ImGui::PushFont(Fonts::Main(), Fonts::Px(Fonts::Size::header1));
+        draw_list->AddText({title_pos.x + 18.f, title_pos.y}, GwUi::kGold, "GW Companion");
+        const auto line = ImGui::GetTextLineHeight();
+        ImGui::PopFont();
+        draw_list->AddText({title_pos.x + 18.f, title_pos.y + line + 2.f}, GwUi::kMuted, "Extras for Guild Wars");
+        GwUi::Ornament(draw_list, {origin.x + 16.f, origin.y + 78.f}, SIDEBAR_WIDTH - 32.f);
+    }
+
+    void DrawNavigation(ImDrawList* draw_list, const ImVec2& origin)
+    {
+        auto& pages = Pages();
+        auto y = origin.y + 98.f;
+        for (int i = 0; i < static_cast<int>(pages.size()); i++) {
+            const auto& page = pages[static_cast<size_t>(i)];
+            const ImVec2 min{origin.x + 10.f, y};
+            const ImVec2 max{origin.x + SIDEBAR_WIDTH - 10.f, y + NAV_ITEM_HEIGHT};
+            ImGui::SetCursorScreenPos(min);
+            ImGui::PushID(i);
+            if (ImGui::InvisibleButton("##nav", {max.x - min.x, NAV_ITEM_HEIGHT})) {
+                selected_page = i;
+            }
+            const bool hovered = ImGui::IsItemHovered();
+            ImGui::PopID();
+            const bool selected = selected_page == i;
+            if (selected) {
+                draw_list->AddRectFilledMultiColor(min, max, IM_COL32(86, 68, 36, 255), IM_COL32(40, 33, 22, 0), IM_COL32(40, 33, 22, 0), IM_COL32(86, 68, 36, 255));
+                draw_list->AddRectFilled(min, {min.x + 3.f, max.y}, GwUi::kGold, 2.f);
+            }
+            else if (hovered) {
+                draw_list->AddRectFilled(min, max, IM_COL32(255, 235, 190, 14), 4.f);
+            }
+            const auto text_height = ImGui::GetTextLineHeight();
+            const auto text_y = min.y + (NAV_ITEM_HEIGHT - text_height) / 2.f;
+            if (page.icon) {
+                draw_list->AddText({min.x + 16.f, text_y}, selected ? GwUi::kGold : GwUi::kMuted, page.icon);
+            }
+            draw_list->AddText({min.x + 46.f, text_y}, selected ? GwUi::kCream : (hovered ? GwUi::kGold : GwUi::kMuted), page.name.c_str());
+            y += NAV_ITEM_HEIGHT + 4.f;
+        }
+    }
+
+    void DrawAboutPage()
+    {
+        using namespace GwUi;
+        BeginCard("GW Companion", ICON_FA_COMPASS);
+        Stat("Version", GW_COMPANION_VERSION);
+        Stat("Settings folder", "Documents\\GWReforgedCompanion");
+        SliderFloat("Interface size", &settings.ui_scale, 0.8f, 1.8f, "%.2f", "How big text and panels are drawn, for the whole of GW Companion.");
+        Toggle("Show the floating button", &settings.show_button, "The small compass on the screen that opens this window. Bring it back from the launcher if you hide it.");
+        if (Button(ICON_FA_FOLDER_OPEN "  Open the settings folder")) {
+            ShellExecuteW(nullptr, L"open", Paths::Data().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_SAVE "  Save now")) {
+            Settings::Save();
+        }
+        EndCard();
+
+        BeginCard("Unload", ICON_FA_POWER_OFF);
+        Note("Takes GW Companion out of this game. Your settings are saved first. You can load it again from the launcher.");
+        ImGui::Dummy({1.f, 4.f});
+        if (Button(ICON_FA_POWER_OFF "  Unload GW Companion")) {
+            Host::RequestUnload();
+        }
+        EndCard();
+
+        BeginCard("Credits", ICON_FA_HEART);
+        Note("Built on GWCA, the open-source library that reads Guild Wars, and inspired by GWToolbox++, from the Guild Wars Dev Hub. Not made by or affiliated with ArenaNet or NCSoft.");
+        EndCard();
+    }
+} // namespace
+
+void CompanionWindow::Init()
+{
+    Settings::Register("GW Companion", &settings);
+    RegisterPage("About", ICON_FA_INFO_CIRCLE, "What is loaded, and how to take it out again", DrawAboutPage, 1000.f);
+}
+
+void CompanionWindow::RegisterPage(const char* name, const char* icon, const char* subtitle, std::function<void()> draw, const float weighting)
+{
+    auto& pages = Pages();
+    const auto existing = std::ranges::find_if(pages, [name](const Page& page) { return page.name == name; });
+    if (existing != pages.end()) {
+        return;
+    }
+    const auto position = std::ranges::find_if(pages, [weighting](const Page& page) { return page.weighting > weighting; });
+    pages.insert(position, Page{name, icon, subtitle, std::move(draw), weighting});
+}
+
+void CompanionWindow::Open(const char* page)
+{
+    settings.open = true;
+    if (!page) {
+        return;
+    }
+    const auto& pages = Pages();
+    for (size_t i = 0; i < pages.size(); i++) {
+        if (pages[i].name == page) {
+            selected_page = static_cast<int>(i);
+        }
+    }
+}
+
+void CompanionWindow::Draw(IDirect3DDevice9*)
+{
+    Fonts::UiScale() = std::clamp(settings.ui_scale, 0.7f, 2.2f);
+    if (settings.show_button) {
+        DrawButton();
+    }
+    if (settings.open) {
+        DrawWindow();
+    }
+}
+
+void CompanionWindow::DrawButton()
+{
+    const auto display = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos({display.x - 64.f, display.y * 0.5f}, ImGuiCond_FirstUseEver);
+    GwUi::PushTheme();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {6.f, 6.f});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 22.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.f);
+    constexpr auto flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoCollapse;
+    if (ImGui::Begin("GW Companion##button", nullptr, flags)) {
+        const auto draw_list = ImGui::GetWindowDrawList();
+        const auto start = ImGui::GetCursorScreenPos();
+        constexpr float size = 34.f;
+        ImGui::InvisibleButton("##open", {size, size});
+        const bool hovered = ImGui::IsItemHovered();
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && hovered && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 16.f) {
+            settings.open = !settings.open;
+        }
+        const ImVec2 centre{start.x + size / 2.f, start.y + size / 2.f};
+        draw_list->AddCircleFilled(centre, size / 2.f, settings.open ? IM_COL32(96, 78, 42, 255) : (hovered ? IM_COL32(60, 50, 32, 255) : IM_COL32(30, 27, 24, 255)));
+        draw_list->AddCircle(centre, size / 2.f, hovered || settings.open ? GwUi::kGold : GwUi::kGoldDim, 0, 1.6f);
+        const auto glyph = ImGui::CalcTextSize(ICON_FA_COMPASS);
+        draw_list->AddText({centre.x - glyph.x / 2.f, centre.y - glyph.y / 2.f}, hovered || settings.open ? GwUi::kGold : GwUi::kCream, ICON_FA_COMPASS);
+        if (hovered) {
+            ImGui::SetTooltip("GW Companion");
+        }
+        if (ImGui::BeginPopupContextWindow("##buttonmenu")) {
+            if (ImGui::MenuItem("Hide this button")) {
+                settings.show_button = false;
+            }
+            if (ImGui::MenuItem("Unload GW Companion")) {
+                Host::RequestUnload();
+            }
+            ImGui::EndPopup();
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+    GwUi::PopTheme();
+}
+
+void CompanionWindow::DrawWindow()
+{
+    const auto& pages = Pages();
+    if (pages.empty()) {
+        return;
+    }
+    selected_page = std::clamp(selected_page, 0, static_cast<int>(pages.size()) - 1);
+
+    const auto display = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos({display.x / 2.f, display.y / 2.f}, ImGuiCond_FirstUseEver, {0.5f, 0.5f});
+    ImGui::SetNextWindowSize({960.f, 720.f}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints({780.f, 480.f}, {FLT_MAX, FLT_MAX});
+    GwUi::PushTheme();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 7.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+    const auto flags = WindowFlags(ImGuiWindowFlags_NoScrollWithMouse);
+    if (ImGui::Begin(Name(), nullptr, flags)) {
+        const auto draw_list = ImGui::GetWindowDrawList();
+        const auto origin = ImGui::GetWindowPos();
+        const auto size = ImGui::GetWindowSize();
+
+        draw_list->AddRectFilled({origin.x, origin.y}, {origin.x + SIDEBAR_WIDTH, origin.y + size.y}, GwUi::kSidebar, 7.f, ImDrawFlags_RoundCornersLeft);
+        draw_list->AddLine({origin.x + SIDEBAR_WIDTH, origin.y + 10.f}, {origin.x + SIDEBAR_WIDTH, origin.y + size.y - 10.f}, GwUi::kEdgeSoft);
+        DrawBrand(draw_list, origin);
+        DrawNavigation(draw_list, origin);
+
+        // Drag handle across the top, and the close button
+        const auto content_x = origin.x + SIDEBAR_WIDTH;
+        ImGui::SetCursorScreenPos({origin.x, origin.y});
+        ImGui::InvisibleButton("##drag", {size.x - 44.f, 20.f});
+        if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.f) && !lock_move) {
+            ImGui::SetWindowPos({origin.x + ImGui::GetIO().MouseDelta.x, origin.y + ImGui::GetIO().MouseDelta.y});
+        }
+        ImGui::SetCursorScreenPos({origin.x + size.x - 36.f, origin.y + 8.f});
+        if (ImGui::InvisibleButton("##close", {26.f, 26.f})) {
+            settings.open = false;
+        }
+        const bool close_hovered = ImGui::IsItemHovered();
+        const auto close_size = ImGui::CalcTextSize(ICON_FA_TIMES);
+        draw_list->AddText({origin.x + size.x - 36.f + (26.f - close_size.x) / 2.f, origin.y + 8.f + (26.f - close_size.y) / 2.f}, close_hovered ? GwUi::kGold : GwUi::kMuted, ICON_FA_TIMES);
+
+        // The page
+        const auto& page = pages[static_cast<size_t>(selected_page)];
+        ImGui::SetCursorScreenPos({content_x + 24.f, origin.y + 18.f});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
+        if (ImGui::BeginChild("##page", {size.x - SIDEBAR_WIDTH - 24.f - 18.f, size.y - 18.f - 16.f}, ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
+            GwUi::PageHeader(page.icon, page.name.c_str(), page.subtitle.c_str());
+            page.draw();
+            ImGui::Dummy({1.f, 8.f});
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+
+        draw_list->AddRect(origin, {origin.x + size.x, origin.y + size.y}, GwUi::kEdge, 7.f);
+        draw_list->AddRect({origin.x + 3.f, origin.y + 3.f}, {origin.x + size.x - 3.f, origin.y + size.y - 3.f}, IM_COL32(255, 235, 190, 16), 5.f);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+    GwUi::PopTheme();
+}

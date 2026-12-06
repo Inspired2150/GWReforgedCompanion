@@ -1,0 +1,36 @@
+#pragma once
+
+#include "../core/Feature.h"
+
+// The home of GW Companion: one themed window with a page per feature, and a small floating button to open it.
+// Features register their own page with RegisterPage and draw it with the GwUi widgets.
+class CompanionWindow : public Panel {
+public:
+    static CompanionWindow& Instance()
+    {
+        static CompanionWindow instance;
+        return instance;
+    }
+
+    [[nodiscard]] const char* Name() const override { return "GW Companion"; }
+    [[nodiscard]] const char* Icon() const override { return ICON_FA_COMPASS; }
+
+    struct Options {
+        bool open = true;
+        bool show_button = true;
+        float ui_scale = 1.15f;
+    };
+
+    void Init() override;
+    void Draw(IDirect3DDevice9*) override;
+
+    // weighting orders the pages in the sidebar, lowest first
+    static void RegisterPage(const char* name, const char* icon, const char* subtitle, std::function<void()> draw, float weighting = 100.f);
+
+    // Show the window, optionally on a given page
+    static void Open(const char* page = nullptr);
+
+private:
+    void DrawButton();
+    void DrawWindow();
+};

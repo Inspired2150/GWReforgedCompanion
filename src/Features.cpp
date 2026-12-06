@@ -1,0 +1,30 @@
+#include "core/Common.h"
+
+#include "core/Feature.h"
+#include "features/DamageMeter.h"
+#include "features/ExperienceBar.h"
+#include "features/Minimap.h"
+#include "features/MissionMap.h"
+#include "features/Navigation.h"
+#include "features/NavigationTrail.h"
+#include "features/QuestTracker.h"
+#include "features/UnitFrames.h"
+#include "ui/CompanionWindow.h"
+
+namespace {
+    // Every feature is added here, once, before the host starts. The order is the order they draw in.
+    struct Registration {
+        Registration()
+        {
+            Features::Add(&ExperienceBar::Instance());
+            Features::Add(&QuestTracker::Instance());
+            Features::Add(&UnitFrames::Instance());
+            Features::Add(&DamageMeter::Instance());
+            Features::Add(&Navigation::Instance());
+            Features::Add(&NavigationTrail::Instance());
+            Features::Add(&Minimap::Instance());
+            Features::Add(&MissionMap::Instance());
+            Features::Add(&CompanionWindow::Instance());
+        }
+    } registration;
+} // namespace

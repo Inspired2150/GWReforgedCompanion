@@ -1,0 +1,52 @@
+#pragma once
+
+#include <GWCA/Constants/Constants.h>
+#include <GWCA/GameContainers/GamePos.h>
+
+// One place that knows where each map sits on the world map, how game coordinates convert to world-map coordinates,
+// and how the zones connect. Navigation uses it to plan a route through several maps; the world map overlay uses it to
+// find the map under the cursor.
+namespace WorldMap {
+    struct Connection {
+        GW::Constants::MapID from = GW::Constants::MapID::None;
+        GW::Constants::MapID to = GW::Constants::MapID::None;
+        GW::Vec2f from_game{};
+        GW::Vec2f to_game{};
+        GW::Vec2f from_world{};
+        GW::Vec2f to_world{};
+        int from_type = 0;
+        int to_type = 0;
+        bool one_way = false;
+        bool no_draw = false;
+    };
+
+    // Loads the portal connections. Call once after Paths are ready.
+    void Init();
+
+    const std::vector<Connection>& Connections();
+
+    // The world-map point that corresponds to game position (0, 0) on this map.
+    bool Anchor(GW::Constants::MapID map_id, GW::Vec2f& anchor);
+    bool GameToWorld(GW::Constants::MapID map_id, const GW::Vec2f& game, GW::Vec2f& world);
+    bool WorldToGame(GW::Constants::MapID map_id, const GW::Vec2f& world, GW::Vec2f& game);
+
+    // The map's rectangle on the world map (from the game's area info).
+    bool Bounds(GW::Constants::MapID map_id, ImVec2& min, ImVec2& max);
+    // The map whose world-map rectangle contains the point, on the given continent.
+    bool MapAt(const GW::Vec2f& world, GW::Continent continent, GW::Constants::MapID& map_id);
+    // The walkable map (one with connections to other maps) closest to a world-map point; 0 distance when the point is inside it.
+    bool NearestMap(const GW::Vec2f& world, GW::Continent continent, GW::Constants::MapID& map_id);
+    // The icon position the game itself uses for a marker on this map.
+    bool MarkerPosition(GW::Constants::MapID map_id, GW::Vec2f& world);
+
+    // The id of the map's data in the game archive. The game only fills it in for maps you have visited, so this falls
+    // back to a table that ships with the companion. 0 when unknown.
+    uint32_t FileId(GW::Constants::MapID map_id);
+    // True when both maps are on the same continent (so a walkable route between them can exist).
+    bool SameContinent(GW::Constants::MapID a, GW::Constants::MapID b);
+
+    // The maps to travel through, starting with `from` and ending with `to`.
+    std::vector<GW::Constants::MapID> FindMapPath(GW::Constants::MapID from, GW::Constants::MapID to);
+    // Game positions of the entrances on `from` that lead to `to`.
+    bool PortalPositions(GW::Constants::MapID from, GW::Constants::MapID to, std::vector<GW::Vec2f>& positions);
+} // namespace WorldMap

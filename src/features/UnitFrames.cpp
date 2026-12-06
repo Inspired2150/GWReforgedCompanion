@@ -1,0 +1,1158 @@
+#include "../core/Common.h"
+
+#include <fstream>
+
+#include <glaze/glaze.hpp>
+
+#include <GWCA/Constants/Skills.h>
+#include <GWCA/Context/WorldContext.h>
+#include <GWCA/GameEntities/Agent.h>
+#include <GWCA/GameEntities/Hero.h>
+#include <GWCA/GameEntities/Party.h>
+#include <GWCA/GameEntities/Player.h>
+#include <GWCA/GameEntities/Skill.h>
+#include <GWCA/Managers/AgentMgr.h>
+#include <GWCA/Managers/EffectMgr.h>
+#include <GWCA/Managers/GameThreadMgr.h>
+#include <GWCA/Managers/MapMgr.h>
+#include <GWCA/Managers/PartyMgr.h>
+#include <GWCA/Managers/PlayerMgr.h>
+#include <GWCA/Managers/SkillbarMgr.h>
+
+#include "../core/EncString.h"
+#include "../core/GameData.h"
+#include "../core/Paths.h"
+#include "../core/Settings.h"
+#include "../core/Text.h"
+#include "../core/Textures.h"
+#include "../ui/CompanionWindow.h"
+#include "../ui/GwUi.h"
+#include "UnitFrames.h"
+
+// Toolbox keeps its unit frame settings in this shape; every key is optional so a file that changes still loads.
+struct ToolboxUnitFramesSettings {
+    std::optional<bool> visible;
+    std::optional<bool> lock_move;
+    std::optional<int> style;
+    std::optional<float> portrait_size;
+    std::optional<float> frame_width;
+    std::optional<float> frame_height;
+    std::optional<float> spacing;
+    std::optional<bool> show_group_1;
+    std::optional<bool> show_group_2;
+    std::optional<bool> show_group_3;
+    std::optional<bool> show_pets;
+    std::optional<bool> hide_in_outpost;
+    std::optional<bool> highlight_target;
+    std::optional<bool> smooth_health;
+    std::optional<bool> dynamic_health_color;
+    std::optional<bool> class_colors;
+    std::optional<bool> show_profession_icons;
+    std::optional<bool> show_names;
+    std::optional<bool> show_energy;
+    std::optional<float> energy_height;
+    std::optional<int> health_text;
+    std::optional<float> text_scale;
+    std::optional<bool> show_debuffs;
+    std::optional<bool> show_boons;
+    std::optional<float> aura_size;
+    std::optional<int> icons_per_row;
+    std::optional<bool> debuff_timers;
+    std::optional<std::string> background_color;
+    std::optional<std::string> border_color;
+    std::optional<std::string> target_color;
+    std::optional<std::string> energy_color;
+    std::optional<std::string> health_color;
+    std::optional<bool> tint_by_profession;
+    std::optional<std::string> tile_color;
+    std::optional<float> tile_brightness;
+    std::optional<float> tile_opacity;
+    std::optional<int> cloud_pattern;
+    std::optional<float> cloud_opacity;
+    std::optional<float> cloud_brightness;
+    std::optional<float> cloud_zoom;
+    std::optional<float> cloud_offset_x;
+    std::optional<float> cloud_offset_y;
+    std::optional<bool> cloud_alternate;
+};
+
+namespace {
+    UnitFrames::Options settings;
+
+    ImU32 ProfessionColor(const GW::Constants::Profession profession)
+    {
+        const auto index = static_cast<size_t>(profession);
+        return index >= 1 && index <= settings.profession_colors.size() ? settings.profession_colors[index - 1].value : GameData::ProfessionColor(profession);
+    }
+
+    ImU32 ParseToolboxColor(const std::string& text)
+    {
+        const auto value = static_cast<uint32_t>(strtoul(text.c_str(), nullptr, 0));
+        const auto alpha = (value >> 24) & 0xFF;
+        const auto red = (value >> 16) & 0xFF;
+        const auto green = (value >> 8) & 0xFF;
+        const auto blue = value & 0xFF;
+        return (alpha << IM_COL32_A_SHIFT) | (blue << IM_COL32_B_SHIFT) | (green << IM_COL32_G_SHIFT) | red;
+    }
+
+    // Toolbox's Unit Frames settings are the same options under the same names, so a one-time import gives the same
+    // frames the player already knows instead of companion's defaults.
+    void ImportToolboxSettings()
+    {
+        const auto documents = Paths::Data().parent_path();
+        const auto toolbox = documents / L"GWToolboxpp";
+        std::error_code error;
+        if (!std::filesystem::exists(toolbox, error)) {
+            return;
+        }
+        std::filesystem::path source;
+        for (std::filesystem::recursive_directory_iterator it(toolbox, std::filesystem::directory_options::skip_permission_denied, error), end; it != end; it.increment(error)) {
+            if (error) {
+                break;
+            }
+            if (it->is_regular_file(error) && it->path().filename() == L"Unit Frames.json") {
+                source = it->path();
+                break;
+            }
+        }
+        if (source.empty()) {
+            return;
+        }
+        std::ifstream file(source, std::ios::binary);
+        if (!file) {
+            return;
+        }
+        const std::string buffer{std::istreambuf_iterator(file), {}};
+        ToolboxUnitFramesSettings document;
+        if (glz::read<glz::opts{.error_on_unknown_keys = false}>(document, buffer)) {
+            Log::Log("unit frames: could not read the toolbox settings");
+            return;
+        }
+        const auto apply = [](const auto& from, auto& to) {
+            if (from) {
+                to = *from;
+            }
+        };
+        apply(document.visible, settings.visible);
+        apply(document.lock_move, settings.lock_move);
+        apply(document.style, settings.style);
+        apply(document.portrait_size, settings.portrait_size);
+        apply(document.frame_width, settings.frame_width);
+        apply(document.frame_height, settings.frame_height);
+        apply(document.spacing, settings.spacing);
+        apply(document.show_group_1, settings.show_group_1);
+        apply(document.show_group_2, settings.show_group_2);
+        apply(document.show_group_3, settings.show_group_3);
+        apply(document.show_pets, settings.show_pets);
+        apply(document.hide_in_outpost, settings.hide_in_outpost);
+        apply(document.highlight_target, settings.highlight_target);
+        apply(document.smooth_health, settings.smooth_health);
+        apply(document.dynamic_health_color, settings.dynamic_health_color);
+        apply(document.class_colors, settings.class_colors);
+        apply(document.show_profession_icons, settings.show_profession_icons);
+        apply(document.show_names, settings.show_names);
+        apply(document.show_energy, settings.show_energy);
+        apply(document.energy_height, settings.energy_height);
+        apply(document.health_text, settings.health_text);
+        apply(document.text_scale, settings.text_scale);
+        apply(document.show_debuffs, settings.show_debuffs);
+        apply(document.show_boons, settings.show_boons);
+        apply(document.aura_size, settings.aura_size);
+        apply(document.icons_per_row, settings.icons_per_row);
+        apply(document.debuff_timers, settings.debuff_timers);
+        apply(document.tint_by_profession, settings.tint_by_profession);
+        apply(document.tile_brightness, settings.tile_brightness);
+        apply(document.tile_opacity, settings.tile_opacity);
+        apply(document.cloud_pattern, settings.cloud_pattern);
+        apply(document.cloud_opacity, settings.cloud_opacity);
+        apply(document.cloud_brightness, settings.cloud_brightness);
+        apply(document.cloud_zoom, settings.cloud_zoom);
+        apply(document.cloud_offset_x, settings.cloud_offset_x);
+        apply(document.cloud_offset_y, settings.cloud_offset_y);
+        apply(document.cloud_alternate, settings.cloud_alternate);
+        settings.health_text = std::clamp(settings.health_text, 0, 3);
+        settings.style = std::clamp(settings.style, 0, 1);
+        settings.icons_per_row = std::clamp(settings.icons_per_row, 1, 16);
+        const auto apply_color = [](const std::optional<std::string>& from, Colors::SettingColor& to) {
+            if (from) {
+                to.value = ParseToolboxColor(*from);
+            }
+        };
+        apply_color(document.background_color, settings.background_color);
+        apply_color(document.border_color, settings.border_color);
+        apply_color(document.target_color, settings.target_color);
+        apply_color(document.energy_color, settings.energy_color);
+        apply_color(document.health_color, settings.health_color);
+        apply_color(document.tile_color, settings.tile_color);
+        Log::Log("unit frames: imported the toolbox settings (health text %d)", settings.health_text);
+    }
+
+
+    constexpr float ICON_GAP = 2.f;
+    constexpr float DEBUFF_MARGIN = 5.f;
+    constexpr float DRAG_THRESHOLD = 4.f;
+    constexpr const char* health_text_names[] = {"None", "Percent", "Current", "Current | Percent"};
+
+    constexpr ImU32 LEVEL_GOLD = IM_COL32(232, 196, 96, 255);
+    constexpr const char* style_names[] = {"Classic", "Guild Wars 2"};
+
+    constexpr ImU32 CONDITION_BORDER = IM_COL32(215, 95, 70, 255);
+    constexpr ImU32 HEX_BORDER = IM_COL32(165, 95, 220, 255);
+    constexpr ImU32 ENCHANTMENT_BORDER = IM_COL32(95, 190, 225, 255);
+
+    std::map<std::wstring, std::unique_ptr<EncString>> names;
+    std::unordered_map<uint32_t, float> displayed_health;
+    bool dragged = false;
+
+    struct Member {
+        uint32_t agent_id = 0;
+        bool is_self = false;
+        uint32_t hero_id = 0;
+        int group = 0; // 0 based group of four; PET_GROUP for pets
+        bool is_pet = false;
+    };
+
+    constexpr int PET_GROUP = 100;
+
+    struct Aura {
+        GW::Constants::SkillID skill_id;
+        ImU32 border;
+        float remaining;
+    };
+
+    struct Auras {
+        std::vector<Aura> boons;
+        std::vector<Aura> harms;
+    };
+
+    ImU32 Scale(const ImU32 color, const float factor)
+    {
+        const auto channel = [color, factor](const int shift) {
+            return static_cast<ImU32>(std::clamp(static_cast<float>((color >> shift) & 0xFF) * factor, 0.f, 255.f));
+        };
+        return (color & IM_COL32_A_MASK) | (channel(IM_COL32_R_SHIFT) << IM_COL32_R_SHIFT) | (channel(IM_COL32_G_SHIFT) << IM_COL32_G_SHIFT) | (channel(IM_COL32_B_SHIFT) << IM_COL32_B_SHIFT);
+    }
+
+    ImU32 WithAlpha(const ImU32 color, const ImU32 alpha)
+    {
+        return (color & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
+    }
+
+    ImU32 Grey(const ImU32 color)
+    {
+        const auto level = static_cast<ImU32>((((color >> IM_COL32_R_SHIFT) & 0xFF) + ((color >> IM_COL32_G_SHIFT) & 0xFF) + ((color >> IM_COL32_B_SHIFT) & 0xFF)) / 3);
+        return IM_COL32(level, level, level, (color >> IM_COL32_A_SHIFT) & 0xFF);
+    }
+
+    ImU32 HealthGradient(const float fraction)
+    {
+        const auto red = static_cast<int>(std::clamp(2.f * (1.f - fraction), 0.f, 1.f) * 190.f + 40.f);
+        const auto green = static_cast<int>(std::clamp(2.f * fraction, 0.f, 1.f) * 150.f + 50.f);
+        return IM_COL32(red, green, 55, 255);
+    }
+
+    const std::string& EncodedName(const wchar_t* encoded)
+    {
+        static const std::string empty;
+        if (!encoded || !*encoded) {
+            return empty;
+        }
+        auto& name = names[encoded];
+        if (!name) {
+            name = std::make_unique<EncString>(encoded);
+        }
+        return name->string();
+    }
+
+    void Shadowed(ImDrawList* draw_list, const ImVec2& pos, const ImU32 color, const char* text)
+    {
+        draw_list->AddText({pos.x + 1.f, pos.y + 1.f}, IM_COL32(0, 0, 0, 230), text);
+        draw_list->AddText(pos, color, text);
+    }
+
+    std::vector<Member> CollectMembers()
+    {
+        std::vector<Member> party_members;
+        const auto party = GW::PartyMgr::GetPartyInfo();
+        const auto self_id = GW::Agents::GetControlledCharacterId();
+        const auto self = static_cast<GW::AgentLiving*>(GW::Agents::GetAgentByID(self_id));
+        if (!party || !self || !self->GetIsLivingType()) {
+            return party_members;
+        }
+        const auto add = [&party_members, self_id](const uint32_t agent_id, const uint32_t hero_id = 0) {
+            if (agent_id != 0) {
+                Member member;
+                member.agent_id = agent_id;
+                member.is_self = agent_id == self_id;
+                member.hero_id = hero_id;
+                party_members.push_back(member);
+            }
+        };
+
+        // Your character and heroes first, then the other players with their heroes, then henchmen
+        add(self_id);
+        for (const auto& hero : party->heroes) {
+            if (hero.owner_player_id == self->login_number) {
+                add(hero.agent_id, static_cast<uint32_t>(hero.hero_id));
+            }
+        }
+        for (const auto& player : party->players) {
+            if (player.login_number == self->login_number) {
+                continue;
+            }
+            if (const auto other = GW::PlayerMgr::GetPlayerByID(player.login_number)) {
+                add(other->agent_id);
+            }
+            for (const auto& hero : party->heroes) {
+                if (hero.owner_player_id == player.login_number) {
+                    add(hero.agent_id, static_cast<uint32_t>(hero.hero_id));
+                }
+            }
+        }
+        for (const auto& henchman : party->henchmen) {
+            add(henchman.agent_id);
+        }
+
+        const std::array group_enabled = {settings.show_group_1, settings.show_group_2, settings.show_group_3};
+        std::vector<Member> members;
+        for (size_t i = 0; i < party_members.size(); i++) {
+            const auto group = i / 4;
+            if (group < group_enabled.size() && group_enabled[group]) {
+                party_members[i].group = static_cast<int>(group);
+                members.push_back(party_members[i]);
+            }
+        }
+
+        if (settings.show_pets) {
+            if (const auto world = GW::GetWorldContext()) {
+                for (const auto& pet : world->pets) {
+                    if (pet.agent_id == 0 || !GW::Agents::GetAgentByID(pet.agent_id)) {
+                        continue;
+                    }
+                    static std::set<uint32_t> reported_pets;
+                    if (reported_pets.insert(pet.agent_id).second) {
+                        Log::Log("[frames] pet agent %u owner %u model files %u/%u custom name '%s'", pet.agent_id, pet.owner_agent_id, pet.model_file_id1, pet.model_file_id2,
+                                 pet.pet_name ? Text::Utf8(pet.pet_name).c_str() : "");
+                    }
+                    Member member;
+                    member.agent_id = pet.agent_id;
+                    member.is_pet = true;
+                    member.group = PET_GROUP;
+                    members.push_back(member);
+                }
+            }
+        }
+        return members;
+    }
+
+    std::string NameOf(const GW::AgentLiving* living)
+    {
+        if (living->login_number != 0) {
+            const auto player = GW::PlayerMgr::GetPlayerByID(living->login_number);
+            return player ? EncodedName(player->name_enc) : std::string();
+        }
+        return EncodedName(GW::Agents::GetAgentEncName(living->agent_id));
+    }
+
+    Auras CollectAuras(const uint32_t agent_id)
+    {
+        Auras auras;
+        std::vector<Aura> hexes;
+        const auto effects = GW::Effects::GetAgentEffects(agent_id);
+        if (!effects) {
+            return auras;
+        }
+        for (const auto& effect : *effects) {
+            const auto skill = GW::SkillbarMgr::GetSkillConstantData(effect.skill_id);
+            if (!skill) {
+                continue;
+            }
+            const float remaining = effect.duration > 0.f ? static_cast<float>(effect.GetTimeRemaining()) / 1000.f : 0.f;
+            switch (skill->type) {
+                case GW::Constants::SkillType::Condition:
+                    auras.harms.push_back({effect.skill_id, CONDITION_BORDER, remaining});
+                    break;
+                case GW::Constants::SkillType::Hex:
+                    hexes.push_back({effect.skill_id, HEX_BORDER, remaining});
+                    break;
+                case GW::Constants::SkillType::Enchantment:
+                case GW::Constants::SkillType::Stance:
+                case GW::Constants::SkillType::Shout:
+                case GW::Constants::SkillType::Chant:
+                case GW::Constants::SkillType::Preparation:
+                case GW::Constants::SkillType::Form:
+                case GW::Constants::SkillType::Glyph:
+                case GW::Constants::SkillType::WeaponSpell:
+                case GW::Constants::SkillType::EchoRefrain:
+                    if (settings.show_boons) {
+                        auras.boons.push_back({effect.skill_id, ENCHANTMENT_BORDER, remaining});
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+        auras.harms.insert(auras.harms.end(), hexes.begin(), hexes.end());
+        return auras;
+    }
+
+    void AuraTooltip(const Aura& aura)
+    {
+        const auto& name = GameData::SkillName(aura.skill_id)->string();
+        if (aura.remaining > 0.5f) {
+            ImGui::SetTooltip("%s\n%.0f seconds remaining", name.c_str(), aura.remaining);
+        }
+        else {
+            ImGui::SetTooltip("%s", name.c_str());
+        }
+    }
+
+    constexpr float FLASH_THRESHOLD = 3.f;
+
+    // Buffs and conditions that are about to run out fade out and back in, like in Guild Wars 2
+    ImU32 AuraTint(const Aura& aura)
+    {
+        if (!settings.debuff_timers || aura.remaining <= 0.f || aura.remaining >= FLASH_THRESHOLD) {
+            return IM_COL32_WHITE;
+        }
+        const auto wave = 0.5f + 0.5f * std::cos(static_cast<float>(ImGui::GetTime()) * 5.5f);
+        return IM_COL32(255, 255, 255, static_cast<int>(70.f + 185.f * wave));
+    }
+
+    void DrawAuras(ImDrawList* draw_list, const ImVec2& origin, const float frame_height, const Auras& all_auras, const float scale)
+    {
+        const auto size = settings.aura_size * scale;
+        const auto gap = ICON_GAP * scale;
+        const auto per_row = std::max(settings.icons_per_row, 1);
+        const auto rows = std::max(1, static_cast<int>((frame_height + gap) / (size + gap)));
+        const auto capacity = static_cast<size_t>(per_row * rows);
+        const auto mouse = ImGui::GetMousePos();
+        std::vector<Aura> auras = all_auras.harms;
+        auras.insert(auras.end(), all_auras.boons.begin(), all_auras.boons.end());
+
+        for (size_t i = 0; i < auras.size() && i < capacity; i++) {
+            const auto& aura = auras[i];
+            const auto column = static_cast<float>(i % per_row);
+            const auto row = static_cast<float>(i / per_row);
+            const ImVec2 min{origin.x + column * (size + gap), origin.y + row * (size + gap)};
+            const ImVec2 max{min.x + size, min.y + size};
+
+            const auto tint = AuraTint(aura);
+            draw_list->AddRectFilled({min.x - 1.f, min.y - 1.f}, {max.x + 1.f, max.y + 1.f}, (aura.border & 0x00FFFFFF) | (tint & 0xFF000000));
+            const auto texture = GameData::SkillIcon(aura.skill_id);
+            if (texture && *texture) {
+                const auto uv1 = GwUi::UvCrop(*texture, {size, size});
+                draw_list->AddImage(*texture, min, max, {0.f, 0.f}, uv1, tint);
+            }
+            else {
+                draw_list->AddRectFilled(min, max, IM_COL32(30, 30, 34, 255));
+            }
+            if (mouse.x >= min.x && mouse.x <= max.x && mouse.y >= min.y && mouse.y <= max.y) {
+                AuraTooltip(aura);
+            }
+        }
+    }
+
+    struct FrameView {
+        ImDrawList* draw_list;
+        const GW::AgentLiving* agent;
+        ImVec2 origin;
+        ImVec2 max;
+        float width;
+        float height;
+        float scale;
+        float shown_health;
+        bool dead;
+        bool is_self;
+        bool highlighted;
+        GW::Constants::Profession primary;
+        GW::Constants::Profession secondary;
+    };
+
+    std::string HealthText(const FrameView& view)
+    {
+        char text[40] = {};
+        const auto max_hp = GameData::MaxHp(view.agent);
+        const auto percent = std::round(view.agent->hp * 100.f);
+        char current[16] = {};
+        if (max_hp > 0) {
+            GameData::FormatValue(current, sizeof(current), view.agent->hp * static_cast<float>(max_hp));
+        }
+        if (view.dead) {
+            snprintf(text, sizeof(text), settings.style == 1 ? "Defeated" : "Dead");
+        }
+        else if (settings.health_text == 1 || (settings.health_text > 1 && max_hp == 0) || (settings.style == 1 && settings.health_text == 3)) {
+            snprintf(text, sizeof(text), "%.0f%%", percent);
+        }
+        else if (settings.health_text == 2) {
+            snprintf(text, sizeof(text), "%s", current);
+        }
+        else if (settings.health_text == 3) {
+            snprintf(text, sizeof(text), "%s | %.0f%%", current, percent);
+        }
+        return text;
+    }
+
+    // Guild Wars 2 health colors: green while healthy, a warm orange around the middle, red when low
+    ImU32 HealthByAmount(const float health)
+    {
+        constexpr ImU32 healthy = IM_COL32(82, 168, 62, 255);
+        constexpr ImU32 hurt = IM_COL32(226, 150, 44, 255);
+        constexpr ImU32 critical = IM_COL32(204, 52, 42, 255);
+        const auto fraction = std::clamp(health, 0.f, 1.f);
+        if (fraction >= 0.6f) {
+            return healthy;
+        }
+        if (fraction >= 0.4f) {
+            return GwUi::Lerp(hurt, healthy, (fraction - 0.4f) / 0.2f);
+        }
+        if (fraction >= 0.25f) {
+            return hurt;
+        }
+        if (fraction >= 0.1f) {
+            return GwUi::Lerp(critical, hurt, (fraction - 0.1f) / 0.15f);
+        }
+        return critical;
+    }
+
+    ImU32 BarColor(const FrameView& view)
+    {
+        if (settings.style == 1 && settings.dynamic_health_color) {
+            const auto dynamic = HealthByAmount(view.shown_health) | IM_COL32_A_MASK;
+            return view.dead ? Grey(dynamic) : dynamic;
+        }
+        auto color = settings.class_colors ? ProfessionColor(view.primary) : settings.health_color.value;
+        if (!settings.class_colors && settings.health_color.value == 0) {
+            color = HealthGradient(view.shown_health);
+        }
+        color |= IM_COL32_A_MASK;
+        return view.dead ? Grey(color) : color;
+    }
+
+    void PaintClassic(const FrameView& view)
+    {
+        const auto draw_list = view.draw_list;
+        const auto scale = view.scale;
+        const auto& origin = view.origin;
+        const auto& max = view.max;
+        const auto inner = 2.f * scale;
+        draw_list->AddRectFilled(origin, max, settings.background_color);
+
+        auto bar_left = origin.x + inner;
+        if (settings.show_profession_icons) {
+            const auto icon = (view.height - 3.f * inner) / 2.f;
+            const GW::Constants::Profession professions[] = {view.primary, view.secondary};
+            for (size_t i = 0; i < 2; i++) {
+                if (professions[i] == GW::Constants::Profession::None) {
+                    continue;
+                }
+                const auto texture = GameData::ProfessionIcon(professions[i]);
+                if (texture && *texture) {
+                    const ImVec2 min{origin.x + inner, origin.y + inner + static_cast<float>(i) * (icon + inner)};
+                    const auto uv1 = GwUi::UvCrop(*texture, {icon, icon});
+                    draw_list->AddImage(*texture, min, {min.x + icon, min.y + icon}, {0.f, 0.f}, uv1, view.dead ? IM_COL32(150, 150, 150, 200) : IM_COL32_WHITE);
+                }
+            }
+            bar_left += icon + inner;
+        }
+
+        const bool show_energy = settings.show_energy && view.is_self;
+        const auto energy_height = show_energy ? settings.energy_height * scale : 0.f;
+        const auto bar_right = max.x - inner;
+        const auto bar_top = origin.y + inner;
+        const auto bar_bottom = max.y - inner - (show_energy ? energy_height + inner : 0.f);
+
+        draw_list->AddRectFilled({bar_left, bar_top}, {bar_right, bar_bottom}, IM_COL32(8, 9, 11, 255));
+        const auto fill_color = BarColor(view);
+        const auto fill_right = bar_left + (bar_right - bar_left) * std::clamp(view.shown_health, 0.f, 1.f);
+        if (fill_right > bar_left) {
+            draw_list->AddRectFilledMultiColor({bar_left, bar_top}, {fill_right, bar_bottom}, Scale(fill_color, 1.15f), Scale(fill_color, 1.15f), Scale(fill_color, 0.72f), Scale(fill_color, 0.72f));
+            draw_list->AddRectFilled({bar_left, bar_top}, {fill_right, bar_top + 1.f}, IM_COL32(255, 255, 255, 40));
+        }
+        if (show_energy) {
+            const ImVec2 energy_min{bar_left, bar_bottom + inner};
+            const ImVec2 energy_max{bar_right, bar_bottom + inner + energy_height};
+            draw_list->AddRectFilled(energy_min, energy_max, IM_COL32(8, 9, 11, 255));
+            draw_list->AddRectFilled(energy_min, {energy_min.x + (energy_max.x - energy_min.x) * std::clamp(view.agent->energy, 0.f, 1.f), energy_max.y}, settings.energy_color);
+        }
+
+        const auto font = ImGui::GetFont();
+        const auto font_size = ImGui::GetFontSize() * settings.text_scale;
+        const auto text_y = bar_top + (bar_bottom - bar_top - font_size) / 2.f;
+        const auto health_text = HealthText(view);
+        const auto text_width = font->CalcTextSizeA(font_size, FLT_MAX, 0.f, health_text.c_str()).x;
+        const auto text_left = bar_right - text_width - 4.f * scale;
+        const auto name_left = bar_left + 4.f * scale;
+        const auto name = NameOf(view.agent);
+        draw_list->PushClipRect({bar_left, bar_top}, {bar_right, bar_bottom}, true);
+        draw_list->PushClipRect({name_left, bar_top}, {std::max(name_left, text_left - 4.f * scale), bar_bottom}, true);
+        draw_list->AddText(font, font_size, {name_left + 1.f, text_y + 1.f}, IM_COL32(0, 0, 0, 230), name.c_str());
+        draw_list->AddText(font, font_size, {name_left, text_y}, view.dead ? IM_COL32(170, 170, 170, 255) : IM_COL32_WHITE, name.c_str());
+        draw_list->PopClipRect();
+        draw_list->AddText(font, font_size, {text_left + 1.f, text_y + 1.f}, IM_COL32(0, 0, 0, 230), health_text.c_str());
+        draw_list->AddText(font, font_size, {text_left, text_y}, IM_COL32_WHITE, health_text.c_str());
+        draw_list->PopClipRect();
+
+        draw_list->AddRect(origin, max, view.highlighted ? settings.target_color.value : settings.border_color.value, 0.f, 0, view.highlighted ? 2.f : 1.f);
+    }
+
+    void HandleInteraction(const uint32_t agent_id)
+    {
+        if (ImGui::IsItemActivated()) {
+            dragged = false;
+        }
+        if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, DRAG_THRESHOLD)) {
+            dragged = true;
+            if (!UnitFrames::Instance().lock_move) {
+                const auto window_pos = ImGui::GetWindowPos();
+                const auto delta = ImGui::GetIO().MouseDelta;
+                ImGui::SetWindowPos({window_pos.x + delta.x, window_pos.y + delta.y});
+            }
+        }
+        if (ImGui::IsItemDeactivated() && !dragged && ImGui::IsItemHovered()) {
+            GW::GameThread::Enqueue([agent_id] { GW::Agents::ChangeTarget(agent_id); });
+        }
+    }
+
+    void Outlined(ImDrawList* draw_list, ImFont* font, const float size, const ImVec2& pos, const ImU32 color, const char* text)
+    {
+        constexpr ImU32 outline = IM_COL32(0, 0, 0, 235);
+        for (const auto& offset : {ImVec2(-1.f, 0.f), ImVec2(1.f, 0.f), ImVec2(0.f, -1.f), ImVec2(0.f, 1.f)}) {
+            draw_list->AddText(font, size, {pos.x + offset.x, pos.y + offset.y}, outline, text);
+        }
+        draw_list->AddText(font, size, pos, color, text);
+    }
+
+    void ProfessionIcon(ImDrawList* draw_list, const GW::Constants::Profession profession, const ImVec2& min, const float size, const ImU32 tint)
+    {
+        if (profession == GW::Constants::Profession::None) {
+            // Pets have no profession: a paw print instead
+            const auto glyph_size = size * 0.85f;
+            const auto extent = ImGui::GetFont()->CalcTextSizeA(glyph_size, FLT_MAX, 0.f, ICON_FA_PAW);
+            draw_list->AddText(ImGui::GetFont(), glyph_size, {min.x + (size - extent.x) / 2.f, min.y + (size - extent.y) / 2.f}, tint, ICON_FA_PAW);
+            return;
+        }
+        const auto texture = GameData::ProfessionIcon(profession);
+        if (texture && *texture) {
+            const auto uv1 = GwUi::UvCrop(*texture, {size, size});
+            draw_list->AddImage(*texture, min, {min.x + size, min.y + size}, {0.f, 0.f}, uv1, tint);
+        }
+    }
+
+    void DrawAuraIcon(ImDrawList* draw_list, const ImVec2& min, const float size, const Aura& aura)
+    {
+        const auto texture = GameData::SkillIcon(aura.skill_id);
+        if (texture && *texture) {
+            const auto uv1 = GwUi::UvCrop(*texture, {size, size});
+            draw_list->AddImageRounded(*texture, min, {min.x + size, min.y + size}, {0.f, 0.f}, uv1, AuraTint(aura), 1.5f);
+        }
+    }
+
+    void DrawGuildWars2Auras(ImDrawList* draw_list, const ImVec2& origin, const float frame_height, const Auras& auras, const float scale)
+    {
+        const auto size = settings.aura_size * scale;
+        const auto gap = 3.f * scale;
+        const auto per_row = std::max(settings.icons_per_row, 1);
+        const auto row_limit = std::max(1, static_cast<int>((frame_height + gap) / (size + gap)));
+        const auto mouse = ImGui::GetMousePos();
+        int row = 0;
+        int column = 0;
+        const auto place = [&](const std::vector<Aura>& list, const bool boon) {
+            if (list.empty()) {
+                if (boon && settings.show_boons) {
+                    row++;
+                }
+                return;
+            }
+            for (const auto& aura : list) {
+                if (column == per_row) {
+                    column = 0;
+                    row++;
+                }
+                if (row >= row_limit) {
+                    return;
+                }
+                const ImVec2 min{origin.x + static_cast<float>(column) * (size + gap), origin.y + 2.f * scale + static_cast<float>(row) * (size + gap)};
+                DrawAuraIcon(draw_list, min, size, aura);
+                if (mouse.x >= min.x && mouse.x <= min.x + size && mouse.y >= min.y && mouse.y <= min.y + size) {
+                    AuraTooltip(aura);
+                }
+                column++;
+            }
+            if (column > 0) {
+                column = 0;
+                row++;
+            }
+        };
+        place(auras.boons, true);
+        place(auras.harms, false);
+    }
+
+    // Portraits are PNG cut-outs in the assets folder: assets/hero_portraits/NN.png (NN = hero id) and
+    // assets/profession_portraits/NN.png for everyone else (your own character, mercenaries). The cloud textures for the
+    // tile background are GW Companion's own art, in assets/ui. Without the files the tile falls back to the class emblem.
+    constexpr const char* cloud_pattern_names[] = {"Soft clouds", "Fine mist", "Large patches"};
+    constexpr const char* cloud_files[] = {"ui/frame_cloud.png", "ui/frame_cloud_fine.png", "ui/frame_cloud_patches.png"};
+
+    bool HasHeroPortrait(const uint32_t hero_id)
+    {
+        return (hero_id >= 1 && hero_id <= 27) || (hero_id >= 36 && hero_id <= 39);
+    }
+
+    // Pet portraits (assets/pet_portraits/NN.png, NN = the number below minus 300), matched on the pet's species name
+    constexpr std::array<std::pair<std::string_view, uint32_t>, 37> pet_portraits = {{
+        {"Albino Rat", 301},
+        {"Black Bear", 302},
+        {"Black Moa", 303},
+        {"Black Wolf", 304},
+        {"Crocodile", 305},
+        {"Hyena", 306},
+        {"Iguana", 307},
+        {"Jahai Rat", 308},
+        {"Jingle Bear", 309},
+        {"Lion", 310},
+        {"Lioness", 311},
+        {"Lurker", 312},
+        {"Lynx", 313},
+        {"Melandru's Stalker", 314},
+        {"Moss Spider", 315},
+        {"Panda", 316},
+        {"Polar Bear", 317},
+        {"Racing Beetle", 318},
+        {"Reef Lurker", 319},
+        {"Tiger", 320},
+        {"Warthog", 321},
+        {"White Tiger", 322},
+        {"White Wolf", 323},
+        {"Wolf", 324},
+        {"Black Widow", 325},
+        {"Crane", 326},
+        {"Dune Lizard", 327},
+        {"Flamingo", 328},
+        {"Moa Bird", 329},
+        {"Mountain Eagle", 330},
+        {"Phoenix", 331},
+        {"Rainbow Phoenix", 332},
+        {"Raven", 333},
+        {"White Crab", 334},
+        {"White Moa", 335},
+        {"White Jingle Moa", 336},
+        {"Hound of Balthazar", 337}
+    }};
+
+    // Pets are named like "Pet - Dire Flamingo": take the longest species name the agent name ends with
+    uint32_t PetPortraitResource(const std::string& agent_name)
+    {
+        std::string lower = agent_name;
+        std::ranges::transform(lower, lower.begin(), [](const char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+        uint32_t best_resource = 0;
+        size_t best_length = 0;
+        for (const auto& [name, resource] : pet_portraits) {
+            std::string species(name);
+            std::ranges::transform(species, species.begin(), [](const char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+            if (species.size() <= best_length || species.size() > lower.size() || !lower.ends_with(species)) {
+                continue;
+            }
+            const auto start = lower.size() - species.size();
+            if (start == 0 || lower[start - 1] == ' ') {
+                best_resource = resource;
+                best_length = species.size();
+            }
+        }
+        return best_resource;
+    }
+
+    IDirect3DTexture9** PortraitTexture(const Member& member, const GW::Constants::Profession primary, const std::string& pet_name)
+    {
+        if (member.is_pet) {
+            const auto resource = PetPortraitResource(pet_name);
+            static std::set<std::string> reported;
+            if (reported.insert(pet_name).second) {
+                Log::Log("[frames] pet agent name '%s' -> portrait %u", pet_name.c_str(), resource);
+            }
+            return resource ? Textures::FromAsset(std::format("pet_portraits/{:02}.png", resource - 300)) : nullptr;
+        }
+        if (HasHeroPortrait(member.hero_id)) {
+            return Textures::FromAsset(std::format("hero_portraits/{:02}.png", member.hero_id));
+        }
+        const auto profession = static_cast<uint32_t>(primary);
+        return profession >= 1 && profession <= 10 ? Textures::FromAsset(std::format("profession_portraits/{:02}.png", profession)) : nullptr;
+    }
+
+    IDirect3DTexture9** CloudTexture()
+    {
+        return Textures::FromAsset(cloud_files[std::clamp(settings.cloud_pattern, 0, 2)]);
+    }
+
+    // Top-aligned crop so the head stays in frame when the render is taller than the tile
+    void PortraitUv(IDirect3DTexture9* texture, const float aspect, ImVec2& uv0, ImVec2& uv1)
+    {
+        uv0 = {0.f, 0.f};
+        uv1 = {1.f, 1.f};
+        D3DSURFACE_DESC desc{};
+        if (!texture || FAILED(texture->GetLevelDesc(0, &desc)) || desc.Width == 0 || desc.Height == 0) {
+            return;
+        }
+        const auto image_aspect = static_cast<float>(desc.Width) / static_cast<float>(desc.Height);
+        if (image_aspect > aspect) {
+            const auto visible = aspect / image_aspect;
+            uv0.x = (1.f - visible) / 2.f;
+            uv1.x = uv0.x + visible;
+        }
+        else {
+            uv1.y = image_aspect / aspect;
+        }
+    }
+
+    void DrawGuildWars2Frame(const Member& member, const int index, const float scale)
+    {
+        const auto agent = static_cast<GW::AgentLiving*>(GW::Agents::GetAgentByID(member.agent_id));
+        if (!agent || !agent->GetIsLivingType()) {
+            return;
+        }
+        const auto height = settings.portrait_size * scale;
+        const auto portrait_width = std::round(height * 0.9f);
+        const auto column_width = 16.f * scale;
+        const auto origin = ImGui::GetCursorScreenPos();
+        const ImVec2 portrait_min{origin.x + column_width, origin.y};
+        const ImVec2 portrait_max{portrait_min.x + portrait_width, origin.y + height};
+
+        ImGui::PushID(index);
+        ImGui::InvisibleButton("##frame", {column_width + portrait_width, height});
+        const bool hovered = ImGui::IsItemHovered();
+        HandleInteraction(member.agent_id);
+        ImGui::SameLine(0.f, 6.f * scale);
+        const auto aura_width = settings.show_debuffs ? static_cast<float>(std::max(settings.icons_per_row, 1)) * (settings.aura_size + 4.f) * scale : 0.f;
+        ImGui::Dummy({aura_width, height});
+        ImGui::PopID();
+
+        auto& shown = displayed_health.try_emplace(member.agent_id, agent->hp).first->second;
+        const bool dead = agent->GetIsDead() || agent->hp <= 0.f;
+        const auto target_health = dead ? 0.f : std::clamp(agent->hp, 0.f, 1.f);
+        shown = settings.smooth_health ? shown + (target_health - shown) * std::min(1.f, ImGui::GetIO().DeltaTime * 12.f) : target_health;
+        const bool targeted = settings.highlight_target && GW::Agents::GetTargetId() == member.agent_id;
+        const auto primary = member.is_pet ? GW::Constants::Profession::None : static_cast<GW::Constants::Profession>(agent->primary);
+        const auto secondary = member.is_pet ? GW::Constants::Profession::None : static_cast<GW::Constants::Profession>(agent->secondary);
+        const FrameView view{ImGui::GetWindowDrawList(), agent, origin, portrait_max, portrait_width, height, scale, shown, dead, member.is_self, targeted, primary, secondary};
+        const auto draw_list = view.draw_list;
+
+        const auto backdrop = ProfessionColor(primary);
+        // Semi-transparent, cloudy tile like the Guild Wars 2 party frames: a see-through tinted base with clouds on top
+        const auto with_alpha = [](const ImU32 color, const float alpha) { return (color & 0x00FFFFFF) | (static_cast<ImU32>(std::clamp(alpha, 0.f, 1.f) * 255.f) << 24); };
+        const ImU32 tile = settings.tint_by_profession ? backdrop : static_cast<ImU32>(settings.tile_color.value);
+        const auto top_color = with_alpha(Scale(tile, settings.tile_brightness), settings.tile_opacity);
+        const auto bottom_color = with_alpha(Scale(tile, settings.tile_brightness * 0.45f), settings.tile_opacity + 0.12f);
+        draw_list->AddRectFilledMultiColor(portrait_min, portrait_max, top_color, top_color, bottom_color, bottom_color);
+        if (const auto cloud = CloudTexture(); cloud && *cloud) {
+            const auto span = 1.f / std::max(settings.cloud_zoom, 1.f);
+            ImVec2 uv0{settings.cloud_offset_x * (1.f - span), settings.cloud_offset_y * (1.f - span)};
+            ImVec2 uv1{uv0.x + span, uv0.y + span};
+            if (settings.cloud_alternate && (index & 1) != 0) {
+                std::swap(uv0, uv1);
+            }
+            draw_list->AddImage(*cloud, portrait_min, portrait_max, uv0, uv1, with_alpha(Scale(tile, settings.cloud_brightness), settings.cloud_opacity));
+        }
+        const auto portrait = PortraitTexture(member, primary, member.is_pet ? NameOf(agent) : std::string());
+        if (portrait && *portrait) {
+            ImVec2 uv0;
+            ImVec2 uv1;
+            PortraitUv(*portrait, portrait_width / height, uv0, uv1);
+            draw_list->AddImage(*portrait, portrait_min, portrait_max, uv0, uv1, dead ? IM_COL32(150, 150, 150, 255) : IM_COL32_WHITE);
+        }
+        else {
+            const auto emblem_size = std::min(portrait_width, height) * 0.74f;
+            ProfessionIcon(draw_list, primary, {(portrait_min.x + portrait_max.x - emblem_size) / 2.f, portrait_min.y + (height - emblem_size) * 0.42f}, emblem_size, dead ? IM_COL32(120, 120, 120, 200) : IM_COL32(255, 255, 255, 240));
+        }
+        if (dead) {
+            draw_list->AddRectFilled(portrait_min, portrait_max, IM_COL32(0, 0, 0, 110));
+        }
+
+        const auto font = ImGui::GetFont();
+        const auto font_size = ImGui::GetFontSize() * settings.text_scale;
+        if (settings.show_names) {
+            const auto name = NameOf(agent);
+            draw_list->PushClipRect(portrait_min, portrait_max, true);
+            Outlined(draw_list, font, font_size * 0.85f, {portrait_min.x + 3.f * scale, portrait_min.y + 2.f * scale}, IM_COL32(244, 238, 224, 255), name.c_str());
+            draw_list->PopClipRect();
+        }
+
+        const auto bar_height = std::round(12.f * scale);
+        const ImVec2 bar_min{portrait_min.x, portrait_max.y - bar_height};
+        draw_list->AddRectFilled(bar_min, portrait_max, IM_COL32(0, 0, 0, 178));
+        const auto fill_color = BarColor(view);
+        const auto fill_right = bar_min.x + portrait_width * std::clamp(shown, 0.f, 1.f);
+        if (fill_right > bar_min.x) {
+            draw_list->AddRectFilledMultiColor({bar_min.x, bar_min.y + 1.f}, {fill_right, portrait_max.y}, Scale(fill_color, 1.14f), Scale(fill_color, 1.14f), Scale(fill_color, 0.86f), Scale(fill_color, 0.86f));
+        }
+        draw_list->AddLine(bar_min, {portrait_max.x, bar_min.y}, IM_COL32(0, 0, 0, 255));
+
+        if (settings.show_energy && member.is_self) {
+            const auto energy_height = std::max(2.f, std::round(settings.energy_height * 0.6f * scale));
+            const ImVec2 energy_min{portrait_min.x, bar_min.y - energy_height};
+            draw_list->AddRectFilled(energy_min, {portrait_max.x, bar_min.y}, IM_COL32(8, 10, 18, 215));
+            draw_list->AddRectFilled(energy_min, {portrait_min.x + portrait_width * std::clamp(agent->energy, 0.f, 1.f), bar_min.y}, settings.energy_color);
+        }
+
+        const auto health_text = HealthText(view);
+        const auto text_size = font->CalcTextSizeA(font_size * 0.8f, FLT_MAX, 0.f, health_text.c_str());
+        Outlined(draw_list, font, font_size * 0.8f, {(portrait_min.x + portrait_max.x - text_size.x) / 2.f, (bar_min.y + portrait_max.y - text_size.y) / 2.f}, IM_COL32(244, 244, 240, 255), health_text.c_str());
+
+        // Only the health bar is outlined; the portrait itself has no border. The Border color setting controls this outline.
+        draw_list->AddRect(bar_min, portrait_max, settings.border_color.value);
+        if (targeted) {
+            draw_list->AddRect({portrait_min.x - 1.f, portrait_min.y - 1.f}, {portrait_max.x + 1.f, portrait_max.y + 1.f}, settings.target_color.value, 0.f, 0, 2.f);
+        }
+
+        // One dark rounded panel holding the profession icon, the level and the secondary profession, like the Guild Wars 2 frames
+        const auto emblem = 15.f * scale;
+        const auto level_size = font_size * 0.8f;
+        char level[12];
+        snprintf(level, sizeof(level), "%u", static_cast<unsigned>(agent->level));
+        const auto level_extent = font->CalcTextSizeA(level_size, FLT_MAX, 0.f, level);
+        const bool has_secondary = secondary != GW::Constants::Profession::None && settings.show_profession_icons;
+        const auto secondary_size = 11.f * scale;
+        const auto pad = 2.f * scale;
+        const auto gap = 1.f * scale;
+        const auto panel_width = column_width - 1.f;
+        const auto panel_height = pad + emblem + gap + level_extent.y + (has_secondary ? gap + secondary_size : 0.f) + pad;
+        const ImVec2 panel_min{origin.x, origin.y};
+        const ImVec2 panel_max{origin.x + panel_width, origin.y + std::min(panel_height, height)};
+        draw_list->AddRectFilled(panel_min, panel_max, IM_COL32(0, 0, 0, 165), 3.f * scale);
+        const auto centre_x = (panel_min.x + panel_max.x) / 2.f;
+        auto cursor_y = panel_min.y + pad;
+        ProfessionIcon(draw_list, primary, {centre_x - emblem / 2.f, cursor_y}, emblem, IM_COL32_WHITE);
+        cursor_y += emblem + gap;
+        Outlined(draw_list, font, level_size, {centre_x - level_extent.x / 2.f, cursor_y}, LEVEL_GOLD, level);
+        cursor_y += level_extent.y + gap;
+        if (has_secondary) {
+            ProfessionIcon(draw_list, secondary, {centre_x - secondary_size / 2.f, cursor_y}, secondary_size, IM_COL32(255, 255, 255, 225));
+        }
+
+        if (hovered && !dragged) {
+            const auto max_hp = GameData::MaxHp(agent);
+            char points[16] = {};
+            if (max_hp > 0) {
+                GameData::FormatValue(points, sizeof(points), agent->hp * static_cast<float>(max_hp));
+            }
+            ImGui::SetTooltip("%s\nLevel %u\n%s%s%.0f%%", NameOf(agent).c_str(), static_cast<unsigned>(agent->level), points, max_hp > 0 ? " | " : "", agent->hp * 100.f);
+        }
+
+        if (settings.show_debuffs) {
+            DrawGuildWars2Auras(draw_list, {portrait_max.x + 6.f * scale, origin.y}, height, CollectAuras(member.agent_id), scale);
+        }
+    }
+
+    void DrawFrame(const Member& member, const int index, const float scale)
+    {
+        const auto agent = static_cast<GW::AgentLiving*>(GW::Agents::GetAgentByID(member.agent_id));
+        if (!agent || !agent->GetIsLivingType()) {
+            return;
+        }
+        const auto width = settings.frame_width * scale;
+        const auto height = settings.frame_height * scale;
+        const auto origin = ImGui::GetCursorScreenPos();
+
+        ImGui::PushID(index);
+        ImGui::InvisibleButton("##frame", {width, height});
+        HandleInteraction(member.agent_id);
+        ImGui::SameLine(0.f, DEBUFF_MARGIN * scale);
+        const auto debuff_width = settings.show_debuffs ? static_cast<float>(std::max(settings.icons_per_row, 1)) * (settings.aura_size + ICON_GAP) * scale : 0.f;
+        ImGui::Dummy({debuff_width, height});
+        ImGui::PopID();
+
+        auto& shown = displayed_health.try_emplace(member.agent_id, agent->hp).first->second;
+        const bool dead = agent->GetIsDead() || agent->hp <= 0.f;
+        const auto target_health = dead ? 0.f : std::clamp(agent->hp, 0.f, 1.f);
+        shown = settings.smooth_health ? shown + (target_health - shown) * std::min(1.f, ImGui::GetIO().DeltaTime * 12.f) : target_health;
+
+        const FrameView view{
+            ImGui::GetWindowDrawList(), agent, origin, {origin.x + width, origin.y + height}, width, height, scale, shown, dead, member.is_self,
+            settings.highlight_target && GW::Agents::GetTargetId() == member.agent_id, member.is_pet ? GW::Constants::Profession::None : static_cast<GW::Constants::Profession>(agent->primary),
+            member.is_pet ? GW::Constants::Profession::None : static_cast<GW::Constants::Profession>(agent->secondary),
+        };
+        PaintClassic(view);
+
+        if (settings.show_debuffs) {
+            const auto auras = CollectAuras(member.agent_id);
+            DrawAuras(view.draw_list, {view.max.x + DEBUFF_MARGIN * scale, origin.y}, height, auras, scale);
+        }
+    }
+}
+
+void UnitFrames::Init()
+{
+    Settings::Register("Unit Frames", &settings);
+    CompanionWindow::RegisterPage("Unit Frames", ICON_FA_USERS, "Party frames in the style of Guild Wars 2", [this] { DrawPage(); }, 10.f);
+}
+
+void UnitFrames::Update(float)
+{
+    if (settings.imported_toolbox_settings) {
+        return;
+    }
+    settings.imported_toolbox_settings = true;
+    ImportToolboxSettings();
+}
+
+void UnitFrames::Shutdown()
+{
+    names.clear();
+    displayed_health.clear();
+}
+
+void UnitFrames::Draw(IDirect3DDevice9*)
+{
+    visible = settings.visible;
+    lock_move = settings.lock_move;
+    if (!visible) {
+        return;
+    }
+    const auto instance_type = GW::Map::GetInstanceType();
+    if (instance_type == GW::Constants::InstanceType::Loading || (settings.hide_in_outpost && instance_type == GW::Constants::InstanceType::Outpost)) {
+        return;
+    }
+    const auto members = CollectMembers();
+    if (members.empty()) {
+        return;
+    }
+
+    const auto scale = GwUi::Scale();
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, 0);
+    ImGui::PushStyleColor(ImGuiCol_Border, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0.f, settings.spacing * scale});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, {1.f, 1.f});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+
+    // Every group is a window of its own so each can be dragged wherever you like
+    const auto row_height = (settings.style == 1 ? settings.portrait_size : settings.frame_height) + settings.spacing;
+    for (size_t first = 0; first < members.size();) {
+        const auto group = members[first].group;
+        size_t last = first;
+        while (last < members.size() && members[last].group == group) {
+            last++;
+        }
+        const auto ordinal = group == PET_GROUP ? 3 : group;
+        const std::string window_name = group == 0 ? std::string("Unit Frames") : group == PET_GROUP ? std::string("Unit Frames Pets") : std::format("Unit Frames {}", group + 1);
+        ImGui::SetNextWindowPos({40.f, 240.f + static_cast<float>(ordinal) * (4.f * row_height + 14.f) * scale}, ImGuiCond_FirstUseEver);
+        if (ImGui::Begin(window_name.c_str(), nullptr, WindowFlags(ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing))) {
+            for (size_t i = first; i < last; i++) {
+                if (settings.style == 1) {
+                    DrawGuildWars2Frame(members[i], static_cast<int>(i), scale);
+                }
+                else {
+                    DrawFrame(members[i], static_cast<int>(i), scale);
+                }
+            }
+        }
+        ImGui::End();
+        first = last;
+    }
+    ImGui::PopStyleVar(4);
+    ImGui::PopStyleColor(2);
+}
+
+void UnitFrames::DrawPage()
+{
+    using namespace GwUi;
+    const bool gw2 = settings.style == 1;
+
+    BeginCard("Frames", ICON_FA_USERS);
+    Toggle("Show unit frames", &settings.visible, "Master switch for the party frames.");
+    Choice("Style", &settings.style, style_names, 2);
+    Toggle("Group 1: you and your first 3 heroes", &settings.show_group_1);
+    Toggle("Group 2: the next four", &settings.show_group_2, "Your remaining heroes, then the other players in your party and their heroes.");
+    Toggle("Group 3: the four after that", &settings.show_group_3, "Only filled in larger parties.");
+    Toggle("Pets", &settings.show_pets, "Your pet and any other pets in the party.");
+    SliderFloat("Spacing", &settings.spacing, 0.f, 40.f, "%.0f px");
+    Toggle("Hide in outposts", &settings.hide_in_outpost);
+    Toggle("Lock position", &settings.lock_move, "Left-click a frame to target. Drag a frame to move its group, unless this is on. Every group moves on its own.");
+    Toggle("Highlight the current target", &settings.highlight_target);
+    EndCard();
+
+    BeginCard(gw2 ? "Portraits" : "Frame size", ICON_FA_IMAGE);
+    if (gw2) {
+        SliderFloat("Portrait size", &settings.portrait_size, 30.f, 160.f, "%.0f px");
+        Toggle("Show names on portraits", &settings.show_names, "Hover a portrait for the name, level and health either way.");
+        Toggle("Profession icons", &settings.show_profession_icons, "The secondary profession icon in the left panel.");
+    }
+    else {
+        SliderFloat("Frame width", &settings.frame_width, 80.f, 500.f, "%.0f px");
+        SliderFloat("Frame height", &settings.frame_height, 20.f, 120.f, "%.0f px");
+        Toggle("Profession icons", &settings.show_profession_icons);
+    }
+    EndCard();
+
+    BeginCard("Bars and text", ICON_FA_HEART);
+    Toggle("Smooth health changes", &settings.smooth_health);
+    if (gw2) {
+        Toggle("Color health by amount", &settings.dynamic_health_color, "Green while healthy, orange around the middle and red when low, like Guild Wars 2. Off uses the colors below.");
+    }
+    if (!gw2 || !settings.dynamic_health_color) {
+        Toggle("Profession colors", &settings.class_colors, "Off uses the single health color below; make that color fully transparent for a green to red gradient.");
+    }
+    Toggle("Energy bar (your character only)", &settings.show_energy, "Guild Wars only reports energy for your own character, not for heroes.");
+    SliderFloat("Energy bar height", &settings.energy_height, 2.f, 20.f, "%.0f px");
+    Choice("Health text", &settings.health_text, health_text_names, 4, "Heroes' health is shown in points only once it can be worked out; until then it falls back to percent.");
+    SliderFloat("Text size", &settings.text_scale, 0.6f, 2.f, "%.2f");
+    EndCard();
+
+    BeginCard("Profession colours", ICON_FA_PALETTE);
+    static constexpr const char* profession_names[] = {"Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish"};
+    for (size_t i = 0; i < std::size(profession_names); i++) {
+        ColorRow(profession_names[i], &settings.profession_colors[i].value);
+    }
+    EndCard();
+
+    BeginCard("Buffs and debuffs", ICON_FA_MAGIC);
+    Toggle("Show conditions and hexes", &settings.show_debuffs);
+    Toggle("Show enchantments, stances and other buffs", &settings.show_boons, "Buffs sit on the first row, conditions and hexes on the next.");
+    SliderFloat("Icon size", &settings.aura_size, 10.f, 48.f, "%.0f px");
+    SliderInt("Icons per row", &settings.icons_per_row, 1, 16);
+    Toggle("Fade when about to expire", &settings.debuff_timers, "Icons with under 3 seconds left fade out and back in.");
+    EndCard();
+
+    if (gw2) {
+        BeginCard("Portrait background", ICON_FA_CLOUD);
+        Toggle("Tint by profession", &settings.tint_by_profession);
+        if (!settings.tint_by_profession) {
+            ColorRow("Tile color", &settings.tile_color.value);
+        }
+        SliderFloat("Tile brightness", &settings.tile_brightness, 0.f, 1.5f);
+        SliderFloat("Tile opacity", &settings.tile_opacity, 0.f, 1.f);
+        Choice("Cloud pattern", &settings.cloud_pattern, cloud_pattern_names, 3);
+        SliderFloat("Cloud opacity", &settings.cloud_opacity, 0.f, 1.f);
+        SliderFloat("Cloud brightness", &settings.cloud_brightness, 0.f, 2.f);
+        SliderFloat("Cloud zoom", &settings.cloud_zoom, 1.f, 4.f, "%.2f", "Zooms into the pattern for larger, softer clouds.");
+        SliderFloat("Cloud position X", &settings.cloud_offset_x, 0.f, 1.f, "%.2f", "Only matters while the zoom is above 1.");
+        SliderFloat("Cloud position Y", &settings.cloud_offset_y, 0.f, 1.f, "%.2f", "Only matters while the zoom is above 1.");
+        Toggle("Mirror every other tile", &settings.cloud_alternate, "Flips the pattern on alternate frames so neighbouring tiles do not look identical.");
+        if (Button(ICON_FA_UNDO "  Reset portrait background")) {
+            const UnitFrames::Options defaults;
+            settings.tint_by_profession = defaults.tint_by_profession;
+            settings.tile_color = defaults.tile_color;
+            settings.tile_brightness = defaults.tile_brightness;
+            settings.tile_opacity = defaults.tile_opacity;
+            settings.cloud_pattern = defaults.cloud_pattern;
+            settings.cloud_opacity = defaults.cloud_opacity;
+            settings.cloud_brightness = defaults.cloud_brightness;
+            settings.cloud_zoom = defaults.cloud_zoom;
+            settings.cloud_offset_x = defaults.cloud_offset_x;
+            settings.cloud_offset_y = defaults.cloud_offset_y;
+            settings.cloud_alternate = defaults.cloud_alternate;
+        }
+        EndCard();
+    }
+
+    BeginCard("Colors", ICON_FA_PALETTE);
+    if (!gw2) {
+        ColorRow("Background", &settings.background_color.value);
+    }
+    ColorRow(gw2 ? "Health bar outline" : "Border", &settings.border_color.value);
+    ColorRow("Target outline", &settings.target_color.value);
+    ColorRow("Energy", &settings.energy_color.value);
+    if (!gw2 || !settings.dynamic_health_color) {
+        ColorRow("Health", &settings.health_color.value);
+    }
+    EndCard();
+}

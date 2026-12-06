@@ -1,0 +1,740 @@
+#include "../core/Common.h"
+
+#include <deque>
+
+#include <GWCA/GameEntities/Agent.h>
+#include <GWCA/GameEntities/Camera.h>
+#include <GWCA/GameEntities/Hero.h>
+#include <GWCA/GameEntities/Quest.h>
+#include <GWCA/Context/WorldContext.h>
+#include <GWCA/Managers/AgentMgr.h>
+#include <GWCA/Managers/CameraMgr.h>
+#include <GWCA/Managers/GameThreadMgr.h>
+#include <GWCA/Managers/MapMgr.h>
+#include <GWCA/Managers/PartyMgr.h>
+#include <GWCA/Managers/PlayerMgr.h>
+#include <GWCA/Managers/QuestMgr.h>
+#include <GWCA/Managers/StoCMgr.h>
+#include <GWCA/Managers/UIMgr.h>
+#include <GWCA/Packets/StoC.h>
+#include <GWCA/Utilities/Hooker.h>
+
+#include "../core/Input.h"
+#include "../core/MapGrid.h"
+#include "../core/MarkerLibrary.h"
+#include "../core/Settings.h"
+#include "../core/Textures.h"
+#include "../ui/CompanionWindow.h"
+#include "../ui/GwUi.h"
+#include "Minimap.h"
+#include "Navigation.h"
+
+namespace {
+    Minimap::Options options;
+    ImVec2 menu_world{};
+
+    // Party pings and drawings, received from the compass UI messages and drawn on the minimap for a few seconds.
+    struct PingMarker {
+        ImVec2 game{};
+        uint32_t agent_id = 0;
+        uint64_t start = 0;
+        uint64_t duration = 3000;
+        ImU32 color = 0;
+    };
+
+    struct DrawingLine {
+        ImVec2 from{};
+        ImVec2 to{};
+        uint64_t start = 0;
+    };
+
+    std::deque<PingMarker> ping_markers;
+    std::map<uint32_t, std::deque<DrawingLine>> compass_drawings;
+    GW::HookEntry agent_ping_entry;
+    GW::HookEntry compass_entry;
+    int compass_session = 8;
+    bool sending_compass = false;
+    bool ctrl_ping_pressed = false;
+    ImVec2 ctrl_ping_start{};
+
+    void AddTerrainPing(const ImVec2& game, const ImU32 color)
+    {
+        ping_markers.push_front({game, 0, GetTickCount64(), 3000, color});
+        while (ping_markers.size() > 8) {
+            ping_markers.pop_back();
+        }
+    }
+
+    void OnAgentPinged(GW::HookStatus*, const GW::Packet::StoC::AgentPinged* packet)
+    {
+        if (!packet) {
+            return;
+        }
+        ping_markers.push_front({{}, packet->agent_id, GetTickCount64(), 3000, IM_COL32(255, 70, 60, 190)});
+        while (ping_markers.size() > 8) {
+            ping_markers.pop_back();
+        }
+    }
+
+    void OnCompassMessage(GW::HookStatus*, const GW::UI::UIMessage message, void* wparam, void*)
+    {
+        if (sending_compass) {
+            return;
+        }
+        const auto now = GetTickCount64();
+        if (message == GW::UI::UIMessage::kCompassDraw) {
+            const auto packet = static_cast<GW::UI::UIPacket::kCompassDraw*>(wparam);
+            if (!packet || !packet->points || packet->number_of_points == 0) {
+                return;
+            }
+            if (packet->number_of_points == 1) {
+                AddTerrainPing({static_cast<float>(packet->points[0].x) * 96.f, static_cast<float>(packet->points[0].y) * 96.f}, IM_COL32(255, 255, 255, 220));
+                return;
+            }
+            auto& lines = compass_drawings[packet->player_number];
+            for (uint32_t i = 0; i + 1 < packet->number_of_points; i++) {
+                lines.push_back({{static_cast<float>(packet->points[i].x) * 96.f, static_cast<float>(packet->points[i].y) * 96.f}, {static_cast<float>(packet->points[i + 1].x) * 96.f, static_cast<float>(packet->points[i + 1].y) * 96.f}, now});
+            }
+            while (lines.size() > 512) {
+                lines.pop_front();
+            }
+        }
+        else if (message == GW::UI::UIMessage::kCompassPing) {
+            const auto packet = static_cast<GW::UI::UIPacket::kCompassPing*>(wparam);
+            if (!packet) {
+                return;
+            }
+            const auto argb = packet->color;
+            const auto color = IM_COL32((argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF, 200);
+            AddTerrainPing({static_cast<float>(packet->point.x) * 96.f, static_cast<float>(packet->point.y) * 96.f}, color);
+        }
+    }
+
+    void SendPing(const GW::Vec2f& game)
+    {
+        compass_session = compass_session <= 0 ? 7 : compass_session - 1;
+        GW::UI::CompassPoint point(static_cast<int>(std::lround(game.x / 96.f)), static_cast<int>(std::lround(game.y / 96.f)));
+        sending_compass = true;
+        GW::UI::DrawOnCompass(static_cast<unsigned>(compass_session), 1, &point);
+        sending_compass = false;
+        AddTerrainPing({game.x, game.y}, IM_COL32(255, 235, 120, 230));
+    }
+
+
+    std::shared_ptr<const MapGrid::Grid> terrain_grid;
+    IDirect3DTexture9** terrain_texture = nullptr;
+    uint32_t terrain_version = 0;
+
+    struct View {
+        ImVec2 centre;      // where the player is, on the screen
+        ImVec2 player;      // the player's position in the world
+        ImVec2 forward;     // the world direction that points up the screen
+        ImVec2 right;       // and the one that points right
+        float pixels_per_unit = 1.f;
+
+        [[nodiscard]] ImVec2 ToScreen(const float x, const float y) const
+        {
+            const auto dx = x - player.x;
+            const auto dy = y - player.y;
+            const auto across = dx * right.x + dy * right.y;
+            const auto up = dx * forward.x + dy * forward.y;
+            return {centre.x + across * pixels_per_unit, centre.y - up * pixels_per_unit};
+        }
+
+        [[nodiscard]] ImVec2 ToWorld(const ImVec2& screen) const
+        {
+            const auto across = (screen.x - centre.x) / pixels_per_unit;
+            const auto up = (centre.y - screen.y) / pixels_per_unit;
+            return {player.x + right.x * across + forward.x * up, player.y + right.y * across + forward.y * up};
+        }
+    };
+
+    ImU32 AgentColor(const GW::AgentLiving* agent, const bool is_target)
+    {
+        if (is_target) {
+            return IM_COL32(255, 235, 120, 255);
+        }
+        if (agent->GetIsDead()) {
+            return IM_COL32(110, 110, 110, 200);
+        }
+        if (agent->login_number != 0) {
+            return IM_COL32(90, 170, 255, 255);
+        }
+        switch (agent->allegiance) {
+            case GW::Constants::Allegiance::Ally_NonAttackable:
+                return IM_COL32(90, 215, 110, 255);
+            case GW::Constants::Allegiance::Neutral:
+                return IM_COL32(235, 205, 90, 255);
+            case GW::Constants::Allegiance::Enemy:
+                return IM_COL32(230, 70, 60, 255);
+            case GW::Constants::Allegiance::Spirit_Pet:
+                return IM_COL32(120, 215, 195, 255);
+            case GW::Constants::Allegiance::Minion:
+                return IM_COL32(60, 150, 80, 255);
+            default:
+                return IM_COL32(170, 190, 255, 255);
+        }
+    }
+
+    void DrawPlayer(ImDrawList* draw_list, const ImVec2& at, const float heading_x, const float heading_y, const float size)
+    {
+        // an arrow pointing the way the player faces; (heading_x, heading_y) is that direction on the screen
+        const ImVec2 tip{at.x + heading_x * size * 1.6f, at.y + heading_y * size * 1.6f};
+        const ImVec2 back_left{at.x - heading_x * size + heading_y * size, at.y - heading_y * size - heading_x * size};
+        const ImVec2 back_right{at.x - heading_x * size - heading_y * size, at.y - heading_y * size + heading_x * size};
+        const ImVec2 notch{at.x - heading_x * size * 0.35f, at.y - heading_y * size * 0.35f};
+        draw_list->AddQuadFilled(tip, back_left, notch, back_right, IM_COL32(255, 245, 210, 255));
+        draw_list->AddQuad(tip, back_left, notch, back_right, IM_COL32(0, 0, 0, 220), 1.2f);
+    }
+
+    void DrawStar(ImDrawList* draw_list, const ImVec2& centre, const float radius, const float rotation, const ImU32 fill, const ImU32 outline)
+    {
+        ImVec2 points[10];
+        for (int i = 0; i < 10; i++) {
+            const auto angle = rotation + static_cast<float>(i) * 0.62831853f;
+            const auto length = i % 2 == 0 ? radius : radius * 0.45f;
+            points[i] = {centre.x + std::cos(angle) * length, centre.y + std::sin(angle) * length};
+        }
+        draw_list->AddConvexPolyFilled(points, 10, fill);
+        draw_list->AddPolyline(points, 10, outline, ImDrawFlags_Closed, 1.2f);
+    }
+
+    void DrawCustomMarkers(ImDrawList* draw_list, const View& view, const ImVec2& min, const ImVec2& max)
+    {
+        if (!options.show_toolbox_markers) {
+            return;
+        }
+        const auto map = static_cast<int>(GW::Map::GetMapID());
+        const auto scale = GwUi::Scale();
+        const auto inside = [&min, &max](const ImVec2& point) {
+            return point.x >= min.x - 2.f && point.x <= max.x + 2.f && point.y >= min.y - 2.f && point.y <= max.y + 2.f;
+        };
+        for (const auto& polygon : MarkerLibrary::Polygons()) {
+            if (!polygon.visible || polygon.map != map) {
+                continue;
+            }
+            for (size_t i = 0; i + 2 < polygon.points.size(); i += 3) {
+                const auto a = view.ToScreen(polygon.points[i].x, polygon.points[i].y);
+                const auto b = view.ToScreen(polygon.points[i + 1].x, polygon.points[i + 1].y);
+                const auto c = view.ToScreen(polygon.points[i + 2].x, polygon.points[i + 2].y);
+                if (!inside(a) && !inside(b) && !inside(c)) {
+                    continue;
+                }
+                if (polygon.filled) {
+                    draw_list->AddTriangleFilled(a, b, c, polygon.color);
+                }
+                else {
+                    draw_list->AddTriangle(a, b, c, polygon.color, 1.f);
+                }
+            }
+        }
+        for (const auto& line : MarkerLibrary::Lines()) {
+            if (!line.visible || line.map != map) {
+                continue;
+            }
+            const auto a = view.ToScreen(line.x1, line.y1);
+            const auto b = view.ToScreen(line.x2, line.y2);
+            if (inside(a) || inside(b)) {
+                draw_list->AddLine(a, b, line.color, std::max(1.f, 2.f * scale));
+            }
+        }
+        for (const auto& marker : MarkerLibrary::Markers()) {
+            if (!marker.visible || marker.map != map) {
+                continue;
+            }
+            const auto at = view.ToScreen(marker.x, marker.y);
+            if (!inside(at)) {
+                continue;
+            }
+            const auto radius = std::max(3.f * scale, marker.size * view.pixels_per_unit);
+            switch (marker.shape) {
+                case 1: {
+                    const auto half = radius;
+                    draw_list->AddRectFilled({at.x - half, at.y - half}, {at.x + half, at.y + half}, marker.color);
+                    draw_list->AddRect({at.x - half, at.y - half}, {at.x + half, at.y + half}, marker.color_sub);
+                } break;
+                case 2: {
+                    const auto half = radius;
+                    draw_list->AddQuadFilled({at.x, at.y - half}, {at.x + half, at.y}, {at.x, at.y + half}, {at.x - half, at.y}, marker.color);
+                    draw_list->AddQuad({at.x, at.y - half}, {at.x + half, at.y}, {at.x, at.y + half}, {at.x - half, at.y}, marker.color_sub, 1.f);
+                } break;
+                case 3: {
+                    draw_list->AddTriangleFilled({at.x, at.y - radius}, {at.x + radius, at.y + radius}, {at.x - radius, at.y + radius}, marker.color);
+                    draw_list->AddTriangle({at.x, at.y - radius}, {at.x + radius, at.y + radius}, {at.x - radius, at.y + radius}, marker.color_sub, 1.f);
+                } break;
+                case 4: {
+                    DrawStar(draw_list, at, radius, 0.f, marker.color, marker.color_sub);
+                } break;
+                default: {
+                    draw_list->AddCircleFilled(at, radius, marker.color, 20);
+                    draw_list->AddCircle(at, radius, marker.color_sub, 20, 1.f);
+                } break;
+            }
+            const auto mouse = ImGui::GetMousePos();
+            const auto dx = mouse.x - at.x;
+            const auto dy = mouse.y - at.y;
+            if (dx * dx + dy * dy <= radius * radius && !marker.name.empty()) {
+                ImGui::SetTooltip("%s", marker.name.c_str());
+            }
+        }
+    }
+
+    void DrawPartyMarks(ImDrawList* draw_list, const View& view, const ImVec2& min, const ImVec2& max)
+    {
+        const auto now = GetTickCount64();
+        std::erase_if(ping_markers, [now](const PingMarker& ping) { return now - ping.start > ping.duration; });
+        const auto scale = GwUi::Scale();
+        for (const auto& ping : ping_markers) {
+            GW::Vec2f game = {ping.game.x, ping.game.y};
+            if (ping.agent_id != 0) {
+                const auto agent = GW::Agents::GetAgentByID(ping.agent_id);
+                if (!agent) {
+                    continue;
+                }
+                game = {agent->pos.x, agent->pos.y};
+            }
+            const auto at = view.ToScreen(game.x, game.y);
+            if (at.x < min.x || at.x > max.x || at.y < min.y || at.y > max.y) {
+                continue;
+            }
+            const auto age = static_cast<float>(now - ping.start) / static_cast<float>(ping.duration);
+            const auto alpha = static_cast<ImU32>((1.f - age) * 255.f);
+            const auto color = (ping.color & 0x00FFFFFFu) | (alpha << IM_COL32_A_SHIFT);
+            const auto radius = (10.f + 14.f * age) * scale;
+            draw_list->AddCircle(at, radius, color, 0, 2.f);
+            draw_list->AddCircleFilled(at, 2.5f * scale, color);
+        }
+        for (auto& [player, lines] : compass_drawings) {
+            std::erase_if(lines, [now](const DrawingLine& line) { return now - line.start > 5000; });
+            for (const auto& line : lines) {
+                const auto from = view.ToScreen(line.from.x, line.from.y);
+                const auto to = view.ToScreen(line.to.x, line.to.y);
+                draw_list->AddLine(from, to, IM_COL32(245, 245, 245, 190), 1.5f);
+            }
+        }
+        std::erase_if(compass_drawings, [](const auto& entry) { return entry.second.empty(); });
+    }
+
+    void DrawQuestMarker(ImDrawList* draw_list, const View& view, const ImVec2& min, const ImVec2& max)
+    {
+        const auto scale = GwUi::Scale();
+        const auto seconds = static_cast<float>(GetTickCount64() % 100000) / 1000.f;
+        const auto pulse = 1.f + 0.08f * std::sin(seconds * 3.f);
+        std::vector<ImVec2> drawn;
+
+        const auto draw_one = [&](const GW::Quest& quest, const bool is_active) {
+            if (!std::isfinite(quest.marker.x) || !std::isfinite(quest.marker.y)) {
+                return;
+            }
+            if (quest.map_to != GW::Map::GetMapID() && quest.map_to != GW::Constants::MapID::None) {
+                return;
+            }
+            const auto at = view.ToScreen(quest.marker.x, quest.marker.y);
+            const auto inside = at.x >= min.x + 10.f * scale && at.x <= max.x - 10.f * scale && at.y >= min.y + 10.f * scale && at.y <= max.y - 10.f * scale;
+            if (!inside) {
+                if (!is_active) {
+                    return;
+                }
+                // Outside the compass range: a gold arrow on the rim pointing at the active quest.
+                const ImVec2 offset{at.x - view.centre.x, at.y - view.centre.y};
+                const auto length = std::sqrt(offset.x * offset.x + offset.y * offset.y);
+                if (length < 1.f) {
+                    return;
+                }
+                const ImVec2 direction{offset.x / length, offset.y / length};
+                const auto half_width = (max.x - min.x) / 2.f - 13.f * scale;
+                const auto half_height = (max.y - min.y) / 2.f - 13.f * scale;
+                const auto t = std::min(half_width / std::max(std::abs(direction.x), 0.0001f), half_height / std::max(std::abs(direction.y), 0.0001f));
+                const ImVec2 at_rim{view.centre.x + direction.x * t, view.centre.y + direction.y * t};
+                const ImVec2 perpendicular{-direction.y, direction.x};
+                const ImVec2 tip{at_rim.x + direction.x * 8.f * scale, at_rim.y + direction.y * 8.f * scale};
+                const ImVec2 left{at_rim.x - direction.x * 5.f * scale + perpendicular.x * 6.f * scale, at_rim.y - direction.y * 5.f * scale + perpendicular.y * 6.f * scale};
+                const ImVec2 right{at_rim.x - direction.x * 5.f * scale - perpendicular.x * 6.f * scale, at_rim.y - direction.y * 5.f * scale - perpendicular.y * 6.f * scale};
+                draw_list->AddTriangleFilled(tip, left, right, IM_COL32(255, 235, 130, 240));
+                draw_list->AddTriangle(tip, left, right, IM_COL32(0, 0, 0, 220), 1.2f);
+                return;
+            }
+            for (const auto& other : drawn) {
+                if (std::abs(other.x - at.x) < 10.f * scale && std::abs(other.y - at.y) < 10.f * scale) {
+                    return;
+                }
+            }
+            drawn.push_back(at);
+            const auto color = is_active ? IM_COL32(255, 215, 90, 255) : IM_COL32(90, 230, 120, 235);
+            const auto radius = (is_active ? 9.f * pulse : 6.5f) * scale;
+            draw_list->AddCircleFilled(at, radius, IM_COL32(12, 18, 12, 210));
+            draw_list->AddCircle(at, radius, color, 0, 1.2f);
+            const auto bar = std::max(1.4f, radius * 0.22f);
+            draw_list->AddRectFilled({at.x - bar / 2.f, at.y - radius * 0.55f}, {at.x + bar / 2.f, at.y + radius * 0.12f}, color);
+            draw_list->AddCircleFilled({at.x, at.y + radius * 0.45f}, bar * 0.62f, color);
+        };
+
+        const auto active = GW::QuestMgr::GetActiveQuest();
+        if (active) {
+            draw_one(*active, true);
+        }
+        if (!options.show_all_quests) {
+            return;
+        }
+        if (const auto log = GW::QuestMgr::GetQuestLog()) {
+            for (const auto& quest : *log) {
+                if (active && quest.quest_id == active->quest_id) {
+                    continue;
+                }
+                draw_one(quest, false);
+            }
+        }
+    }
+} // namespace
+
+void Minimap::Init()
+{
+    Settings::Register("Minimap", &options);
+    CompanionWindow::RegisterPage("Minimap", ICON_FA_MAP, "The map around you, with the line to your destination", [this] { DrawPage(); }, 18.f);
+    GW::StoC::RegisterPacketCallback<GW::Packet::StoC::AgentPinged>(&agent_ping_entry, OnAgentPinged, 0x8000);
+    GW::UI::RegisterUIMessageCallback(&compass_entry, GW::UI::UIMessage::kCompassDraw, OnCompassMessage);
+    GW::UI::RegisterUIMessageCallback(&compass_entry, GW::UI::UIMessage::kCompassPing, OnCompassMessage);
+}
+
+namespace {
+    bool game_minimap_hidden = false;
+
+    void SetGameMinimapHidden(const bool hidden)
+    {
+        const auto frame = GW::UI::GetFrameByLabel(L"Compass");
+        if (!frame || !frame->IsCreated()) {
+            return;
+        }
+        if (hidden && frame->IsVisible()) {
+            GW::UI::SetFrameVisible(frame, false);
+            game_minimap_hidden = true;
+        }
+        else if (!hidden && game_minimap_hidden) {
+            GW::UI::SetFrameVisible(frame, true);
+            game_minimap_hidden = false;
+        }
+    }
+} // namespace
+
+void Minimap::Update(float)
+{
+    // The game shows its compass again on its own now and then, so keep it hidden while ours is up
+    SetGameMinimapHidden(options.visible && options.hide_game_minimap);
+}
+
+void Minimap::Shutdown()
+{
+    SetGameMinimapHidden(false);
+    GW::StoC::RemoveCallbacks(&agent_ping_entry);
+    GW::UI::RemoveUIMessageCallback(&compass_entry);
+    ping_markers.clear();
+    compass_drawings.clear();
+    terrain_grid.reset();
+}
+
+void Minimap::UpdateTerrain()
+{
+    const auto version = MapGrid::Version();
+    if (version == terrain_version && terrain_texture) {
+        return;
+    }
+    const auto grid = MapGrid::Current();
+    if (!grid) {
+        return;
+    }
+    terrain_version = version;
+    terrain_grid = grid;
+    std::vector<uint32_t> pixels(grid->walkable.size());
+    for (size_t i = 0; i < pixels.size(); i++) {
+        pixels[i] = grid->walkable[i] ? 0xFFFFFFFFu : 0x00000000u;
+    }
+    if (!terrain_texture) {
+        terrain_texture = Textures::NewSlot();
+    }
+    Textures::QueueArgb(terrain_texture, std::move(pixels), grid->width, grid->height);
+}
+
+void Minimap::Draw(IDirect3DDevice9*)
+{
+    visible = options.visible;
+    lock_move = options.lock_move;
+    if (!visible || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
+        return;
+    }
+    const auto player = GW::Agents::GetControlledCharacter();
+    if (!player) {
+        return;
+    }
+    UpdateTerrain();
+
+    const auto scale = GwUi::Scale();
+    const auto size = options.size * scale;
+    const auto display = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos({display.x - size - 24.f, 36.f}, ImGuiCond_FirstUseEver);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, 0);
+    ImGui::PushStyleColor(ImGuiCol_Border, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, {1.f, 1.f});
+    if (ImGui::Begin("Minimap", nullptr, WindowFlags(ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav))) {
+        const auto draw_list = ImGui::GetWindowDrawList();
+        const auto grip = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("##grip", {size, 13.f * scale});
+        if (ImGui::IsItemActive() && !options.lock_move) {
+            const auto delta = ImGui::GetIO().MouseDelta;
+            const auto window = ImGui::GetWindowPos();
+            ImGui::SetWindowPos({window.x + delta.x, window.y + delta.y});
+        }
+        for (int dot = -1; dot <= 1; dot++) {
+            draw_list->AddCircleFilled({grip.x + size / 2.f + static_cast<float>(dot) * 6.f * scale, grip.y + 6.5f * scale}, 1.5f * scale, GwUi::kGoldDim);
+        }
+        const auto origin = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("##minimap", {size, size}, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+        const bool hovered = ImGui::IsItemHovered();
+        const ImVec2 max{origin.x + size, origin.y + size};
+
+        // the view: centered on you, turned with the camera if that is wanted
+        const auto camera = GW::CameraMgr::GetCamera();
+        const auto yaw = !options.lock_rotation && camera ? camera->GetCurrentYaw() : 1.5707963f;
+        View view;
+        view.centre = {origin.x + size / 2.f, origin.y + size / 2.f};
+        view.player = {player->pos.x, player->pos.y};
+        view.forward = {std::cos(yaw), std::sin(yaw)};
+        view.right = {view.forward.y, -view.forward.x};
+        view.pixels_per_unit = (size / 2.f) / std::max(options.zoom, 200.f);
+
+        draw_list->PushClipRect(origin, max, true);
+        const auto alpha = static_cast<int>(options.opacity * 255.f);
+        draw_list->AddRectFilled(origin, max, (options.background_color.value & 0x00FFFFFFu) | (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT), 6.f);
+
+        if (options.show_terrain && terrain_grid && terrain_texture && *terrain_texture) {
+            const auto& grid = *terrain_grid;
+            const auto ground = (options.ground_color.value & 0x00FFFFFFu) | (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT);
+            draw_list->AddImageQuad(*terrain_texture, view.ToScreen(grid.min_x, grid.min_y), view.ToScreen(grid.MaxX(), grid.min_y), view.ToScreen(grid.MaxX(), grid.MaxY()), view.ToScreen(grid.min_x, grid.MaxY()), {0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}, ground);
+        }
+
+        if (options.show_ranges) {
+            for (const auto& ring : options.range_rings) {
+                if (!ring.enabled) {
+                    continue;
+                }
+                const auto radius = ring.radius * view.pixels_per_unit;
+                if (radius < size * 0.7f) {
+                    draw_list->AddCircle(view.centre, radius, ring.color.value, 72, 1.2f);
+                }
+            }
+        }
+
+        // the route to the destination
+        const auto navigation = Navigation::Snapshot();
+        if (options.show_route && Navigation::GetOptions().show_on_minimap && navigation.has_destination) {
+            std::vector<ImVec2> points;
+            for (const auto& point : navigation.route) {
+                points.push_back(view.ToScreen(point.x, point.y));
+            }
+            if (points.size() >= 2) {
+                draw_list->AddPolyline(points.data(), static_cast<int>(points.size()), IM_COL32(0, 0, 0, 170), ImDrawFlags_None, 5.f);
+                draw_list->AddPolyline(points.data(), static_cast<int>(points.size()), GwUi::kGold, ImDrawFlags_None, 2.4f);
+            }
+            if (!navigation.on_other_map) {
+                const auto pin = view.ToScreen(navigation.destination.x, navigation.destination.y);
+                draw_list->AddCircleFilled(pin, 7.f, IM_COL32(0, 0, 0, 200));
+                draw_list->AddCircleFilled(pin, 5.5f, GwUi::kGold);
+                draw_list->AddCircleFilled(pin, 2.2f, IM_COL32(60, 40, 8, 255));
+            }
+        }
+
+        DrawCustomMarkers(draw_list, view, origin, max);
+        DrawPartyMarks(draw_list, view, origin, max);
+
+        // everyone around you
+        const auto target_id = GW::Agents::GetTargetId();
+        const GW::AgentLiving* nearest_to_mouse = nullptr;
+        float nearest_distance = 12.f * 12.f;
+        const auto mouse = ImGui::GetMousePos();
+        if (options.show_agents) {
+            if (const auto agents = GW::Agents::GetAgentArray()) {
+                for (const auto agent : *agents) {
+                    if (!agent || agent->agent_id == player->agent_id) {
+                        continue;
+                    }
+                    const auto at = view.ToScreen(agent->pos.x, agent->pos.y);
+                    if (at.x < origin.x - 6.f || at.x > max.x + 6.f || at.y < origin.y - 6.f || at.y > max.y + 6.f) {
+                        continue;
+                    }
+                    if (!agent->GetIsLivingType()) {
+                        if (agent->GetIsGadgetType()) {
+                            const auto radius = options.agent_size * 0.85f;
+                            const ImVec2 top{at.x, at.y - radius};
+                            const ImVec2 right{at.x + radius, at.y};
+                            const ImVec2 bottom{at.x, at.y + radius};
+                            const ImVec2 left{at.x - radius, at.y};
+                            draw_list->AddQuadFilled(top, right, bottom, left, IM_COL32(205, 180, 120, 235));
+                            draw_list->AddQuad(top, right, bottom, left, IM_COL32(20, 18, 14, 220), 1.f);
+                        }
+                        continue;
+                    }
+                    const auto living = static_cast<const GW::AgentLiving*>(agent);
+                    const auto color = AgentColor(living, living->agent_id == target_id);
+                    const auto radius = options.agent_size * (living->agent_id == target_id ? 1.35f : 1.f);
+                    draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
+                    draw_list->AddCircleFilled(at, radius, color);
+                    if (living->agent_id == target_id) {
+                        draw_list->AddCircle(at, radius + 3.f, IM_COL32(255, 235, 120, 220), 0, 1.6f);
+                    }
+                    if (hovered) {
+                        const auto distance = (mouse.x - at.x) * (mouse.x - at.x) + (mouse.y - at.y) * (mouse.y - at.y);
+                        if (distance < nearest_distance) {
+                            nearest_distance = distance;
+                            nearest_to_mouse = living;
+                        }
+                    }
+                }
+            }
+        }
+
+        // hero flags, drawn as small pennants where the heroes were sent
+        if (const auto world = GW::GetWorldContext()) {
+            const auto flag_scale = GwUi::Scale();
+            for (const auto& flag : world->hero_flags) {
+                if (!std::isfinite(flag.flag.x) || !std::isfinite(flag.flag.y)) {
+                    continue;
+                }
+                const auto at = view.ToScreen(flag.flag.x, flag.flag.y);
+                if (at.x < origin.x || at.x > max.x || at.y < origin.y || at.y > max.y) {
+                    continue;
+                }
+                const auto height = 9.f * flag_scale;
+                draw_list->AddLine({at.x, at.y}, {at.x, at.y - height}, IM_COL32(225, 238, 210, 230), 1.4f);
+                draw_list->AddTriangleFilled({at.x, at.y - height}, {at.x + 7.f * flag_scale, at.y - height + 3.f * flag_scale}, {at.x, at.y - height + 6.f * flag_scale}, IM_COL32(120, 220, 140, 235));
+            }
+        }
+
+        // you, pointing the way you face
+        DrawQuestMarker(draw_list, view, origin, max);
+        const auto heading_world = ImVec2{std::cos(player->rotation_angle), std::sin(player->rotation_angle)};
+        const auto heading_screen_x = heading_world.x * view.right.x + heading_world.y * view.right.y;
+        const auto heading_screen_up = heading_world.x * view.forward.x + heading_world.y * view.forward.y;
+        DrawPlayer(draw_list, view.centre, heading_screen_x, -heading_screen_up, options.agent_size * 1.5f);
+        draw_list->PopClipRect();
+
+        // frame
+        draw_list->AddRect(origin, max, GwUi::kEdge, 6.f, 0, 1.5f);
+        draw_list->AddRect({origin.x + 2.f, origin.y + 2.f}, {max.x - 2.f, max.y - 2.f}, IM_COL32(255, 235, 190, 18), 5.f);
+        if (!options.lock_rotation) {
+            // a small N that stays at the true north
+            const auto n = view.ToScreen(view.player.x, view.player.y + options.zoom * 0.88f);
+            if (n.x > origin.x + 8.f && n.x < max.x - 8.f && n.y > origin.y + 8.f && n.y < max.y - 8.f) {
+                draw_list->AddText({n.x - 4.f, n.y - 8.f}, GwUi::kGold, "N");
+            }
+        }
+
+        if (hovered) {
+            auto& io = ImGui::GetIO();
+            if (io.MouseWheel != 0.f) {
+                options.zoom = std::clamp(options.zoom * (io.MouseWheel > 0.f ? 0.88f : 1.14f), 600.f, 7000.f);
+            }
+            if (options.enable_pings && io.KeyCtrl) {
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                    ctrl_ping_pressed = true;
+                    ctrl_ping_start = io.MousePos;
+                }
+                if (ctrl_ping_pressed && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                    const auto dx = io.MousePos.x - ctrl_ping_start.x;
+                    const auto dy = io.MousePos.y - ctrl_ping_start.y;
+                    if (dx * dx + dy * dy < 25.f) {
+                        const auto world = view.ToWorld(io.MousePos);
+                        SendPing({world.x, world.y});
+                    }
+                    ctrl_ping_pressed = false;
+                }
+            }
+            if (nearest_to_mouse && options.click_to_target && !io.KeyCtrl && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && io.MouseDragMaxDistanceSqr[0] < 16.f) {
+                const auto id = nearest_to_mouse->agent_id;
+                GW::GameThread::Enqueue([id] { GW::Agents::ChangeTarget(id); });
+            }
+        }
+        if (ImVec2 click; Input::ConsumeRightClickIn(origin, max, &click)) {
+            menu_world = view.ToWorld(click);
+            ImGui::OpenPopup("##minimapmenu");
+        }
+        GwUi::PushTheme();
+        if (ImGui::BeginPopup("##minimapmenu")) {
+            if (ImGui::MenuItem(ICON_FA_ROUTE "  Navigate here")) {
+                Navigation::SetDestination(menu_world);
+            }
+            ImGui::BeginDisabled(!Navigation::HasCustomMarker());
+            if (ImGui::MenuItem(ICON_FA_TIMES "  Clear my marker")) {
+                Navigation::Clear();
+            }
+            ImGui::EndDisabled();
+            ImGui::Separator();
+            ImGui::BeginDisabled(GW::Map::GetInstanceType() != GW::Constants::InstanceType::Explorable);
+            if (ImGui::MenuItem(ICON_FA_FLAG "  Flag heroes here")) {
+                const GW::GamePos position{menu_world.x, menu_world.y};
+                GW::GameThread::Enqueue([position] { GW::PartyMgr::FlagAll(position); });
+            }
+            if (ImGui::BeginMenu(ICON_FA_FLAG "  Flag one hero here")) {
+                const GW::GamePos position{menu_world.x, menu_world.y};
+                for (uint32_t hero = 1; hero <= 7; hero++) {
+                    if (ImGui::MenuItem(std::format("Hero {}", hero).c_str())) {
+                        GW::GameThread::Enqueue([position, hero] { GW::PartyMgr::FlagHero(hero, position); });
+                    }
+                }
+                ImGui::EndMenu();
+            }
+            if (ImGui::MenuItem(ICON_FA_FLAG "  Clear hero flags")) {
+                GW::GameThread::Enqueue([] { GW::PartyMgr::UnflagAll(); });
+            }
+            ImGui::EndDisabled();
+            ImGui::EndPopup();
+        }
+        GwUi::PopTheme();
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(2);
+}
+
+void Minimap::DrawPage()
+{
+    using namespace GwUi;
+    BeginCard("Minimap", ICON_FA_MAP);
+    Toggle("Show the minimap", &options.visible);
+    Toggle("Lock position", &options.lock_move, "Drag the minimap to move it.");
+    SliderFloat("Size", &options.size, 160.f, 560.f, "%.0f px");
+    SliderFloat("Zoom", &options.zoom, 600.f, 7000.f, "%.0f gw", "How far from the middle to the edge, in game units. The mouse wheel over the minimap changes it too.");
+    Toggle("Lock rotation", &options.lock_rotation, "North stays at the top. Switch off to turn the minimap with the camera.");
+    Toggle("Hide the game's own minimap", &options.hide_game_minimap, "Takes the original compass off the screen while this minimap is showing.");
+    EndCard();
+
+    BeginCard("What it shows", ICON_FA_EYE);
+    Toggle("The ground", &options.show_terrain);
+    Toggle("Everyone around you", &options.show_agents);
+    Toggle("Range rings", &options.show_ranges, "Earshot, spirit range and compass range around you.");
+    Toggle("The line to your destination", &options.show_route);
+    Toggle("Click to target", &options.click_to_target, "Left-click a dot on the minimap to target them. Right-click for the navigate menu.");
+    Toggle("Party pings and drawings", &options.enable_pings, "Hold Ctrl and click the minimap to ping a spot, and the party's pings and drawings appear for a few seconds.");
+    Toggle("All quest markers", &options.show_all_quests, "Show a marker for every quest in your log that is on this map, not only the active one.");
+    Toggle("Toolbox custom markers", &options.show_toolbox_markers, "Draw the markers, lines and polygons from your toolbox Markers.json.");
+    SliderFloat("Dot size", &options.agent_size, 2.5f, 9.f, "%.1f px");
+    SliderFloat("Opacity", &options.opacity, 0.2f, 1.f, "%.2f");
+    EndCard();
+
+    BeginCard("Range rings", ICON_FA_CIRCLE);
+    static constexpr const char* ring_names[] = {"Earshot", "Spellcast", "Spirit", "Spirit extended", "Compass"};
+    for (size_t i = 0; i < std::size(ring_names); i++) {
+        auto& ring = options.range_rings[i];
+        Toggle(ring_names[i], &ring.enabled);
+        if (ring.enabled) {
+            SliderFloat(std::format("{} radius", ring_names[i]).c_str(), &ring.radius, 100.f, 8000.f, "%.0f gw");
+            ColorRow(std::format("{} colour", ring_names[i]).c_str(), &ring.color.value);
+        }
+    }
+    EndCard();
+
+    BeginCard("Colors", ICON_FA_PALETTE);
+    ColorRow("Ground", &options.ground_color.value);
+    ColorRow("Background", &options.background_color.value);
+    EndCard();
+}

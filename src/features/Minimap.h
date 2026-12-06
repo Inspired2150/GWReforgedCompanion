@@ -1,0 +1,60 @@
+#pragma once
+
+#include "../core/Feature.h"
+
+// A minimap of your own: the ground from the game's pathing data, everyone around you, and the line to your destination.
+// Right-click it to navigate somewhere, left-click to target.
+class Minimap : public Panel {
+public:
+    static Minimap& Instance()
+    {
+        static Minimap instance;
+        return instance;
+    }
+
+    [[nodiscard]] const char* Name() const override { return "Minimap"; }
+    [[nodiscard]] const char* Icon() const override { return ICON_FA_MAP; }
+
+    struct Options {
+        struct RangeRing {
+            bool enabled = true;
+            float radius = 1000.f;
+            Colors::SettingColor color = IM_COL32(228, 192, 110, 70);
+        };
+
+        bool visible = true;
+        bool lock_move = false;
+        float size = 280.f;
+        float zoom = 2600.f;           // game units from the middle to the edge
+        bool lock_rotation = true;      // north stays at the top instead of turning with the camera
+        bool hide_game_minimap = true;  // the game's own compass is hidden while this one is showing
+        bool show_terrain = true;
+        bool show_agents = true;
+        bool show_ranges = true;
+        bool show_route = true;
+        bool click_to_target = true;
+        bool enable_pings = true;
+        bool show_all_quests = true;
+        bool show_toolbox_markers = true;
+        float opacity = 0.88f;
+        float agent_size = 4.5f;
+        Colors::SettingColor ground_color = IM_COL32(86, 74, 56, 255);
+        Colors::SettingColor background_color = IM_COL32(12, 11, 10, 255);
+        std::array<RangeRing, 5> range_rings = {{
+            {true, 1000.f, IM_COL32(153, 68, 68, 120)},
+            {true, 1200.f, IM_COL32(17, 119, 119, 120)},
+            {true, 2500.f, IM_COL32(51, 119, 51, 110)},
+            {true, 3500.f, IM_COL32(51, 119, 51, 80)},
+            {true, 5000.f, IM_COL32(102, 102, 17, 70)},
+        }};
+    };
+
+    void Init() override;
+    void Update(float delta) override;
+    void Draw(IDirect3DDevice9*) override;
+    void Shutdown() override;
+
+private:
+    void DrawPage();
+    void UpdateTerrain();
+};

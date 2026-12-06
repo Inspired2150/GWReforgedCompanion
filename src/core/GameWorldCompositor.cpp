@@ -1,0 +1,427 @@
+#include "Common.h"
+
+#include <DirectXMath.h>
+
+#include <GWCA/GameEntities/Camera.h>
+#include <GWCA/Managers/CameraMgr.h>
+#include <GWCA/Managers/RenderMgr.h>
+#include <GWCA/Managers/UIMgr.h>
+#include <GWCA/GameContainers/Array.h>
+#include <GWCA/Utilities/Hooker.h>
+#include <GWCA/Utilities/Scanner.h>
+
+#include "GameWorldCompositor.h"
+
+// The shared world shaders live with the original in-game renderer; both consumers use them.
+#include "Shaders/game_world_renderer_vs.h"
+#include "Shaders/game_world_renderer_dotted_ps.h"
+
+namespace {
+    enum FrCacheEntryType : uint32_t {
+        FRCACHE_GPU_RENDER = 0,
+        FRCACHE_FRAME_CALLBACK = 1,
+        FRCACHE_CLIENT_VIEWPORT = 2,
+        FRCACHE_FRAME_VIEWPORT = 3,
+    };
+    struct FrCacheBufferEntry {
+        FrCacheEntryType type;
+        uint32_t index;
+        uint32_t param;
+    };
+
+    struct FrameRenderContext {
+        GW::Array<GW::UI::Frame*> render_frame_list;
+        GW::Array<GW::UI::Frame*> frame_array;
+        GW::Array<void*> cached_resource_ids;
+        GW::Array<FrCacheBufferEntry> render_buffer;
+    };
+    static_assert(sizeof(FrameRenderContext) == 0x40);
+
+    using FrCacheRenderFn = void(__cdecl*)(uint32_t, uint32_t);
+    FrCacheRenderFn FrCacheRenderAll_Func = nullptr;
+    FrCacheRenderFn FrCacheRenderAll_Ret = nullptr;
+    FrameRenderContext* frame_render_context = nullptr;
+    bool compositor_failed = false;
+    bool compositor_hooked = false;
+    bool drawn_this_frame = false; // guard: draw only in the first world pass per frame
+#ifdef _DEBUG
+    int dump_calls_remaining = 0; // harness `frcache` diagnostics: log buffer layout for the next N calls
+#endif
+
+    // Registered overlay draws, invoked in registration order between world and HUD.
+    std::vector<std::pair<int, GameWorldCompositor::DrawCallback>> callbacks;
+    std::atomic<bool> callbacks_active{true};
+    int next_token = 1;
+
+    // === shared world-draw pipeline ===
+    IDirect3DVertexShader9* vshader = nullptr;
+    IDirect3DPixelShader9* pshader = nullptr;
+    IDirect3DVertexDeclaration9* vertex_declaration = nullptr;
+    bool need_configure_pipeline = true;
+
+    void RunCallbacks(IDirect3DDevice9* device)
+    {
+        for (auto& entry : callbacks) {
+            if (entry.second) {
+                entry.second(device);
+            }
+        }
+    }
+
+    void __cdecl OnFrCacheRenderAll(uint32_t param_1, uint32_t param_2)
+    {
+        GW::Hook::EnterHook();
+        IDirect3DDevice9* device = GW::Render::GetDevice();
+
+#ifdef _DEBUG
+        if (dump_calls_remaining > 0 && frame_render_context) {
+            dump_calls_remaining--;
+            auto& buf = frame_render_context->render_buffer;
+            Log::Log("[frcache] call size=%u drawn_this_frame=%d", buf.size(), drawn_this_frame ? 1 : 0);
+            for (uint32_t i = 0; i < buf.size(); i++) {
+                const auto& e = buf[i];
+                auto& frames = frame_render_context->frame_array;
+                const GW::UI::Frame* f = (e.type != FRCACHE_GPU_RENDER && e.index < frames.size()) ? frames[e.index] : nullptr;
+                Log::Log("[frcache]   i=%u type=%u index=%u param=0x%x frame_id=%d visible=%d",
+                         i, (uint32_t)e.type, e.index, e.param, f ? (int)f->frame_id : -1, f && f->IsVisible() ? 1 : 0);
+            }
+        }
+#endif
+
+        // Nothing to do (no overlays, unusable buffer/device) -> run the original untouched.
+        if (callbacks.empty() || !callbacks_active || !frame_render_context || !device) {
+            FrCacheRenderAll_Ret(param_1, param_2);
+            GW::Hook::LeaveHook();
+            return;
+        }
+
+        auto& buffer = frame_render_context->render_buffer;
+        if (!buffer.m_buffer || buffer.m_size == 0 || buffer.m_size > 65536) {
+            FrCacheRenderAll_Ret(param_1, param_2);
+            GW::Hook::LeaveHook();
+            return;
+        }
+
+        uint32_t boundary = 0;
+        bool stream_restart = false;
+        uint32_t stream_expect = 0;
+        for (uint32_t i = 0; i < buffer.size(); i++) {
+            const auto& e = buffer[i];
+            if (e.type != FRCACHE_GPU_RENDER) continue;
+            if (boundary == 0) boundary = i + 1;
+            else if (e.index != stream_expect) {
+                stream_restart = true;
+                break;
+            }
+            stream_expect = e.index + e.param;
+        }
+
+        // Only the main world-then-HUD pass draws; others pass through, and the guard draws exactly once per frame.
+        if (boundary == 0 || boundary >= buffer.size() || drawn_this_frame) {
+            FrCacheRenderAll_Ret(param_1, param_2);
+            GW::Hook::LeaveHook();
+            return;
+        }
+
+        // Second dispatch present: keep GW's calls untouched (single call, single physics tick) and draw the
+        // overlays on top of the HUD for just this frame.
+        if (stream_restart) {
+            FrCacheRenderAll_Ret(param_1, param_2);
+            GW::Render::FlushCommandQueue();
+            RunCallbacks(device);
+            drawn_this_frame = true;
+            GW::Hook::LeaveHook();
+            return;
+        }
+
+        auto* const orig_buffer = buffer.m_buffer;
+        const auto orig_size = buffer.m_size;
+
+        // 1) world portion
+        buffer.m_buffer = orig_buffer;
+        buffer.m_size = boundary;
+        FrCacheRenderAll_Ret(param_1, param_2);
+
+        // 2) flush the world into the back/depth buffer, then run the registered overlays
+        buffer.m_buffer = orig_buffer;
+        buffer.m_size = orig_size;
+        GW::Render::FlushCommandQueue();
+        RunCallbacks(device);
+        drawn_this_frame = true;
+
+        // 3) HUD portion (drawn on top of the overlays)
+        buffer.m_buffer = orig_buffer + boundary;
+        buffer.m_size = orig_size - boundary;
+        FrCacheRenderAll_Ret(param_1, param_2);
+
+        // restore the buffer for GW
+        buffer.m_buffer = orig_buffer;
+        buffer.m_size = orig_size;
+
+        GW::Hook::LeaveHook();
+    }
+    bool scan_attempted = false;
+    bool Scan()
+    {
+        if (scan_attempted)
+            return FrCacheRenderAll_Func != 0;
+        scan_attempted = true;
+
+        // FrCache_RenderAll asserts "frame" in FrCache.cpp at line 0x9e.
+        auto address = GW::Scanner::ToFunctionStart(GW::Scanner::FindUseOfString("FrCache: ignored invalid client viewport rect (%0.6f,%0.6f,%0.6f,%0.6f)"), 0xfff);
+        if (address)
+            FrCacheRenderAll_Func = (FrCacheRenderFn)address;
+        else
+            Log::Log("[compositor] scan failed: FrCache_RenderAll not found");
+        address = address ? GW::Scanner::FindInRange("\xa1????\x83", "x????x", 1, address, address + 0x10) : 0;
+        if (address && GW::Scanner::IsValidPtr(*(uintptr_t*)address))
+            frame_render_context = reinterpret_cast<FrameRenderContext*>((*(uintptr_t*)address) - offsetof(FrameRenderContext, render_buffer.m_size));
+        else if (FrCacheRenderAll_Func)
+            Log::Log("[compositor] scan failed: FrCache render context not found");
+
+        if (frame_render_context && !GW::Scanner::IsValidPtr(reinterpret_cast<uintptr_t>(frame_render_context))) {
+            Log::Log("[compositor] scan failed: FrCache render context is not valid");
+            frame_render_context = nullptr;
+        }
+
+        if (!frame_render_context)
+            FrCacheRenderAll_Func = 0;
+        return FrCacheRenderAll_Func != 0;
+    }
+
+    bool EnsureHook()
+    {
+        if (compositor_hooked) return true;
+        if (compositor_failed) return false;
+        if (!Scan()) {
+            compositor_failed = true;
+            return false;
+        }
+        if (GW::Hook::CreateHook(reinterpret_cast<void**>(&FrCacheRenderAll_Func), OnFrCacheRenderAll, reinterpret_cast<void**>(&FrCacheRenderAll_Ret)) != 0) {
+            Log::Log("[compositor] CreateHook on FrCache_RenderAll failed");
+            FrCacheRenderAll_Func = 0;
+            compositor_failed = true;
+            return false;
+        }
+        GW::Hook::EnableHooks(FrCacheRenderAll_Func);
+        compositor_hooked = true;
+        Log::Log("world compositor: hooked");
+        return true;
+    }
+
+    void RemoveHook()
+    {
+        if (compositor_hooked && FrCacheRenderAll_Func) {
+            GW::Hook::RemoveHook(FrCacheRenderAll_Func);
+            compositor_hooked = false;
+        }
+    }
+
+    bool ConfigureProgrammablePipeline(IDirect3DDevice9* device)
+    {
+        constexpr D3DVERTEXELEMENT9 decl[] = {
+            {0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
+            {0, 12, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0},
+            D3DDECL_END()};
+        if (device->CreateVertexDeclaration(decl, &vertex_declaration) != D3D_OK) {
+            return false;
+        }
+        if (device->CreateVertexShader(reinterpret_cast<const DWORD*>(&game_world_renderer_vs), &vshader) != D3D_OK) {
+            return false;
+        }
+        if (device->CreatePixelShader(reinterpret_cast<const DWORD*>(&game_world_renderer_dotted_ps), &pshader) != D3D_OK) {
+            return false;
+        }
+        need_configure_pipeline = false;
+        return true;
+    }
+
+    bool SetWorldTransform(IDirect3DDevice9* device)
+    {
+        // Build view/proj matrices matching GW's world-render camera.
+        constexpr auto vertex_shader_view_matrix_offset = 0u;
+        constexpr auto vertex_shader_proj_matrix_offset = 4u;
+
+        const auto cam = GW::CameraMgr::GetCamera();
+        if (!cam) {
+            return false;
+        }
+
+        DirectX::XMFLOAT4X4A mat_view{};
+        const DirectX::XMFLOAT3 eye_pos = {cam->position.x, cam->position.y, cam->position.z};
+        const DirectX::XMFLOAT3 player_pos = {cam->look_at_target.x, cam->look_at_target.y, cam->look_at_target.z};
+        constexpr DirectX::XMFLOAT3 up = {0.0f, 0.0f, -1.0f};
+        XMStoreFloat4x4A(
+            &mat_view,
+            XMMatrixTranspose(
+                DirectX::XMMatrixLookAtLH(XMLoadFloat3(&eye_pos), XMLoadFloat3(&player_pos), XMLoadFloat3(&up))
+            )
+        );
+        if (device->SetVertexShaderConstantF(vertex_shader_view_matrix_offset, reinterpret_cast<const float*>(&mat_view), 4) != D3D_OK) {
+            return false;
+        }
+
+        DirectX::XMFLOAT4X4A mat_proj{};
+        const auto fov = GW::Render::GetFieldOfView();
+        const auto aspect_ratio = static_cast<float>(GW::Render::GetViewportWidth()) / static_cast<float>(GW::Render::GetViewportHeight());
+        XMStoreFloat4x4A(
+            &mat_proj,
+            XMMatrixTranspose(
+                DirectX::XMMatrixPerspectiveFovLH(fov, aspect_ratio, GameWorldCompositor::kZNear, GameWorldCompositor::kZFar)
+            )
+        );
+        if (device->SetVertexShaderConstantF(vertex_shader_proj_matrix_offset, reinterpret_cast<const float*>(&mat_proj), 4) != D3D_OK) {
+            return false;
+        }
+        return true;
+    }
+} // namespace
+
+int GameWorldCompositor::RegisterDraw(DrawCallback callback)
+{
+    if (!callback) {
+        return 0;
+    }
+    // Defer the actual hook install to BeginFrame (render time): scanning needs game memory ready.
+    const int token = next_token++;
+    callbacks.emplace_back(token, std::move(callback));
+    return token;
+}
+
+void GameWorldCompositor::UnregisterDraw(const int token)
+{
+    if (token <= 0) {
+        return;
+    }
+    std::erase_if(callbacks, [token](const auto& entry) { return entry.first == token; });
+    if (callbacks.empty()) {
+        RemoveHook();
+    }
+}
+
+void GameWorldCompositor::SetCallbacksActive(const bool active)
+{
+    callbacks_active = active;
+}
+
+#ifdef _DEBUG
+void GameWorldCompositor::RequestBufferDump()
+{
+    dump_calls_remaining = 50;
+}
+#endif
+
+bool GameWorldCompositor::IsActive()
+{
+    return compositor_hooked && !compositor_failed;
+}
+
+bool GameWorldCompositor::HasFailed()
+{
+    return compositor_failed;
+}
+
+void GameWorldCompositor::BeginFrame()
+{
+    // Install the hook lazily once something wants to draw; retried each frame until it succeeds or fails.
+    if (!callbacks.empty()) {
+        EnsureHook();
+    }
+    drawn_this_frame = false;
+}
+
+bool GameWorldCompositor::SetWorldViewProj(IDirect3DDevice9* device)
+{
+    return device && SetWorldTransform(device);
+}
+
+void GameWorldCompositor::SetWorldRenderStates(IDirect3DDevice9* device, const bool occlude)
+{
+    if (!device) {
+        return;
+    }
+    // Fully specify the pipeline: GW's ambient UI state (alpha test/cull/fog/colour-write) would otherwise discard our draw. The caller's state block restores it on exit.
+    device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
+    device->SetRenderState(D3DRS_SHADEMODE, D3DSHADE_GOURAUD);
+    device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    device->SetRenderState(D3DRS_LIGHTING, FALSE);
+    device->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE,
+                           D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE | D3DCOLORWRITEENABLE_ALPHA);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    device->SetRenderState(D3DRS_MULTISAMPLEANTIALIAS, TRUE);
+    device->SetRenderState(D3DRS_ANTIALIASEDLINEENABLE, TRUE); // MULTISAMPLEANTIALIAS doesn't smooth native D3DPT_LINELIST/LINESTRIP draws (navmesh, in-world path lines)
+
+    if (occlude) {
+        // Depth-test against the scene so geometry occludes the overlay; never write depth (must not disturb GW's values).
+        device->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
+        device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+        device->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+    }
+    else {
+        device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
+    }
+}
+
+void GameWorldCompositor::SetDistanceFog(IDirect3DDevice9* device, const float max_distance, const float fog_factor)
+{
+    if (!device) {
+        return;
+    }
+    const GW::Camera* cam = GW::CameraMgr::GetCamera();
+    // Pixel shader constants (all Float4): c0 camera focus, c1 max distance, c2 fog start.
+    const float cur_pos_constant[4] = {cam ? cam->look_at_target.x : 0.f, cam ? cam->look_at_target.y : 0.f, cam ? cam->look_at_target.z : 0.f, 0.0f};
+    device->SetPixelShaderConstantF(0, cur_pos_constant, 1);
+    const float max_dist_constant[4] = {max_distance, 0.0f, 0.0f, 0.0f};
+    device->SetPixelShaderConstantF(1, max_dist_constant, 1);
+    const float fog_starts_at_constant[4] = {max_distance - max_distance * fog_factor, 0.0f, 0.0f, 0.0f};
+    device->SetPixelShaderConstantF(2, fog_starts_at_constant, 1);
+}
+
+bool GameWorldCompositor::SetupPipeline(IDirect3DDevice9* device, const bool occlude, const float max_distance, const float fog_factor)
+{
+    if (!device) {
+        return false;
+    }
+    if (need_configure_pipeline && !ConfigureProgrammablePipeline(device)) {
+        return false;
+    }
+    if (device->SetVertexShader(vshader) != D3D_OK
+        || device->SetPixelShader(pshader) != D3D_OK
+        || device->SetVertexDeclaration(vertex_declaration) != D3D_OK
+        || !SetWorldTransform(device)) {
+        return false;
+    }
+    SetWorldRenderStates(device, occlude);
+    SetDistanceFog(device, max_distance, fog_factor);
+    return true;
+}
+
+IDirect3DVertexShader9* GameWorldCompositor::VertexShader() { return vshader; }
+IDirect3DPixelShader9* GameWorldCompositor::PixelShader() { return pshader; }
+IDirect3DVertexDeclaration9* GameWorldCompositor::VertexDeclaration() { return vertex_declaration; }
+
+void GameWorldCompositor::Terminate()
+{
+    RemoveHook();
+    callbacks.clear();
+    if (vshader) {
+        vshader->Release();
+        vshader = nullptr;
+    }
+    if (pshader) {
+        pshader->Release();
+        pshader = nullptr;
+    }
+    if (vertex_declaration) {
+        vertex_declaration->Release();
+        vertex_declaration = nullptr;
+    }
+    need_configure_pipeline = true;
+}

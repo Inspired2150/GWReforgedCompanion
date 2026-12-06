@@ -1,0 +1,7 @@
+build/
+bin/
+.vs/
+*.user
+# Game art is fetched on your own machine and never committed
+assets/*
+!assets/.gitkeep

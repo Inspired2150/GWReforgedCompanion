@@ -1,0 +1,47 @@
+#pragma once
+
+#include <GWCA/Constants/Constants.h>
+#include <GWCA/Managers/MapMgr.h>
+
+// The walkable area of the current map as a grid of cells, read from the game's own pathing data, and a route finder
+// over it. It is what the minimap draws the ground from and what navigation finds its way across.
+namespace MapGrid {
+    struct Grid {
+        GW::Constants::MapID map_id{};
+        float min_x = 0.f;
+        float min_y = 0.f;
+        float cell = 0.f;
+        int width = 0;
+        int height = 0;
+        std::vector<uint8_t> walkable; // width * height, row 0 is the lowest y
+
+        [[nodiscard]] float MaxX() const { return min_x + static_cast<float>(width) * cell; }
+        [[nodiscard]] float MaxY() const { return min_y + static_cast<float>(height) * cell; }
+        [[nodiscard]] bool Walkable(int x, int y) const { return x >= 0 && y >= 0 && x < width && y < height && walkable[static_cast<size_t>(y) * width + x] != 0; }
+    };
+
+    // Call every game frame: notices a new map and builds its grid.
+    void Update();
+
+    // The current map's grid once it is ready. Immutable, so it can be handed to a worker thread.
+    std::shared_ptr<const Grid> Current();
+
+    // Builds a grid from pathing planes that are not the current map's (e.g. a map context loaded from the DAT).
+    std::shared_ptr<Grid> BuildForMap(GW::Constants::MapID map_id, const GW::PathingMapArray& planes);
+
+    struct Trapezoid {
+        float XTL, XTR, YT, XBL, XBR, YB;
+    };
+
+    enum class LoadState { Pending, Ready, Failed };
+
+    // The grid of any map, read from the game archive by its file id (see WorldMap::FileId). The first call starts the
+    // read on a background thread and returns Pending; ask again until it is Ready or Failed.
+    LoadState ForMap(GW::Constants::MapID map_id, uint32_t file_id, std::shared_ptr<const Grid>& grid);
+
+    // Increases whenever a new grid is built, so callers can tell their cached results are stale.
+    uint32_t Version();
+
+    // The shortest walk from one point to another, as a list of points from start to goal. False if there is none.
+    bool FindRoute(const Grid& grid, const ImVec2& from, const ImVec2& to, std::vector<ImVec2>& route);
+} // namespace MapGrid

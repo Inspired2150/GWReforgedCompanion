@@ -1,0 +1,68 @@
+# GW Companion
+
+A companion overlay for **Guild Wars 1**: clean, Guild Wars 2 flavoured interface pieces that sit on top of the game.
+It is a standalone project. It has its own launcher, its own settings and its own copy of the game library, and it
+runs on its own or side by side with GWToolbox++ (see [NOTICE.md](NOTICE.md) for credits; GW Companion is not a fork).
+
+## What is in it
+
+- **Unit Frames**: party, heroes, henchmen and pets in separate, draggable groups, with portraits and a choice of
+  classic or Guild Wars 2 style health bars.
+- **Experience Bar** with skill points earned.
+- **Quest Tracker**: a compact panel for your active quest and its objectives.
+- **Damage Meter**: bars per player with per-second, percentage and compact number options, and sizes you can tune.
+- **Navigation**: place a marker (or follow your active quest) and a line leads you there on the minimap, the mission
+  map, the world map and on the ground in front of you, through other zones when it has to. For a destination on
+  another continent it leads to the boat.
+- **Minimap** and **Mission Map** overlays with the walkable terrain, markers, and your own pins.
+- **World map**: quest exclamation points you can hover and right-click (make a quest active), and routes across zones.
+
+Everything is configured from the GW Companion window (its own floating button, or the launcher).
+
+## Using it
+
+1. Download or build `GWCompanionLauncher.exe` and `GWCompanion.dll` (keep them, and the `assets` folder, together).
+2. Start Guild Wars, then start the launcher and press **Load** for your character.
+3. To update, unload it from the **About** page in the companion window, then load the new build.
+
+Guild Wars is a 32-bit game, so GW Companion is a 32-bit (x86) build.
+
+**Use at your own risk.** GW Companion reads and draws over a running game client, like other community tools do. It
+does not automate gameplay, but it is not endorsed by ArenaNet and you are responsible for following the game's rules.
+
+### Optional art
+
+The interface works without any game art. Portraits and icons show up when the files are present under
+`assets/` next to the DLL:
+
+```
+assets/
+  hero_portraits/  profession_portraits/  pet_portraits/  professions/  gw2/
+```
+
+These are not distributed here. Scripts to fetch them are planned; until then the features simply show a plain
+placeholder where a picture would be.
+
+## Building
+
+You need Visual Studio (C++ desktop workload), CMake and [vcpkg](https://github.com/microsoft/vcpkg) (set `VCPKG_ROOT`).
+
+```powershell
+cmake --preset vcpkg
+cmake --build build --config RelWithDebInfo --parallel
+```
+
+The output is in `build/bin/RelWithDebInfo`: `GWCompanion.dll`, the launcher, `gwca.dll` and the `assets` folder.
+
+The project is configured for the Visual Studio 2026 generator; change `generator` in `CMakePresets.json` for another
+Visual Studio version.
+
+## Migrating from GWToolbox++
+
+If a GWToolbox++ settings folder is found in your Documents, GW Companion imports the matching Unit Frames and Mission
+Map options, your custom markers, and remembered NPC health once, so it looks the way you left it. Nothing is written
+back, and GWToolbox++ is not needed to run GW Companion.
+
+## License
+
+[MIT](LICENSE). Third-party code and data are listed in [NOTICE.md](NOTICE.md).

@@ -1,0 +1,363 @@
+#include "Common.h"
+
+#include <fstream>
+#include <queue>
+#include <unordered_map>
+
+#include <glaze/glaze.hpp>
+
+#include <GWCA/Context/MapContext.h>
+#include <GWCA/GameEntities/Map.h>
+#include <GWCA/Managers/MapMgr.h>
+
+#include "Log.h"
+#include "Paths.h"
+#include "WorldMap.h"
+
+// These are serialised with glaze, which cannot reflect types with internal linkage.
+struct PortalJsonEntry {
+    uint32_t from_map = 0;
+    uint32_t to_map = 0;
+    float from_x = 0.f;
+    float from_y = 0.f;
+    float from_wm_x = 0.f;
+    float from_wm_y = 0.f;
+    float to_x = 0.f;
+    float to_y = 0.f;
+    float to_wm_x = 0.f;
+    float to_wm_y = 0.f;
+    int from_type = 0;
+    int to_type = 0;
+    bool one_way = false;
+    bool no_draw = false;
+};
+
+struct PortalJson {
+    std::vector<PortalJsonEntry> connections;
+};
+
+namespace {
+    std::unordered_map<uint32_t, uint32_t> file_ids;
+
+    void LoadFileIds()
+    {
+        std::ifstream file(Paths::Assets() / L"mission_map" / L"map_file_ids.json", std::ios::binary);
+        if (!file) {
+            Log::Log("world map: map file ids not found");
+            return;
+        }
+        const std::string buffer{std::istreambuf_iterator(file), {}};
+        std::map<std::string, uint32_t> table;
+        if (glz::read<glz::opts{.error_on_unknown_keys = false}>(table, buffer)) {
+            Log::Log("world map: could not read the map file ids");
+            return;
+        }
+        for (const auto& [key, value] : table) {
+            file_ids[static_cast<uint32_t>(std::strtoul(key.c_str(), nullptr, 10))] = value;
+        }
+        Log::Log("world map: %zu map file ids", file_ids.size());
+    }
+} // namespace
+
+namespace {
+    constexpr float GWINCHES_PER_WORLD_MAP_UNIT = 96.f;
+
+    struct Bounds {
+        ImVec2 min{};
+        ImVec2 max{};
+        bool valid = false;
+    };
+
+    std::vector<WorldMap::Connection> connections;
+    std::unordered_map<uint32_t, GW::Vec2f> anchors;
+    std::unordered_map<uint32_t, Bounds> bounds;
+    std::unordered_map<uint32_t, std::vector<std::pair<uint32_t, float>>> adjacency;
+    bool loaded = false;
+
+    Bounds ReadBounds(const GW::AreaInfo* area)
+    {
+        Bounds result;
+        if (!area) {
+            return result;
+        }
+        const auto* start = &area->icon_start_x;
+        if (*start == 0) {
+            start = &area->icon_start_x_dupe;
+        }
+        result.min = {static_cast<float>(start[0]), static_cast<float>(start[1])};
+        result.max = {static_cast<float>(start[2]), static_cast<float>(start[3])};
+        result.valid = result.max.x > result.min.x && result.max.y > result.min.y;
+        return result;
+    }
+
+    const Bounds& BoundsFor(const GW::Constants::MapID map_id)
+    {
+        const auto id = static_cast<uint32_t>(map_id);
+        const auto found = bounds.find(id);
+        if (found != bounds.end()) {
+            return found->second;
+        }
+        return bounds[id] = ReadBounds(GW::Map::GetMapInfo(map_id));
+    }
+} // namespace
+
+void WorldMap::Init()
+{
+    if (loaded) {
+        return;
+    }
+    loaded = true;
+    LoadFileIds();
+    std::ifstream file(Paths::Assets() / L"mission_map" / L"portal_connections.json", std::ios::binary);
+    if (!file) {
+        Log::Log("world map: portal connections not found");
+        return;
+    }
+    const std::string buffer{std::istreambuf_iterator(file), {}};
+    PortalJson document;
+    if (glz::read<glz::opts{.error_on_unknown_keys = false}>(document, buffer)) {
+        Log::Log("world map: could not read the portal connections");
+        return;
+    }
+    connections.reserve(document.connections.size());
+    for (const auto& entry : document.connections) {
+        Connection connection;
+        connection.from = static_cast<GW::Constants::MapID>(entry.from_map);
+        connection.to = static_cast<GW::Constants::MapID>(entry.to_map);
+        connection.from_game = {entry.from_x, entry.from_y};
+        connection.to_game = {entry.to_x, entry.to_y};
+        connection.from_world = {entry.from_wm_x, entry.from_wm_y};
+        connection.to_world = {entry.to_wm_x, entry.to_wm_y};
+        connection.from_type = entry.from_type;
+        connection.to_type = entry.to_type;
+        connection.one_way = entry.one_way;
+        connection.no_draw = entry.no_draw;
+        if (connection.from == GW::Constants::MapID::None || connection.to == GW::Constants::MapID::None) {
+            continue;
+        }
+        if ((connection.from_world.x != 0.f || connection.from_world.y != 0.f) && anchors.find(entry.from_map) == anchors.end()) {
+            anchors[entry.from_map] = {connection.from_world.x - connection.from_game.x / GWINCHES_PER_WORLD_MAP_UNIT, connection.from_world.y + connection.from_game.y / GWINCHES_PER_WORLD_MAP_UNIT};
+        }
+        if ((connection.to_world.x != 0.f || connection.to_world.y != 0.f) && anchors.find(entry.to_map) == anchors.end()) {
+            anchors[entry.to_map] = {connection.to_world.x - connection.to_game.x / GWINCHES_PER_WORLD_MAP_UNIT, connection.to_world.y + connection.to_game.y / GWINCHES_PER_WORLD_MAP_UNIT};
+        }
+        const auto distance = std::hypot(connection.to_world.x - connection.from_world.x, connection.to_world.y - connection.from_world.y);
+        adjacency[entry.from_map].push_back({entry.to_map, distance});
+        if (!connection.one_way) {
+            adjacency[entry.to_map].push_back({entry.from_map, distance});
+        }
+        connections.push_back(connection);
+    }
+    Log::Log("world map: %zu connections across %zu maps", connections.size(), anchors.size());
+}
+
+const std::vector<WorldMap::Connection>& WorldMap::Connections()
+{
+    return connections;
+}
+
+bool WorldMap::Anchor(const GW::Constants::MapID map_id, GW::Vec2f& anchor)
+{
+    const auto found = anchors.find(static_cast<uint32_t>(map_id));
+    if (found != anchors.end()) {
+        anchor = found->second;
+        return true;
+    }
+    if (map_id != GW::Map::GetMapID()) {
+        return false;
+    }
+    // The current map can also be anchored from its loaded game bounds and its world map rectangle.
+    const auto context = GW::GetMapContext();
+    ImVec2 min, max;
+    if (!context || !Bounds(map_id, min, max)) {
+        return false;
+    }
+    anchor = {min.x - context->start_pos.x / GWINCHES_PER_WORLD_MAP_UNIT, min.y + context->end_pos.y / GWINCHES_PER_WORLD_MAP_UNIT + 1.f};
+    anchors[static_cast<uint32_t>(map_id)] = anchor;
+    return true;
+}
+
+bool WorldMap::GameToWorld(const GW::Constants::MapID map_id, const GW::Vec2f& game, GW::Vec2f& world)
+{
+    GW::Vec2f anchor;
+    if (!Anchor(map_id, anchor)) {
+        return false;
+    }
+    world = {game.x / GWINCHES_PER_WORLD_MAP_UNIT + anchor.x, -game.y / GWINCHES_PER_WORLD_MAP_UNIT + anchor.y};
+    return true;
+}
+
+bool WorldMap::WorldToGame(const GW::Constants::MapID map_id, const GW::Vec2f& world, GW::Vec2f& game)
+{
+    GW::Vec2f anchor;
+    if (!Anchor(map_id, anchor)) {
+        return false;
+    }
+    game = {(world.x - anchor.x) * GWINCHES_PER_WORLD_MAP_UNIT, -(world.y - anchor.y) * GWINCHES_PER_WORLD_MAP_UNIT};
+    return true;
+}
+
+bool WorldMap::Bounds(const GW::Constants::MapID map_id, ImVec2& min, ImVec2& max)
+{
+    const auto& map_bounds = BoundsFor(map_id);
+    if (!map_bounds.valid) {
+        return false;
+    }
+    min = map_bounds.min;
+    max = map_bounds.max;
+    return true;
+}
+
+bool WorldMap::MapAt(const GW::Vec2f& world, const GW::Continent continent, GW::Constants::MapID& map_id)
+{
+    for (uint32_t i = 1; i < static_cast<uint32_t>(GW::Constants::MapID::Count); i++) {
+        const auto candidate = static_cast<GW::Constants::MapID>(i);
+        const auto area = GW::Map::GetMapInfo(candidate);
+        if (!(area && area->GetIsOnWorldMap() && area->continent == continent)) {
+            continue;
+        }
+        ImVec2 min, max;
+        if (!Bounds(candidate, min, max)) {
+            continue;
+        }
+        if (world.x >= min.x && world.x <= max.x && world.y >= min.y && world.y <= max.y) {
+            map_id = candidate;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool WorldMap::NearestMap(const GW::Vec2f& world, const GW::Continent continent, GW::Constants::MapID& map_id)
+{
+    float best_distance = FLT_MAX;
+    float best_area = FLT_MAX;
+    bool found = false;
+    for (uint32_t i = 1; i < static_cast<uint32_t>(GW::Constants::MapID::Count); i++) {
+        if (adjacency.find(i) == adjacency.end()) {
+            continue;
+        }
+        const auto candidate = static_cast<GW::Constants::MapID>(i);
+        const auto area = GW::Map::GetMapInfo(candidate);
+        if (!(area && area->GetIsOnWorldMap() && area->continent == continent)) {
+            continue;
+        }
+        ImVec2 min, max;
+        if (!Bounds(candidate, min, max)) {
+            continue;
+        }
+        const auto dx = std::max({min.x - world.x, 0.f, world.x - max.x});
+        const auto dy = std::max({min.y - world.y, 0.f, world.y - max.y});
+        const auto distance = std::hypot(dx, dy);
+        const auto size = (max.x - min.x) * (max.y - min.y);
+        if (distance < best_distance - 0.001f || (std::abs(distance - best_distance) <= 0.001f && size < best_area)) {
+            best_distance = distance;
+            best_area = size;
+            map_id = candidate;
+            found = true;
+        }
+    }
+    return found;
+}
+
+bool WorldMap::MarkerPosition(const GW::Constants::MapID map_id, GW::Vec2f& world)
+{
+    const auto area = GW::Map::GetMapInfo(map_id);
+    if (!area) {
+        return false;
+    }
+    if (area->x != 0 && area->y != 0) {
+        world = {static_cast<float>(area->x), static_cast<float>(area->y)};
+        return true;
+    }
+    ImVec2 min, max;
+    if ((area->icon_start_x != 0 || area->icon_start_y != 0) && Bounds(map_id, min, max)) {
+        world = {(min.x + max.x) / 2.f, (min.y + max.y) / 2.f};
+        return true;
+    }
+    return false;
+}
+
+uint32_t WorldMap::FileId(const GW::Constants::MapID map_id)
+{
+    if (const auto area = GW::Map::GetMapInfo(map_id); area && area->file_id) {
+        return area->file_id;
+    }
+    const auto found = file_ids.find(static_cast<uint32_t>(map_id));
+    return found != file_ids.end() ? found->second : 0;
+}
+
+bool WorldMap::SameContinent(const GW::Constants::MapID a, const GW::Constants::MapID b)
+{
+    const auto area_a = GW::Map::GetMapInfo(a);
+    const auto area_b = GW::Map::GetMapInfo(b);
+    return area_a && area_b && area_a->continent == area_b->continent;
+}
+
+std::vector<GW::Constants::MapID> WorldMap::FindMapPath(const GW::Constants::MapID from, const GW::Constants::MapID to)
+{
+    std::vector<GW::Constants::MapID> path;
+    if (from == to) {
+        path.push_back(from);
+        return path;
+    }
+    const auto start = static_cast<uint32_t>(from);
+    const auto goal = static_cast<uint32_t>(to);
+    std::unordered_map<uint32_t, float> cost;
+    std::unordered_map<uint32_t, uint32_t> previous;
+    struct Node {
+        float cost;
+        uint32_t map;
+        bool operator>(const Node& other) const { return cost > other.cost; }
+    };
+    std::priority_queue<Node, std::vector<Node>, std::greater<>> open;
+    cost[start] = 0.f;
+    open.push({0.f, start});
+    while (!open.empty()) {
+        const auto node = open.top();
+        open.pop();
+        if (node.map == goal) {
+            break;
+        }
+        const auto found = cost.find(node.map);
+        if (found != cost.end() && node.cost > found->second) {
+            continue;
+        }
+        const auto edges = adjacency.find(node.map);
+        if (edges == adjacency.end()) {
+            continue;
+        }
+        for (const auto& [next, weight] : edges->second) {
+            const auto next_cost = node.cost + weight;
+            const auto known = cost.find(next);
+            if (known == cost.end() || next_cost < known->second) {
+                cost[next] = next_cost;
+                previous[next] = node.map;
+                open.push({next_cost, next});
+            }
+        }
+    }
+    if (cost.find(goal) == cost.end()) {
+        return path;
+    }
+    for (auto at = goal; at != start; at = previous[at]) {
+        path.push_back(static_cast<GW::Constants::MapID>(at));
+    }
+    path.push_back(from);
+    std::ranges::reverse(path);
+    return path;
+}
+
+bool WorldMap::PortalPositions(const GW::Constants::MapID from, const GW::Constants::MapID to, std::vector<GW::Vec2f>& positions)
+{
+    positions.clear();
+    for (const auto& connection : connections) {
+        if (connection.from == from && connection.to == to) {
+            positions.push_back(connection.from_game);
+        }
+        else if (!connection.one_way && connection.to == from && connection.from == to) {
+            positions.push_back(connection.to_game);
+        }
+    }
+    return !positions.empty();
+}

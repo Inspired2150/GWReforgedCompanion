@@ -1,0 +1,1196 @@
+#include "../core/Common.h"
+
+#include <GWCA/GameEntities/Agent.h>
+#include <GWCA/GameEntities/Map.h>
+#include <GWCA/GameEntities/Quest.h>
+#include <GWCA/Context/MapContext.h>
+#include <GWCA/Managers/AgentMgr.h>
+#include <GWCA/Managers/GameThreadMgr.h>
+#include <GWCA/Managers/MapMgr.h>
+#include <GWCA/Managers/QuestMgr.h>
+#include <GWCA/Managers/UIMgr.h>
+
+#include "../core/EncString.h"
+#include "../core/GameData.h"
+#include "../core/Input.h"
+#include "../core/MapGrid.h"
+#include "../core/Settings.h"
+#include "../core/Worker.h"
+#include "../core/WorldMap.h"
+#include "../ui/CompanionWindow.h"
+#include "../ui/GwUi.h"
+#include "Navigation.h"
+#include "NavigationTrail.h"
+#include "QuestTracker.h"
+
+namespace {
+    Navigation::Options options;
+
+    std::mutex mutex;
+    bool has_custom = false;
+    GW::Vec2f custom_world{};
+    GW::Constants::MapID custom_map = GW::Constants::MapID::None;
+    bool custom_overrides_quest = false;
+    GW::Constants::QuestID custom_quest_snapshot = GW::Constants::QuestID::None;
+
+    // the route in use, and what it was worked out for
+    std::vector<ImVec2> route;
+    bool route_failed = false;
+    bool calculating = false;
+    bool route_leaves_map = false;
+    int route_zones = 0;
+    GW::Constants::MapID route_goal_map = GW::Constants::MapID::None;
+    GW::Constants::QuestID route_quest_id = GW::Constants::QuestID::None;
+    bool restored_marker = false;
+    ImVec2 route_origin{};
+    ImVec2 route_goal{};
+    uint32_t route_grid_version = 0;
+    uint64_t job_id = 0;
+    clock_t last_request = 0;
+
+    struct DetailedWorldRoute {
+        bool building = false;
+        bool ready = false;
+        uint64_t key = 0;
+        std::vector<GW::Constants::MapID> path;
+        size_t index = 0;
+        GW::Vec2f entry{};
+        std::vector<GW::Vec2f> points;
+        std::vector<size_t> breaks;
+        std::vector<GW::Constants::MapID> break_maps; // the zone each leg of points is in
+    };
+
+    DetailedWorldRoute detailed_world;
+
+    struct Destination {
+        bool valid = false;
+        bool is_quest = false;
+        bool other_continent = false; // on another continent and no boat to lead you to
+        bool sail = false;            // heading for the boat to another continent
+        GW::Continent sail_to{};      // the continent the real destination is on
+        GW::Constants::MapID map = GW::Constants::MapID::None;
+        GW::Vec2f world{};
+    };
+
+    const char* ContinentName(const GW::Continent continent)
+    {
+        switch (continent) {
+            case GW::Continent::Kryta:
+                return "Tyria";
+            case GW::Continent::Cantha:
+                return "Cantha";
+            case GW::Continent::Elona:
+                return "Elona";
+            case GW::Continent::BattleIsles:
+                return "the Battle Isles";
+            case GW::Continent::RealmOfTorment:
+                return "the Realm of Torment";
+            default:
+                return "another continent";
+        }
+    }
+
+    // The boat icons on the world map are pseudo maps of their own, one on each continent.
+    struct Boat {
+        bool found = false;
+        GW::Constants::MapID map = GW::Constants::MapID::None;
+        GW::Vec2f world{};
+    };
+
+    Boat BoatOn(const GW::Continent continent)
+    {
+        static std::map<uint32_t, Boat> cache;
+        const auto cached = cache.find(static_cast<uint32_t>(continent));
+        if (cached != cache.end()) {
+            return cached->second;
+        }
+        Boat boat;
+        for (const auto icon : {GW::Constants::MapID::Travel_Tyria, GW::Constants::MapID::Travel_Cantha, GW::Constants::MapID::Travel_Elona, GW::Constants::MapID::Travel_Battle_Isles}) {
+            const auto area = GW::Map::GetMapInfo(icon);
+            if (!area || area->continent != continent || (area->x == 0 && area->y == 0)) {
+                continue;
+            }
+            boat.world = {static_cast<float>(area->x), static_cast<float>(area->y)};
+            if (WorldMap::NearestMap(boat.world, continent, boat.map)) {
+                boat.found = true;
+            }
+            break;
+        }
+        if (boat.found) {
+            cache[static_cast<uint32_t>(continent)] = boat;
+        }
+        return boat;
+    }
+
+    // A destination on another continent cannot be walked to: lead to the boat that sails there instead.
+    void Finish(Destination& destination)
+    {
+        destination.other_continent = false;
+        if (!destination.valid || destination.map == GW::Constants::MapID::None || WorldMap::SameContinent(destination.map, GW::Map::GetMapID())) {
+            return;
+        }
+        const auto here = GW::Map::GetMapInfo(GW::Map::GetMapID());
+        const auto there = GW::Map::GetMapInfo(destination.map);
+        if (here && there) {
+            if (const auto boat = BoatOn(here->continent); boat.found) {
+                destination.sail = true;
+                destination.sail_to = there->continent;
+                destination.map = boat.map;
+                destination.world = boat.world;
+                return;
+            }
+        }
+        destination.other_continent = true;
+    }
+
+    Destination ResolveDestination();
+
+    Destination CurrentDestination()
+    {
+        auto destination = ResolveDestination();
+        Finish(destination);
+        return destination;
+    }
+
+    Destination ResolveDestination()
+    {
+        Destination destination;
+        const auto active = GW::QuestMgr::GetActiveQuest();
+        const bool marker_finite = active && std::isfinite(active->marker.x) && std::isfinite(active->marker.y);
+        const bool quest_available = options.follow_quest && active && (marker_finite || active->map_to != GW::Constants::MapID::None);
+        if (has_custom && (!quest_available || (custom_overrides_quest && custom_quest_snapshot == GW::QuestMgr::GetActiveQuestId()))) {
+            destination.valid = custom_map != GW::Constants::MapID::None;
+            destination.map = custom_map;
+            destination.world = custom_world;
+            return destination;
+        }
+        if (quest_available) {
+            destination.is_quest = true;
+            destination.map = active->map_to != GW::Constants::MapID::None ? active->map_to : GW::Map::GetMapID();
+            bool found = false;
+            if (marker_finite) {
+                found = WorldMap::GameToWorld(destination.map, {active->marker.x, active->marker.y}, destination.world);
+            }
+            if (!found && destination.map != GW::Map::GetMapID()) {
+                found = WorldMap::MarkerPosition(destination.map, destination.world);
+            }
+            destination.valid = found;
+            return destination;
+        }
+        if (has_custom) {
+            destination.valid = custom_map != GW::Constants::MapID::None;
+            destination.map = custom_map;
+            destination.world = custom_world;
+        }
+        return destination;
+    }
+
+    float Length(const std::vector<ImVec2>& points, const ImVec2& from)
+    {
+        float length = 0.f;
+        auto previous = from;
+        for (const auto& point : points) {
+            length += std::hypot(point.x - previous.x, point.y - previous.y);
+            previous = point;
+        }
+        return length;
+    }
+
+    bool NextPortalOnThisMap(const Destination& destination, GW::Vec2f& game, GW::Constants::MapID& next_map, bool& leaves_map, int& zones)
+    {
+        leaves_map = false;
+        zones = 0;
+        next_map = GW::Constants::MapID::None;
+        if (!destination.valid || destination.map == GW::Map::GetMapID()) {
+            return false;
+        }
+        const auto path = WorldMap::FindMapPath(GW::Map::GetMapID(), destination.map);
+        if (path.size() < 2) {
+            return false;
+        }
+        next_map = path[1];
+        std::vector<GW::Vec2f> portals;
+        if (!WorldMap::PortalPositions(path[0], path[1], portals)) {
+            return false;
+        }
+        const auto player = GW::Agents::GetControlledCharacter();
+        if (!player) {
+            return false;
+        }
+        auto nearest = portals.front();
+        auto best = FLT_MAX;
+        for (const auto& portal : portals) {
+            const auto distance = (portal.x - player->pos.x) * (portal.x - player->pos.x) + (portal.y - player->pos.y) * (portal.y - player->pos.y);
+            if (distance < best) {
+                best = distance;
+                nearest = portal;
+            }
+        }
+        game = nearest;
+        leaves_map = true;
+        zones = static_cast<int>(path.size()) - 1;
+        return true;
+    }
+
+    // The walkable grid of a map on the route. Maps you stand on come from the game; the others are read from the
+    // game archive in the background (Pending until then).
+    MapGrid::LoadState GridForMap(const GW::Constants::MapID map_id, std::shared_ptr<const MapGrid::Grid>& grid)
+    {
+        if (map_id == GW::Map::GetMapID()) {
+            grid = MapGrid::Current();
+            return grid ? MapGrid::LoadState::Ready : MapGrid::LoadState::Failed;
+        }
+        return MapGrid::ForMap(map_id, WorldMap::FileId(map_id), grid);
+    }
+
+    bool ConnectionPair(const GW::Constants::MapID from, const GW::Constants::MapID to, GW::Vec2f& exit, GW::Vec2f& entry)
+    {
+        for (const auto& connection : WorldMap::Connections()) {
+            if (connection.from == from && connection.to == to) {
+                exit = connection.from_game;
+                entry = connection.to_game;
+                return true;
+            }
+            if (!connection.one_way && connection.from == to && connection.to == from) {
+                exit = connection.to_game;
+                entry = connection.from_game;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    uint64_t DetailedKey(const std::vector<GW::Constants::MapID>& path, const Destination& destination, const GW::Constants::MapID current_map)
+    {
+        uint64_t hash = 1469598103934665603ull;
+        const auto add = [&hash](const uint64_t value) {
+            hash ^= value;
+            hash *= 1099511628211ull;
+        };
+        add(static_cast<uint64_t>(current_map));
+        add(static_cast<uint64_t>(destination.map));
+        add(static_cast<uint64_t>(std::llround(destination.world.x * 10.f)));
+        add(static_cast<uint64_t>(std::llround(destination.world.y * 10.f)));
+        for (const auto map : path) {
+            add(static_cast<uint64_t>(map));
+        }
+        return hash;
+    }
+
+    void UpdateDetailedWorldRoute()
+    {
+        if (!GW::UI::GetIsWorldMapShowing()) {
+            return;
+        }
+        const auto destination = CurrentDestination();
+        const auto player = GW::Agents::GetControlledCharacter();
+        if (!destination.valid || destination.other_continent || !player) {
+            return;
+        }
+        const auto path = WorldMap::FindMapPath(GW::Map::GetMapID(), destination.map);
+        if (path.size() < 2) {
+            detailed_world.ready = false;
+            detailed_world.building = false;
+            return;
+        }
+        const auto key = DetailedKey(path, destination, GW::Map::GetMapID());
+        if (detailed_world.key != key) {
+            detailed_world = {};
+            detailed_world.building = true;
+            detailed_world.key = key;
+            detailed_world.path = path;
+            detailed_world.entry = {player->pos.x, player->pos.y};
+        }
+        if (detailed_world.ready || detailed_world.index >= detailed_world.path.size()) {
+            return;
+        }
+
+        const auto index = detailed_world.index;
+        GW::Vec2f exit{};
+        GW::Vec2f next_entry{};
+        if (index + 1 < detailed_world.path.size()) {
+            if (!ConnectionPair(detailed_world.path[index], detailed_world.path[index + 1], exit, next_entry)) {
+                detailed_world.index++;
+                return;
+            }
+        }
+        if (index + 1 >= detailed_world.path.size()) {
+            if (!WorldMap::WorldToGame(destination.map, destination.world, exit)) {
+                detailed_world.index++;
+                return;
+            }
+        }
+
+        std::vector<ImVec2> local_route;
+        std::shared_ptr<const MapGrid::Grid> grid;
+        const auto state = GridForMap(detailed_world.path[index], grid);
+        if (state == MapGrid::LoadState::Pending) {
+            return; // asked again next frame
+        }
+        if (grid) {
+            MapGrid::FindRoute(*grid, {detailed_world.entry.x, detailed_world.entry.y}, {exit.x, exit.y}, local_route);
+        }
+        Log::Log("world route: map %u route=%zu entry=%.0f,%.0f exit=%.0f,%.0f", static_cast<unsigned>(detailed_world.path[index]), local_route.size(), detailed_world.entry.x, detailed_world.entry.y, exit.x, exit.y);
+        if (local_route.size() < 2) {
+            local_route = {{detailed_world.entry.x, detailed_world.entry.y}, {exit.x, exit.y}};
+        }
+        for (const auto& point : local_route) {
+            GW::Vec2f world;
+            if (WorldMap::GameToWorld(detailed_world.path[index], {point.x, point.y}, world)) {
+                detailed_world.points.push_back(world);
+            }
+        }
+        detailed_world.breaks.push_back(detailed_world.points.size());
+        detailed_world.break_maps.push_back(detailed_world.path[index]);
+        detailed_world.entry = next_entry;
+        detailed_world.index++;
+        if (detailed_world.index >= detailed_world.path.size()) {
+            detailed_world.building = false;
+            detailed_world.ready = true;
+            Log::Log("world route: %zu points for %zu zones", detailed_world.points.size(), detailed_world.path.size());
+        }
+    }
+
+    struct WorldMapView {
+        ImVec2 screen_min{};
+        ImVec2 screen_max{};
+        GW::Vec2f world_min{};
+        GW::Vec2f span{};
+        GW::Continent continent{};
+        float scale_x = 1.f;
+        float scale_y = 1.f;
+        bool valid = false;
+
+        [[nodiscard]] ImVec2 ToScreen(const GW::Vec2f& world) const
+        {
+            return {screen_min.x + (world.x - world_min.x) * scale_x, screen_min.y + (world.y - world_min.y) * scale_y};
+        }
+
+        [[nodiscard]] GW::Vec2f ToWorld(const ImVec2& screen) const
+        {
+            return {world_min.x + (screen.x - screen_min.x) / scale_x, world_min.y + (screen.y - screen_min.y) / scale_y};
+        }
+    };
+
+    bool CurrentWorldMapView(WorldMapView& view)
+    {
+        const auto context = GW::Map::GetWorldMapContext();
+        if (!context) {
+            return false;
+        }
+        const auto frame = GW::UI::GetFrameById(context->frame_id);
+        const auto root = GW::UI::GetRootFrame();
+        if (!(frame && root && frame->IsCreated() && frame->IsVisible())) {
+            return false;
+        }
+        const auto top_left = frame->position.GetContentTopLeft(root);
+        const auto bottom_right = frame->position.GetContentBottomRight(root);
+        view.span = {context->bottom_right.x - context->top_left.x, context->bottom_right.y - context->top_left.y};
+        if (!(view.span.x > 0.f) || !(view.span.y > 0.f) || bottom_right.x <= top_left.x || bottom_right.y <= top_left.y) {
+            return false;
+        }
+        view.screen_min = {top_left.x, top_left.y};
+        view.screen_max = {bottom_right.x, bottom_right.y};
+        view.world_min = context->top_left;
+        view.continent = context->continent;
+        view.scale_x = (bottom_right.x - top_left.x) / view.span.x;
+        view.scale_y = (bottom_right.y - top_left.y) / view.span.y;
+        view.valid = true;
+        return true;
+    }
+
+    bool PortalLine(const GW::Constants::MapID from, const GW::Constants::MapID to, GW::Vec2f& a, GW::Vec2f& b)
+    {
+        for (const auto& connection : WorldMap::Connections()) {
+            GW::Vec2f first, second;
+            if (connection.from == from && connection.to == to) {
+                first = connection.from_world;
+                second = connection.to_world;
+            }
+            else if (!connection.one_way && connection.from == to && connection.to == from) {
+                first = connection.to_world;
+                second = connection.from_world;
+            }
+            else {
+                continue;
+            }
+            // connections without a position on the world map sit at 0, 0 and would draw a line to the corner
+            if ((first.x == 0.f && first.y == 0.f) || (second.x == 0.f && second.y == 0.f)) {
+                continue;
+            }
+            a = first;
+            b = second;
+            return true;
+        }
+        return false;
+    }
+
+    // The quest exclamation points drawn on the world map this frame, so they can be hovered and right-clicked.
+    struct QuestIcon {
+        ImVec2 at;
+        float radius;
+        GW::Constants::QuestID id;
+    };
+    std::vector<QuestIcon> quest_icons;
+    GW::Constants::QuestID menu_quest = GW::Constants::QuestID::None;
+
+    const QuestIcon* IconAt(const ImVec2& point)
+    {
+        const QuestIcon* best = nullptr;
+        float best_distance = FLT_MAX;
+        for (const auto& icon : quest_icons) {
+            const auto distance = std::hypot(point.x - icon.at.x, point.y - icon.at.y);
+            if (distance <= icon.radius + 3.f * GwUi::Scale() && distance <= best_distance) {
+                best = &icon;
+                best_distance = distance;
+            }
+        }
+        return best;
+    }
+
+    // What a quest says, decoded from the game's strings the first time it is hovered
+    struct QuestText {
+        EncString name;
+        const wchar_t* name_source = nullptr;
+        std::wstring objectives_source;
+        std::vector<std::unique_ptr<EncString>> objectives;
+        std::vector<bool> completed;
+        clock_t requested = 0;
+    };
+    std::map<uint32_t, std::unique_ptr<QuestText>> quest_texts;
+
+    QuestText& TextFor(const GW::Quest& quest)
+    {
+        auto& slot = quest_texts[static_cast<uint32_t>(quest.quest_id)];
+        if (!slot) {
+            slot = std::make_unique<QuestText>();
+        }
+        if (slot->name_source != quest.name) {
+            slot->name_source = quest.name;
+            slot->name.reset(quest.name);
+        }
+        if (!quest.objectives) {
+            if (clock() - slot->requested > 3 * CLOCKS_PER_SEC) {
+                slot->requested = clock();
+                GW::QuestMgr::RequestQuestInfo(&quest);
+            }
+            return *slot;
+        }
+        if (slot->objectives_source != quest.objectives) {
+            slot->objectives_source = quest.objectives;
+            slot->objectives.clear();
+            slot->completed.clear();
+            // one encoded string, one entry per objective
+            const wchar_t* current = quest.objectives;
+            while (current) {
+                const wchar_t* next = wcschr(current, 0x2);
+                const auto length = next ? static_cast<size_t>(next - current) : wcslen(current);
+                auto encoded = std::wstring(current, length);
+                const auto content_start = encoded.find(0x10a);
+                if (content_start == std::wstring::npos) {
+                    break;
+                }
+                encoded = encoded.substr(content_start + 1, encoded.size() - content_start - 2);
+                slot->objectives.push_back(std::make_unique<EncString>(encoded.c_str()));
+                slot->completed.push_back(*current == 0x2af5);
+                current = next ? next + 1 : nullptr;
+            }
+        }
+        return *slot;
+    }
+
+    void DrawQuestTooltip(const GW::Quest& quest, const bool active)
+    {
+        auto& text = TextFor(quest);
+        GwUi::PushTheme();
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(330.f * GwUi::Scale());
+        const auto& name = text.name.string();
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(GwUi::kGold), "%s", name.empty() ? "Quest" : name.c_str());
+        if (active) {
+            ImGui::TextDisabled("Active quest");
+        }
+        if (quest.map_to != GW::Constants::MapID::None) {
+            const auto& place = GameData::MapName(quest.map_to)->string();
+            if (!place.empty()) {
+                ImGui::TextDisabled("%s", place.c_str());
+            }
+        }
+        ImGui::Separator();
+        if (text.objectives.empty()) {
+            ImGui::TextDisabled(quest.objectives ? "No objectives" : "Loading objectives...");
+        }
+        for (size_t i = 0; i < text.objectives.size(); i++) {
+            const auto& line = text.objectives[i]->string();
+            if (line.empty()) {
+                continue;
+            }
+            if (text.completed[i]) {
+                ImGui::TextDisabled("  %s  (done)", line.c_str());
+            }
+            else {
+                ImGui::Text("-  %s", line.c_str());
+            }
+        }
+        ImGui::Separator();
+        ImGui::TextDisabled("Right-click for options");
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+        GwUi::PopTheme();
+    }
+} // namespace
+
+Navigation::Options& Navigation::GetOptions()
+{
+    return options;
+}
+
+Navigation::State Navigation::Snapshot()
+{
+    State state;
+    const auto destination = CurrentDestination();
+    if (!destination.valid) {
+        return state;
+    }
+    state.has_destination = true;
+    state.is_quest = destination.is_quest;
+    state.destination_map = destination.map;
+    state.on_other_map = destination.map != GW::Map::GetMapID();
+    state.other_continent = destination.other_continent;
+    state.sail = destination.sail;
+    state.sail_name = ContinentName(destination.sail_to);
+    if (destination.other_continent) {
+        return state;
+    }
+    if (!state.on_other_map) {
+        GW::Vec2f game;
+        if (!WorldMap::WorldToGame(destination.map, destination.world, game)) {
+            return state;
+        }
+        state.destination = {game.x, game.y};
+    }
+    std::scoped_lock lock(mutex);
+    state.leaves_map = route_leaves_map;
+    state.zones_away = route_zones;
+    state.calculating = calculating;
+    state.unreachable = route_failed && route.empty();
+    state.pending = route.empty() && !route_failed && !calculating;
+    const auto player = GW::Agents::GetControlledCharacter();
+    if (player && route.size() >= 2) {
+        const ImVec2 here{player->pos.x, player->pos.y};
+        // drop the part of the route already walked: start from the closest point on it
+        size_t first = 0;
+        float best = FLT_MAX;
+        for (size_t i = 0; i + 1 < route.size(); i++) {
+            const auto a = route[i];
+            const auto b = route[i + 1];
+            const auto dx = b.x - a.x, dy = b.y - a.y;
+            const auto length_squared = dx * dx + dy * dy;
+            const auto t = length_squared > 0.f ? std::clamp(((here.x - a.x) * dx + (here.y - a.y) * dy) / length_squared, 0.f, 1.f) : 0.f;
+            const auto px = a.x + dx * t, py = a.y + dy * t;
+            const auto distance = (here.x - px) * (here.x - px) + (here.y - py) * (here.y - py);
+            if (distance < best) {
+                best = distance;
+                first = i;
+            }
+        }
+        state.route.push_back(here);
+        for (size_t i = first + 1; i < route.size(); i++) {
+            state.route.push_back(route[i]);
+        }
+        state.remaining = Length(std::vector<ImVec2>(state.route.begin() + 1, state.route.end()), here);
+    }
+    return state;
+}
+
+void Navigation::SetDestination(const ImVec2& position)
+{
+    GW::Vec2f world;
+    if (!WorldMap::GameToWorld(GW::Map::GetMapID(), {position.x, position.y}, world)) {
+        world = {position.x, position.y};
+    }
+    SetWorldDestination(world, GW::Map::GetMapID());
+}
+
+void Navigation::SetWorldDestination(const GW::Vec2f& world, const GW::Constants::MapID map_id)
+{
+    std::scoped_lock lock(mutex);
+    has_custom = true;
+    custom_world = world;
+    custom_map = map_id;
+    route.clear();
+    route_failed = false;
+    route_leaves_map = false;
+    route_zones = 0;
+    route_goal_map = GW::Constants::MapID::None;
+    route_quest_id = GW::Constants::QuestID::None;
+    route_grid_version = 0; // force a new route
+    options.marker_saved = true;
+    options.marker_world_x = world.x;
+    options.marker_world_y = world.y;
+    options.marker_map = static_cast<int>(map_id);
+    custom_overrides_quest = true;
+    custom_quest_snapshot = GW::QuestMgr::GetActiveQuestId();
+}
+
+bool Navigation::SetDestinationToTarget()
+{
+    const auto target = GW::Agents::GetTarget();
+    if (!target) {
+        return false;
+    }
+    SetDestination({target->pos.x, target->pos.y});
+    return true;
+}
+
+void Navigation::Clear()
+{
+    std::scoped_lock lock(mutex);
+    has_custom = false;
+    route.clear();
+    route_failed = false;
+    route_goal_map = GW::Constants::MapID::None;
+    route_quest_id = GW::Constants::QuestID::None;
+    route_grid_version = 0;
+    options.marker_saved = false;
+    custom_overrides_quest = false;
+    custom_quest_snapshot = GW::Constants::QuestID::None;
+}
+
+bool Navigation::HasCustomMarker()
+{
+    std::scoped_lock lock(mutex);
+    return has_custom;
+}
+
+void Navigation::Init()
+{
+    Settings::Register("Navigation", &options);
+    CompanionWindow::RegisterPage("Navigation", ICON_FA_ROUTE, "The line that leads you to your marker or quest", [this] { DrawPage(); }, 25.f);
+    QuestTracker::SetDistanceProvider([](float& distance) {
+        const auto state = Snapshot();
+        if (!state.has_destination || !state.is_quest || state.leaves_map || state.remaining <= 0.f) {
+            return false;
+        }
+        distance = state.remaining;
+        return true;
+    });
+}
+
+void Navigation::Shutdown()
+{
+    QuestTracker::SetDistanceProvider(nullptr);
+    std::scoped_lock lock(mutex);
+    route.clear();
+}
+
+void Navigation::Update(float)
+{
+    if (!restored_marker) {
+        restored_marker = true;
+        std::scoped_lock lock(mutex);
+        if (options.marker_saved && !has_custom) {
+            has_custom = true;
+            custom_world = {options.marker_world_x, options.marker_world_y};
+            custom_map = static_cast<GW::Constants::MapID>(options.marker_map);
+            custom_overrides_quest = false;
+        }
+    }
+    MapGrid::Update();
+    if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
+        return;
+    }
+    UpdateDetailedWorldRoute();
+    const auto destination = CurrentDestination();
+    const auto player = GW::Agents::GetControlledCharacter();
+    if (!destination.valid || destination.other_continent || !player) {
+        if (!destination.valid || destination.other_continent) {
+            std::scoped_lock lock(mutex);
+            route.clear();
+            route_failed = false;
+            route_leaves_map = false;
+            route_zones = 0;
+            route_goal_map = GW::Constants::MapID::None;
+        }
+        return;
+    }
+
+    GW::Vec2f goal_game{};
+    bool leaves_map = false;
+    int zones = 0;
+    auto goal_map = destination.map;
+    if (destination.map == GW::Map::GetMapID()) {
+        if (!WorldMap::WorldToGame(destination.map, destination.world, goal_game)) {
+            return;
+        }
+    }
+    else {
+        GW::Constants::MapID next_map = GW::Constants::MapID::None;
+        if (!NextPortalOnThisMap(destination, goal_game, next_map, leaves_map, zones)) {
+            std::scoped_lock lock(mutex);
+            route.clear();
+            route_failed = true;
+            route_leaves_map = true;
+            route_zones = 0;
+            return;
+        }
+        goal_map = next_map;
+    }
+
+    const auto grid = MapGrid::Current();
+    if (!grid || grid->map_id != GW::Map::GetMapID()) {
+        return;
+    }
+    const ImVec2 here{player->pos.x, player->pos.y};
+    const ImVec2 goal{goal_game.x, goal_game.y};
+    {
+        std::scoped_lock lock(mutex);
+        if (calculating) {
+            return;
+        }
+        const bool goal_changed = std::hypot(goal.x - route_goal.x, goal.y - route_goal.y) > 10.f || route_goal_map != goal_map;
+        const auto quest_id = destination.is_quest ? GW::QuestMgr::GetActiveQuestId() : GW::Constants::QuestID::None;
+        const bool quest_changed = route_quest_id != quest_id;
+        const bool moved = std::hypot(here.x - route_origin.x, here.y - route_origin.y) > options.recalculate_distance;
+        const bool grid_changed = route_grid_version != MapGrid::Version();
+        const bool never = route.empty() && !route_failed;
+        const bool retry_failed = route_failed && clock() - last_request > 4 * CLOCKS_PER_SEC && moved;
+        if (!(goal_changed || quest_changed || grid_changed || never || (moved && !route_failed) || retry_failed)) {
+            return;
+        }
+        if (clock() - last_request < CLOCKS_PER_SEC / 5) {
+            return;
+        }
+        last_request = clock();
+        calculating = true;
+        route_origin = here;
+        route_goal = goal;
+        route_goal_map = goal_map;
+        route_quest_id = quest_id;
+        route_leaves_map = leaves_map;
+        route_zones = zones;
+        route_grid_version = MapGrid::Version();
+        job_id++;
+    }
+    const auto id = job_id;
+    Worker::Enqueue([grid, here, goal, id] {
+        std::vector<ImVec2> found;
+        const bool ok = MapGrid::FindRoute(*grid, here, goal, found);
+        std::scoped_lock lock(mutex);
+        if (id != job_id) {
+            return;
+        }
+        route = ok ? std::move(found) : std::vector<ImVec2>{};
+        route_failed = !ok;
+        calculating = false;
+    });
+}
+
+void Navigation::Draw(IDirect3DDevice9*)
+{
+    if (!GW::UI::GetIsWorldMapShowing()) {
+        return;
+    }
+    WorldMapView view;
+    if (!CurrentWorldMapView(view)) {
+        return;
+    }
+    auto* draw_list = ImGui::GetBackgroundDrawList();
+    draw_list->PushClipRect(view.screen_min, view.screen_max, true);
+
+    static bool logged_quests = false;
+    if (!logged_quests) {
+        logged_quests = true;
+        if (const auto log = GW::QuestMgr::GetQuestLog()) {
+            Log::Log("world map quests: %zu entries", static_cast<size_t>(log->size()));
+            size_t index = 0;
+            for (const auto& quest : *log) {
+                if (index++ >= 30) {
+                    break;
+                }
+                Log::Log("world map quests: id=%u from=%u to=%u marker=%.0f,%.0f", static_cast<unsigned>(quest.quest_id), static_cast<unsigned>(quest.map_from), static_cast<unsigned>(quest.map_to), quest.marker.x, quest.marker.y);
+                GW::Vec2f icon;
+                if (WorldMap::MarkerPosition(quest.map_to, icon)) {
+                    const auto name = GameData::MapName(quest.map_to)->string();
+                    Log::Log("world map quests:   icon=%.0f,%.0f map=%s", icon.x, icon.y, name.c_str());
+                }
+            }
+        }
+        if (const auto active = GW::QuestMgr::GetActiveQuest()) {
+            Log::Log("world map quests: active id=%u from=%u to=%u marker=%.0f,%.0f", static_cast<unsigned>(active->quest_id), static_cast<unsigned>(active->map_from), static_cast<unsigned>(active->map_to), active->marker.x, active->marker.y);
+        }
+    }
+
+    const auto current_map = GW::Map::GetMapID();
+    quest_icons.clear();
+    static bool logged_boats = false;
+    if (!logged_boats) {
+        logged_boats = true;
+        for (const auto icon : {GW::Constants::MapID::Travel_Tyria, GW::Constants::MapID::Travel_Cantha, GW::Constants::MapID::Travel_Elona, GW::Constants::MapID::Travel_Battle_Isles}) {
+            if (const auto area = GW::Map::GetMapInfo(icon)) {
+                Log::Log("boat icon: map %u continent %u at %u,%u bounds %u,%u-%u,%u flags 0x%X", static_cast<unsigned>(icon), static_cast<unsigned>(area->continent), area->x, area->y, area->icon_start_x, area->icon_start_y, area->icon_end_x, area->icon_end_y, area->flags);
+            }
+        }
+    }
+    auto destination = CurrentDestination();
+    if (const auto area = GW::Map::GetMapInfo(destination.map); !area || area->continent != view.continent) {
+        destination.valid = false; // not on the continent the map is showing
+    }
+    if (destination.valid) {
+        const auto path = WorldMap::FindMapPath(GW::Map::GetMapID(), destination.map);
+        const auto state = Snapshot();
+        const auto player = GW::Agents::GetControlledCharacter();
+        GW::Vec2f cursor{};
+        bool has_cursor = false;
+        if (player) {
+            has_cursor = WorldMap::GameToWorld(current_map, {player->pos.x, player->pos.y}, cursor);
+        }
+        const auto add_line = [&draw_list, &view](const GW::Vec2f& from, const GW::Vec2f& to) {
+            draw_list->AddLine(view.ToScreen(from), view.ToScreen(to), IM_COL32(228, 192, 110, 220), 2.f);
+        };
+        const auto detailed_ready = detailed_world.ready && detailed_world.key == DetailedKey(path, destination, current_map) && detailed_world.points.size() >= 2;
+        if (detailed_ready) {
+            std::vector<std::vector<ImVec2>> segments;
+            std::vector<GW::Constants::MapID> segment_maps;
+            size_t start = 0;
+            for (size_t k = 0; k < detailed_world.breaks.size(); k++) {
+                const auto end = detailed_world.breaks[k];
+                if (end > start + 1) {
+                    auto& segment = segments.emplace_back();
+                    segment_maps.push_back(detailed_world.break_maps[k]);
+                    segment.reserve(end - start);
+                    for (size_t i = start; i < end; i++) {
+                        segment.push_back(view.ToScreen(detailed_world.points[i]));
+                    }
+                }
+                start = end;
+            }
+            // a soft dark edge first so the line reads over any terrain, then the line itself
+            for (const auto& segment : segments) {
+                draw_list->AddPolyline(segment.data(), static_cast<int>(segment.size()), IM_COL32(0, 0, 0, 120), ImDrawFlags_None, 4.5f);
+            }
+            for (const auto& segment : segments) {
+                draw_list->AddPolyline(segment.data(), static_cast<int>(segment.size()), IM_COL32(228, 192, 110, 235), ImDrawFlags_None, 2.2f);
+            }
+            // Where the route jumps between zones that do not touch (a gate, a tunnel), the zones may sit far apart on the
+            // map, even off it. A dotted link only joins neighbours; otherwise each end shows a ring and a stub that
+            // points to where the jump leads.
+            const auto inside = [&view](const ImVec2& point) {
+                return point.x >= view.screen_min.x && point.x <= view.screen_max.x && point.y >= view.screen_min.y && point.y <= view.screen_max.y;
+            };
+            const auto near_limit = 0.3f * (view.screen_max.x - view.screen_min.x);
+            const auto gold = IM_COL32(228, 192, 110, 235);
+            const auto stub = [&](const ImVec2& at, const ImVec2& towards, const GW::Constants::MapID map, const bool leaving) {
+                if (!inside(at)) {
+                    return;
+                }
+                draw_list->AddCircleFilled(at, 5.f, IM_COL32(0, 0, 0, 150));
+                draw_list->AddCircle(at, 5.f, gold, 0, 1.8f);
+                auto dx = towards.x - at.x, dy = towards.y - at.y;
+                const auto length = std::max(std::hypot(dx, dy), 1.f);
+                dx /= length;
+                dy /= length;
+                const auto reach = std::min(length, 46.f);
+                const auto dots = static_cast<int>(reach / 8.f);
+                for (int d = 1; d <= dots; d++) {
+                    const auto t = static_cast<float>(d) * 8.f;
+                    draw_list->AddCircleFilled({at.x + dx * t, at.y + dy * t}, 1.6f, IM_COL32(228, 192, 110, 200));
+                }
+                const auto& name = GameData::MapName(map)->string();
+                if (leaving && !name.empty()) {
+                    const auto label = std::string(ICON_FA_ARROW_RIGHT "  ") + name;
+                    const ImVec2 where{at.x + dx * (reach + 6.f), at.y + dy * (reach + 6.f) - 7.f};
+                    draw_list->AddText({where.x + 1.f, where.y + 1.f}, IM_COL32(0, 0, 0, 200), label.c_str());
+                    draw_list->AddText(where, gold, label.c_str());
+                }
+            };
+            for (size_t i = 0; i + 1 < segments.size(); i++) {
+                const auto from = segments[i].back();
+                const auto to = segments[i + 1].front();
+                const auto length = std::hypot(to.x - from.x, to.y - from.y);
+                if (length < 8.f) {
+                    continue;
+                }
+                if (length <= near_limit && inside(from) && inside(to)) {
+                    const auto dots = static_cast<int>(length / 9.f);
+                    for (int d = 0; d <= dots; d++) {
+                        const auto t = static_cast<float>(d) / static_cast<float>(std::max(dots, 1));
+                        draw_list->AddCircleFilled({from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t}, 1.6f, IM_COL32(228, 192, 110, 200));
+                    }
+                    continue;
+                }
+                stub(from, to, segment_maps[i + 1], true);
+                stub(to, from, segment_maps[i], false);
+            }
+        }
+        else {
+            for (size_t i = 0; i + 1 < path.size(); i++) {
+                GW::Vec2f from{}, to{};
+                if (!PortalLine(path[i], path[i + 1], from, to)) {
+                    continue;
+                }
+                if (has_cursor) {
+                    add_line(cursor, from);
+                }
+                add_line(from, to);
+                cursor = to;
+                has_cursor = true;
+            }
+            if (has_cursor) {
+                add_line(cursor, destination.world);
+            }
+        }
+        std::vector<ImVec2> world_route;
+        for (const auto& point : state.route) {
+            GW::Vec2f world;
+            if (WorldMap::GameToWorld(current_map, {point.x, point.y}, world)) {
+                world_route.push_back(view.ToScreen(world));
+            }
+        }
+        if (world_route.size() >= 2) {
+            draw_list->AddPolyline(world_route.data(), static_cast<int>(world_route.size()), IM_COL32(255, 235, 140, 235), ImDrawFlags_None, 2.f);
+        }
+
+        auto marker = destination.world;
+        const auto at = view.ToScreen(marker);
+        if (at.x >= view.screen_min.x && at.x <= view.screen_max.x && at.y >= view.screen_min.y && at.y <= view.screen_max.y) {
+            draw_list->AddCircleFilled(at, 7.f, IM_COL32(0, 0, 0, 200));
+            draw_list->AddCircleFilled(at, 5.5f, GwUi::kGold);
+            draw_list->AddCircleFilled(at, 2.2f, IM_COL32(60, 40, 8, 255));
+            std::string name;
+            if (destination.sail) {
+                name = std::string(ICON_FA_SHIP "  Sail to ") + ContinentName(destination.sail_to);
+            }
+            else {
+                name = GameData::MapName(destination.map)->string();
+            }
+            if (!name.empty()) {
+                draw_list->AddText({at.x + 10.f, at.y - 7.f}, GwUi::kGold, name.c_str());
+            }
+        }
+    }
+
+    // All quests in the log: green exclamation points, the active one in gold.
+    if (options.show_world_map_quests) {
+        std::map<uint32_t, int> icon_slots;
+        const auto draw_quest = [&](const GW::Quest& quest, const bool active) {
+            auto map = quest.map_to;
+            if (map == GW::Constants::MapID::None || static_cast<uint32_t>(map) >= static_cast<uint32_t>(GW::Constants::MapID::Count) || !GW::Map::GetMapInfo(map)) {
+                map = quest.map_from;
+            }
+            if (map == GW::Constants::MapID::None || static_cast<uint32_t>(map) >= static_cast<uint32_t>(GW::Constants::MapID::Count) || !GW::Map::GetMapInfo(map)) {
+                map = current_map;
+            }
+            const auto info = GW::Map::GetMapInfo(map);
+            if (!info || info->continent != view.continent) {
+                return;
+            }
+            GW::Vec2f world;
+            const bool marker_finite = std::isfinite(quest.marker.x) && std::isfinite(quest.marker.y);
+            bool found = false;
+            bool exact = false;
+            // the quest's own marker where the game has told us, the same spot the route leads to; else the zone's icon
+            if (marker_finite) {
+                found = WorldMap::GameToWorld(map, {quest.marker.x, quest.marker.y}, world);
+                exact = found;
+            }
+            if (!found) {
+                found = WorldMap::MarkerPosition(map, world);
+            }
+            if (!found) {
+                return;
+            }
+            auto at = view.ToScreen(world);
+            if (!exact) {
+                const auto slot = icon_slots[static_cast<uint32_t>(map)]++;
+                const auto angle = static_cast<float>(slot) * 2.39996f;
+                const auto ring = 11.f * GwUi::Scale() + std::sqrt(static_cast<float>(slot)) * 7.f * GwUi::Scale();
+                at.x += std::cos(angle) * ring;
+                at.y += std::sin(angle) * ring;
+            }
+            if (at.x < view.screen_min.x || at.x > view.screen_max.x || at.y < view.screen_min.y || at.y > view.screen_max.y) {
+                return;
+            }
+            const auto color = active ? GwUi::kGold : IM_COL32(90, 230, 120, 255);
+            const auto radius = (active ? 9.f : 7.f) * GwUi::Scale();
+            draw_list->AddCircleFilled(at, radius, IM_COL32(12, 18, 12, 215));
+            draw_list->AddCircle(at, radius, color, 0, 1.2f);
+            const auto bar = std::max(1.6f, radius * 0.22f);
+            draw_list->AddRectFilled({at.x - bar / 2.f, at.y - radius * 0.55f}, {at.x + bar / 2.f, at.y + radius * 0.12f}, color);
+            draw_list->AddCircleFilled({at.x, at.y + radius * 0.45f}, bar * 0.62f, color);
+            quest_icons.push_back({at, radius, quest.quest_id});
+        };
+        if (const auto log = GW::QuestMgr::GetQuestLog()) {
+            const auto active = GW::QuestMgr::GetActiveQuest();
+            for (const auto& quest : *log) {
+                if (active && quest.quest_id == active->quest_id) {
+                    continue;
+                }
+                draw_quest(quest, false);
+            }
+        }
+        if (const auto active = GW::QuestMgr::GetActiveQuest()) {
+            draw_quest(*active, true);
+        }
+    }
+
+    draw_list->PopClipRect();
+
+    static GW::Vec2f clicked_world{};
+    static GW::Constants::MapID clicked_map = GW::Constants::MapID::None;
+    if (ImVec2 click; Input::ConsumeRightClickIn(view.screen_min, view.screen_max, &click)) {
+        if (const auto* icon = IconAt(click)) {
+            menu_quest = icon->id;
+            ImGui::OpenPopup("##worldmapquest");
+        }
+        else {
+            clicked_world = view.ToWorld(click);
+            clicked_map = GW::Constants::MapID::None;
+            if (const auto area = GW::Map::GetCurrentMapInfo()) {
+                WorldMap::MapAt(clicked_world, area->continent, clicked_map);
+            }
+            ImGui::OpenPopup("##worldmapnav");
+        }
+    }
+    else if (!ImGui::GetIO().WantCaptureMouse) {
+        if (const auto* icon = IconAt(ImGui::GetMousePos())) {
+            if (const auto quest = GW::QuestMgr::GetQuest(icon->id)) {
+                DrawQuestTooltip(*quest, icon->id == GW::QuestMgr::GetActiveQuestId());
+            }
+        }
+    }
+    GwUi::PushTheme();
+    if (ImGui::BeginPopup("##worldmapquest")) {
+        if (const auto quest = GW::QuestMgr::GetQuest(menu_quest)) {
+            const auto& name = TextFor(*quest).name.string();
+            ImGui::TextUnformatted(name.empty() ? "Quest" : name.c_str());
+            ImGui::Separator();
+            const bool active = menu_quest == GW::QuestMgr::GetActiveQuestId();
+            ImGui::BeginDisabled(active);
+            if (ImGui::MenuItem(ICON_FA_FLAG "  Make active quest")) {
+                const auto id = menu_quest;
+                GW::GameThread::Enqueue([id] { GW::QuestMgr::SetActiveQuestId(id); });
+            }
+            ImGui::EndDisabled();
+            if (active) {
+                ImGui::TextDisabled("This is your active quest");
+            }
+        }
+        else {
+            ImGui::TextDisabled("This quest is no longer in your log");
+        }
+        ImGui::EndPopup();
+    }
+    if (ImGui::BeginPopup("##worldmapnav")) {
+        if (clicked_map != GW::Constants::MapID::None) {
+            const auto name = GameData::MapName(clicked_map)->string();
+            ImGui::TextUnformatted(name.empty() ? "Unknown area" : name.c_str());
+            ImGui::Separator();
+            if (ImGui::MenuItem(ICON_FA_ROUTE "  Navigate here")) {
+                SetWorldDestination(clicked_world, clicked_map);
+            }
+        }
+        else {
+            ImGui::TextDisabled("No map here");
+        }
+        ImGui::BeginDisabled(!HasCustomMarker());
+        if (ImGui::MenuItem(ICON_FA_TIMES "  Clear my marker")) {
+            Clear();
+        }
+        ImGui::EndDisabled();
+        ImGui::EndPopup();
+    }
+    GwUi::PopTheme();
+}
+
+void Navigation::DrawPage()
+{
+    using namespace GwUi;
+    const auto state = Snapshot();
+
+    BeginCard("Destination", ICON_FA_MAP_MARKER_ALT);
+    if (!state.has_destination) {
+        Stat("Status", "no destination", kMuted, true);
+        Note("Right-click the world map (M) or the minimap and choose Navigate here, or head for whatever you have targeted with the button below. A line then leads you there, through other zones when it has to.");
+    }
+    else {
+        const char* status = "route ready";
+        ImU32 color = IM_COL32(110, 200, 100, 255);
+        if (state.other_continent) {
+            status = "on another continent";
+            color = kMuted;
+        }
+        else if (state.sail) {
+            status = "head for the boat";
+            color = kGold;
+        }
+        else if (state.calculating) {
+            status = "working out the route";
+            color = kGold;
+        }
+        else if (state.unreachable) {
+            status = "no route found";
+            color = kRed;
+        }
+        else if (state.leaves_map) {
+            status = "route through other zones";
+            color = kGold;
+        }
+        else if (state.pending) {
+            status = "waiting for this map's pathing data";
+            color = kMuted;
+        }
+        Stat("Status", status, color, true);
+        Stat("Heading for", state.is_quest ? "your active quest" : "your marker");
+        const auto destination_name = GameData::MapName(state.destination_map)->string();
+        if (!state.sail && !destination_name.empty() && state.destination_map != GW::Map::GetMapID()) {
+            Stat("Destination", destination_name.c_str());
+        }
+        if (state.sail) {
+            char sail[96];
+            snprintf(sail, sizeof(sail), "Sail to %s", state.sail_name);
+            Stat("Next step", sail);
+            Note("Your destination is on another continent. The line leads to the boat that sails there; once you arrive, it leads on to your destination.");
+        }
+        else if (state.other_continent) {
+            Note("This quest's destination is on another continent. There is no way to walk there; travel to it from a map or outpost, and the line will lead you from there.");
+        }
+        else if (state.leaves_map) {
+            char zones[64];
+            snprintf(zones, sizeof(zones), "%d zone%s away", state.zones_away, state.zones_away == 1 ? "" : "s");
+            Stat("Route", zones);
+            Note("Follow the line to the zone exit. The next leg is worked out when you arrive.");
+        }
+        else if (state.remaining > 0.f) {
+            char distance[64];
+            snprintf(distance, sizeof(distance), "%.0f gw  (%.1f compass ranges)", state.remaining, state.remaining / 5000.f);
+            Stat("Distance", distance);
+        }
+    }
+    ImGui::BeginDisabled(GW::Agents::GetTarget() == nullptr);
+    if (Button(ICON_FA_CROSSHAIRS "  Head for my target")) {
+        SetDestinationToTarget();
+    }
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(!HasCustomMarker());
+    ImGui::SameLine();
+    if (ImGui::Button(ICON_FA_TIMES "  Clear my marker")) {
+        Clear();
+    }
+    ImGui::EndDisabled();
+    EndCard();
+
+    BeginCard("What it follows", ICON_FA_BOOK);
+    Toggle("Follow my active quest", &options.follow_quest, "With no marker of your own, the line leads to the marker of the quest you have selected, through other zones when it is on another map.");
+    SliderFloat("Recalculate after moving", &options.recalculate_distance, 1.f, 1000.f, "%.0f gw", "How far you walk before the route is worked out again.");
+    EndCard();
+
+    BeginCard("Where the line shows", ICON_FA_LAYER_GROUP);
+    Toggle("On the minimap", &options.show_on_minimap);
+    Toggle("In the game world", &options.show_in_world, "A trail on the ground in front of you.");
+    Toggle("On the mission map", &options.show_on_mission_map);
+    Toggle("Quest exclamations on the world map", &options.show_world_map_quests, "All quests in your log, green; the active quest in gold.");
+    EndCard();
+
+    NavigationTrail::DrawCards();
+}
