@@ -297,6 +297,10 @@ namespace {
     struct QuestWords {
         std::wstring objectives_source;
         std::vector<std::unique_ptr<EncString>> parts;
+        EncString name;
+        EncString description;
+        const wchar_t* name_source = nullptr;
+        const wchar_t* description_source = nullptr;
     };
     std::map<uint32_t, std::unique_ptr<QuestWords>> quest_words;
     std::map<std::wstring, std::unique_ptr<EncString>> item_words;
@@ -308,6 +312,14 @@ namespace {
         auto& slot = quest_words[static_cast<uint32_t>(quest.quest_id)];
         if (!slot) {
             slot = std::make_unique<QuestWords>();
+        }
+        if (slot->name_source != quest.name) {
+            slot->name_source = quest.name;
+            slot->name.reset(quest.name);
+        }
+        if (slot->description_source != quest.description) {
+            slot->description_source = quest.description;
+            slot->description.reset(quest.description);
         }
         if (quest.objectives && slot->objectives_source != quest.objectives) {
             slot->objectives_source = quest.objectives;
@@ -404,9 +416,13 @@ namespace {
             if (quest.objectives) {
                 with_objectives++;
             }
-            if (!matches && quest.objectives && !item_word_set.empty()) {
+            if (!matches && !item_word_set.empty()) {
                 auto& quest_text = WordsFor(quest);
+                matches = Mentions(quest_text.name.wstring(), item_word_set) || Mentions(quest_text.description.wstring(), item_word_set);
                 for (auto& part : quest_text.parts) {
+                    if (matches) {
+                        break;
+                    }
                     const auto& text = part->wstring();
                     if (text.empty()) {
                         ready = false;
@@ -439,6 +455,9 @@ namespace {
             wanted_refresh_item = item->item_id; // asked again once the text has been decoded
         }
         if (quests.empty()) {
+            if (ready) {
+                AppendSection(description, Coloured(Literal(L"No quest in your log mentions this item"), IM_COL32(150, 150, 150, 255)));
+            }
             return;
         }
         std::wstring lines;
@@ -490,6 +509,21 @@ namespace {
         }
         if (!lines.empty()) {
             AppendSection(description, Coloured(lines, options.price_color.value));
+        }
+        else if (item->mod_struct_size && item->type != GW::Constants::ItemType::Quest_Item) {
+            // helps to tell which modifiers the price list should know
+            static int logged = 0;
+            static std::set<uint32_t> seen;
+            if (logged < 12 && seen.insert(item->item_id).second) {
+                logged++;
+                std::string mods;
+                for (uint32_t i = 0; i < item->mod_struct_size && i < 16; i++) {
+                    char one[16];
+                    snprintf(one, sizeof(one), " %08X", item->mod_struct[i].mod);
+                    mods += one;
+                }
+                Log::Log("prices: nothing priced on item model %u type %u, modifiers:%s", item->model_id, static_cast<unsigned>(item->type), mods.c_str());
+            }
         }
     }
 
@@ -981,6 +1015,338 @@ namespace {
         draw_list->AddRectFilled({right - 1.f, top}, {right, bottom}, border);
     }
 
+    ImU32 RarityColor(const GW::Item* item)
+    {
+        if (IsGreen(item)) {
+            return IM_COL32(96, 235, 96, 255);
+        }
+        if (IsPurple(item)) {
+            return IM_COL32(190, 120, 255, 255);
+        }
+        if (IsGold(item)) {
+            return IM_COL32(255, 204, 92, 255);
+        }
+        if (IsBlue(item)) {
+            return IM_COL32(153, 191, 255, 255);
+        }
+        return IM_COL32(236, 232, 222, 255);
+    }
+
+    // ---- identify and salvage in bulk ----
+    // Right-click an identification or salvage kit to identify, or salvage, everything of a quality in your bags.
+
+    uint32_t KitKind(const GW::Item* item)
+    {
+        for (uint32_t i = 0; item->mod_struct && i < item->mod_struct_size; i++) {
+            if (item->mod_struct[i].identifier() == 0x25E8) {
+                return item->mod_struct[i].arg1();
+            }
+        }
+        return 0;
+    }
+    bool IsIdentificationKit(const GW::Item* item) { return KitKind(item) == 1; }
+    bool IsLesserKit(const GW::Item* item) { return KitKind(item) == 3; }
+    bool IsSalvageKit(const GW::Item* item) { return KitKind(item) == 3 || KitKind(item) == 2; }
+
+    bool IsRareMaterial(const GW::Item* item)
+    {
+        for (uint32_t i = 0; item->mod_struct && i < item->mod_struct_size; i++) {
+            if (item->mod_struct[i].identifier() == 0x2508) {
+                return item->mod_struct[i].arg1() > 11;
+            }
+        }
+        return false;
+    }
+
+    bool CanBeIdentified(const GW::Item* item)
+    {
+        using GW::Constants::ItemType;
+        if (IsIdentified(item)) {
+            return false;
+        }
+        if (IsSalvagable(item)) {
+            return true;
+        }
+        switch (item->type) {
+            case ItemType::Bundle:
+            case ItemType::Usable:
+            case ItemType::Quest_Item:
+            case ItemType::Storybook:
+                return false;
+            default:
+                break;
+        }
+        if (IsWeapon(item) || IsArmor(item)) {
+            return true;
+        }
+        return !IsGreen(item) && item->model_file_id != 0x44CAC;
+    }
+
+    // 0 white, 1 blue, 2 purple, 3 gold
+    int QualityOf(const GW::Item* item)
+    {
+        if (IsGold(item)) {
+            return 3;
+        }
+        if (IsPurple(item)) {
+            return 2;
+        }
+        if (IsBlue(item)) {
+            return 1;
+        }
+        return 0;
+    }
+
+    enum class Job { None, Identify, Salvage };
+    enum class Stage { Idle, Prompt, Running };
+
+    struct Candidate {
+        uint32_t item_id = 0;
+        ImU32 color = 0;
+        bool proceed = true;
+        EncString name;
+    };
+
+    struct Batch {
+        Job job = Job::None;
+        Stage stage = Stage::Idle;
+        int quality = 0;
+        uint32_t kit_id = 0;
+        std::vector<std::unique_ptr<Candidate>> items;
+        size_t next = 0;
+        size_t finished = 0;
+        uint32_t current_id = 0;
+        uint16_t current_quantity = 0;
+        clock_t started = 0;
+        std::string message;
+        clock_t message_until = 0;
+    };
+    Batch batch;
+    std::mutex batch_mutex;
+    bool open_batch_prompt = false;
+    bool cancel_salvage_session = false; // asked from the render thread, done on the game thread
+
+    void Say(const std::string& text)
+    {
+        batch.message = text;
+        batch.message_until = clock() + 5 * CLOCKS_PER_SEC;
+    }
+
+    void StopBatch(const std::string& message = {})
+    {
+        if (batch.job == Job::Salvage) {
+            GW::Items::SalvageSessionCancel();
+        }
+        batch.job = Job::None;
+        batch.stage = Stage::Idle;
+        batch.items.clear();
+        batch.current_id = 0;
+        if (!message.empty()) {
+            Say(message);
+        }
+    }
+
+    const char* QualityName(const int quality)
+    {
+        static const char* names[] = {"white", "blue", "purple", "gold"};
+        return names[std::clamp(quality, 0, 3)];
+    }
+
+    // Whether the salvage kit would leave this item alone (a lesser kit cannot take apart unidentified blues)
+    bool WouldSalvage(const GW::Item* item, const GW::Item* kit, const int up_to)
+    {
+        if (!item->value || !IsSalvagable(item) || item->equipped) {
+            return false;
+        }
+        if (IsRareMaterial(item) || IsArmor(item) || item->customized) {
+            return false;
+        }
+        const auto quality = QualityOf(item);
+        if (quality > up_to) {
+            return false;
+        }
+        if (quality > 0 && !IsIdentified(item)) {
+            return false;
+        }
+        (void)kit;
+        return true;
+    }
+
+    void StartBatch(const Job job, const uint32_t kit_id, const int quality)
+    {
+        std::scoped_lock lock(batch_mutex);
+        if (batch.stage != Stage::Idle) {
+            return;
+        }
+        const auto kit = GW::Items::GetItemById(kit_id);
+        if (!kit) {
+            return;
+        }
+        batch = {};
+        batch.job = job;
+        batch.kit_id = kit_id;
+        batch.quality = quality;
+        for (auto bag_id = GW::Constants::Bag::Backpack; bag_id <= GW::Constants::Bag::Equipment_Pack; bag_id++) {
+            const auto bag = GW::Items::GetBag(bag_id);
+            if (!bag) {
+                continue;
+            }
+            if (job == Job::Salvage && bag_id > GW::Constants::Bag::Bag_2) {
+                continue;
+            }
+            for (const auto* item : bag->items) {
+                if (!item) {
+                    continue;
+                }
+                const bool wanted = job == Job::Identify ? (CanBeIdentified(item) && !IsGreen(item) && (quality == 0 || QualityOf(item) == quality)) : WouldSalvage(item, kit, quality);
+                if (!wanted) {
+                    continue;
+                }
+                auto candidate = std::make_unique<Candidate>();
+                candidate->item_id = item->item_id;
+                candidate->color = RarityColor(item);
+                candidate->name.reset(item->complete_name_enc ? item->complete_name_enc : item->name_enc);
+                batch.items.push_back(std::move(candidate));
+            }
+        }
+        if (batch.items.empty()) {
+            StopBatch(job == Job::Identify ? "Nothing to identify" : "Nothing to salvage");
+            return;
+        }
+        if (job == Job::Salvage) {
+            batch.stage = Stage::Prompt; // taking things apart cannot be undone, so it asks first
+            open_batch_prompt = true;
+        }
+        else {
+            batch.stage = Stage::Running;
+        }
+    }
+
+    GW::UI::Frame* ParentOf(GW::UI::Frame* frame, const int levels)
+    {
+        for (int i = 0; frame && i < levels; i++) {
+            frame = frame->relation.parent ? frame->relation.GetParent() : nullptr;
+        }
+        return frame;
+    }
+
+    // Moves a running batch on by one step. Game thread.
+    void StepBatch()
+    {
+        std::scoped_lock lock(batch_mutex);
+        if (cancel_salvage_session) {
+            cancel_salvage_session = false;
+            GW::Items::SalvageSessionCancel();
+        }
+        if (batch.stage != Stage::Running) {
+            return;
+        }
+        if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
+            StopBatch("Stopped: the map changed");
+            return;
+        }
+        if (batch.current_id) {
+            const auto current = GW::Items::GetItemById(batch.current_id);
+            if (batch.job == Job::Identify) {
+                if (current && !IsIdentified(current)) {
+                    if (clock() - batch.started > 5 * CLOCKS_PER_SEC) {
+                        StopBatch("Stopped: an item would not identify");
+                    }
+                    return;
+                }
+            }
+            else if (current && current->quantity == batch.current_quantity) {
+                // still being salvaged: choose the materials, and accept the lesser-kit warning
+                if (clock() - batch.started > 5 * CLOCKS_PER_SEC) {
+                    StopBatch("Stopped: an item would not salvage");
+                    return;
+                }
+                if (const auto info = GW::Items::GetSalvageSessionInfo()) {
+                    if (info->item_id != batch.current_id || !GW::Items::SalvageMaterials()) {
+                        StopBatch("Stopped: the salvage window did not open as expected");
+                        return;
+                    }
+                    batch.started = clock();
+                }
+                if (const auto prompt = GW::UI::GetMultilineTextFrameByEncodedString(L"\x7c82\x10a", true)) {
+                    GW::UI::ButtonClick(GW::UI::GetChildFrame(ParentOf(reinterpret_cast<GW::UI::Frame*>(prompt), 3), 6));
+                }
+                return;
+            }
+            batch.finished++;
+            batch.current_id = 0;
+        }
+        while (batch.next < batch.items.size() && !batch.items[batch.next]->proceed) {
+            batch.next++;
+        }
+        if (batch.next >= batch.items.size()) {
+            const auto count = batch.finished;
+            StopBatch(std::format("{} {} item{}", batch.job == Job::Identify ? "Identified" : "Salvaged", count, count == 1 ? "" : "s"));
+            return;
+        }
+        const auto kit = GW::Items::GetItemById(batch.kit_id);
+        if (!kit || !(batch.job == Job::Identify ? IsIdentificationKit(kit) : IsSalvageKit(kit))) {
+            StopBatch("Stopped: the kit is used up");
+            return;
+        }
+        const auto item = GW::Items::GetItemById(batch.items[batch.next]->item_id);
+        batch.next++;
+        if (!item) {
+            return;
+        }
+        if (batch.job == Job::Identify) {
+            if (IsIdentified(item)) {
+                return;
+            }
+            GW::Items::IdentifyItem(batch.kit_id, item->item_id);
+        }
+        else {
+            if (!item->bag || !item->bag->IsInventoryBag()) {
+                return;
+            }
+            GW::Items::SalvageStart(batch.kit_id, item->item_id);
+            batch.current_quantity = item->quantity;
+        }
+        batch.current_id = item->item_id;
+        batch.started = clock();
+    }
+
+    // ---- the look of the menu: the near-black panel and grey border of the game's tooltips ----
+
+    constexpr int kPanelColors = 11;
+    constexpr int kPanelVars = 10;
+
+    void PushPanelStyle()
+    {
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(0, 0, 0, 224));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 224));
+        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(157, 157, 157, 255));
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(236, 232, 222, 255));
+        ImGui::PushStyleColor(ImGuiCol_TextDisabled, IM_COL32(150, 150, 150, 255));
+        ImGui::PushStyleColor(ImGuiCol_Button, 0);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(255, 255, 255, 30));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(255, 255, 255, 52));
+        ImGui::PushStyleColor(ImGuiCol_Separator, IM_COL32(120, 120, 120, 170));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(40, 40, 40, 220));
+        ImGui::PushStyleColor(ImGuiCol_CheckMark, IM_COL32(255, 214, 74, 255));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {10.f, 8.f});
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {6.f, 2.f});
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {6.f, 3.f});
+        ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, {0.f, 0.5f});
+    }
+
+    void PopPanelStyle()
+    {
+        ImGui::PopStyleVar(kPanelVars);
+        ImGui::PopStyleColor(kPanelColors);
+    }
+
     // ---- the right-click menu ----
 
     struct MenuItem {
@@ -1003,23 +1369,6 @@ namespace {
     };
     MenuItem menu;
     bool open_menu = false;
-
-    ImU32 RarityColor(const GW::Item* item)
-    {
-        if (IsGreen(item)) {
-            return IM_COL32(96, 235, 96, 255);
-        }
-        if (IsPurple(item)) {
-            return IM_COL32(190, 120, 255, 255);
-        }
-        if (IsGold(item)) {
-            return IM_COL32(255, 204, 92, 255);
-        }
-        if (IsBlue(item)) {
-            return IM_COL32(153, 191, 255, 255);
-        }
-        return IM_COL32(236, 232, 222, 255);
-    }
 
     std::string WikiAddress(const std::string& name)
     {
@@ -1094,13 +1443,7 @@ namespace {
             ImGui::OpenPopup(id);
             open_menu = false;
         }
-        GwUi::PushTheme();
-        // square corners
-        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 0.f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.f);
-        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.f);
-        ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, {0.f, 0.5f});
-        ImGui::PushStyleColor(ImGuiCol_Button, 0);
+        PushPanelStyle();
         if (ImGui::BeginPopup(id)) {
             const auto item = menu.Get();
             if (!item) {
@@ -1112,7 +1455,7 @@ namespace {
                 ImGui::TextUnformatted(name.empty() ? "Item" : name.c_str());
                 ImGui::PopStyleColor();
                 ImGui::Separator();
-                const ImVec2 size{260.f * GwUi::Scale(), 0.f};
+                const ImVec2 size{270.f * GwUi::Scale(), 0.f};
                 const auto single = menu.single_name.string();
                 const auto kind = single.empty() ? std::string("like this") : single;
                 const auto in_outpost = GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost;
@@ -1123,7 +1466,7 @@ namespace {
                 bool done = false;
 
                 if (can_use_storage && (inventory_item || storage_item)) {
-                    if (ImGui::Button(inventory_item ? ICON_FA_ARROW_RIGHT "  Store item" : ICON_FA_ARROW_LEFT "  Withdraw item", size)) {
+                    if (ImGui::Button(inventory_item ? ICON_FA_ARROW_RIGHT "  Deposit item" : ICON_FA_ARROW_LEFT "  Withdraw item", size)) {
                         OnGame([item_id, inventory_item] {
                             if (const auto* it = GW::Items::GetItemById(item_id)) {
                                 inventory_item ? MoveItemToStorage(it) : MoveItemToInventory(it);
@@ -1132,7 +1475,7 @@ namespace {
                         });
                         done = true;
                     }
-                    const auto all_label = std::string(inventory_item ? ICON_FA_ARROW_RIGHT "  Store all " : ICON_FA_ARROW_LEFT "  Withdraw all ") + kind;
+                    const auto all_label = std::string(inventory_item ? ICON_FA_ARROW_RIGHT "  Deposit all " : ICON_FA_ARROW_LEFT "  Withdraw all ") + kind;
                     if (!done && ImGui::Button(all_label.c_str(), size)) {
                         OnGame([item_id, inventory_item] {
                             const auto* like = GW::Items::GetItemById(item_id);
@@ -1154,19 +1497,19 @@ namespace {
                     using GW::Constants::ItemType;
                     if (inventory_item) {
                         if (IsUnidentifiedGold(item)) {
-                            bulk(ICON_FA_LAYER_GROUP "  Store all unidentified gold items", true, IsUnidentifiedGold);
+                            bulk(ICON_FA_LAYER_GROUP "  Deposit all unidentified gold items", true, IsUnidentifiedGold);
                         }
                         if (item->GetIsMaterial()) {
-                            bulk(ICON_FA_LAYER_GROUP "  Store all materials", true, [](const GW::Item* other) { return other->GetIsMaterial(); });
+                            bulk(ICON_FA_LAYER_GROUP "  Deposit all materials", true, [](const GW::Item* other) { return other->GetIsMaterial(); });
                         }
                         else if (IsTome(item)) {
-                            bulk(ICON_FA_LAYER_GROUP "  Store all tomes", true, IsTome);
+                            bulk(ICON_FA_LAYER_GROUP "  Deposit all tomes", true, IsTome);
                         }
                         else if (item->type == ItemType::Rune_Mod) {
-                            bulk(ICON_FA_LAYER_GROUP "  Store all upgrades", true, [](const GW::Item* other) { return other->type == ItemType::Rune_Mod; });
+                            bulk(ICON_FA_LAYER_GROUP "  Deposit all upgrades", true, [](const GW::Item* other) { return other->type == ItemType::Rune_Mod; });
                         }
                         else if (item->type == ItemType::Dye) {
-                            bulk(ICON_FA_LAYER_GROUP "  Store all dyes", true, [](const GW::Item* other) { return other->type == ItemType::Dye; });
+                            bulk(ICON_FA_LAYER_GROUP "  Deposit all dyes", true, [](const GW::Item* other) { return other->type == ItemType::Dye; });
                         }
                     }
                     else if (storage_item) {
@@ -1178,6 +1521,35 @@ namespace {
                         }
                         else if (item->type == ItemType::Dye) {
                             bulk(ICON_FA_LAYER_GROUP "  Withdraw all dyes", false, [](const GW::Item* other) { return other->type == ItemType::Dye; });
+                        }
+                    }
+                }
+
+                // kits: identify or salvage everything of a quality
+                if (!done && inventory_item && (IsIdentificationKit(item) || IsSalvageKit(item))) {
+                    const bool identify = IsIdentificationKit(item);
+                    struct Row {
+                        const char* text;
+                        int quality;
+                        ImU32 color;
+                    };
+                    const Row rows[] = {
+                        {identify ? "Identify all items" : "Salvage all white items", 0, IM_COL32(236, 232, 222, 255)},
+                        {identify ? "Identify all blue items" : "Salvage all blue and lesser items", 1, IM_COL32(153, 191, 255, 255)},
+                        {identify ? "Identify all purple items" : "Salvage all purple and lesser items", 2, IM_COL32(190, 120, 255, 255)},
+                        {identify ? "Identify all gold items" : "Salvage all gold and lesser items", 3, IM_COL32(255, 204, 92, 255)},
+                    };
+                    for (const auto& row : rows) {
+                        ImGui::PushStyleColor(ImGuiCol_Text, row.color);
+                        const auto label = std::string(identify ? ICON_FA_SEARCH "  " : ICON_FA_CUT "  ") + row.text;
+                        const auto pressed = ImGui::Button(label.c_str(), size);
+                        ImGui::PopStyleColor();
+                        if (pressed) {
+                            const auto job = identify ? Job::Identify : Job::Salvage;
+                            const auto quality = row.quality;
+                            OnGame([job, item_id, quality] { StartBatch(job, item_id, quality); });
+                            done = true;
+                            break;
                         }
                     }
                 }
@@ -1216,9 +1588,83 @@ namespace {
             }
             ImGui::EndPopup();
         }
-        ImGui::PopStyleColor();
-        ImGui::PopStyleVar(4);
-        GwUi::PopTheme();
+        PopPanelStyle();
+    }
+
+    // The question before salvaging, and a small note while a batch runs
+    void DrawBatch()
+    {
+        std::scoped_lock lock(batch_mutex);
+        PushPanelStyle();
+        if (open_batch_prompt) {
+            ImGui::OpenPopup("##salvageprompt");
+            open_batch_prompt = false;
+        }
+        if (batch.stage == Stage::Prompt && ImGui::BeginPopupModal("##salvageprompt", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+            size_t chosen = 0;
+            for (const auto& candidate : batch.items) {
+                chosen += candidate->proceed ? 1 : 0;
+            }
+            ImGui::Text("Salvage %zu of %zu item%s?", chosen, batch.items.size(), batch.items.size() == 1 ? "" : "s");
+            ImGui::TextDisabled("Untick an item to keep it. Salvaging cannot be undone.");
+            ImGui::Separator();
+            ImGui::BeginChild("##salvagelist", {360.f * GwUi::Scale(), std::min(260.f, 24.f * static_cast<float>(batch.items.size()) + 6.f) * GwUi::Scale()});
+            int index = 0;
+            for (const auto& candidate : batch.items) {
+                ImGui::PushID(index++);
+                ImGui::PushStyleColor(ImGuiCol_Text, candidate->color);
+                const auto& text = candidate->name.string();
+                ImGui::Checkbox(text.empty() ? "Item" : text.c_str(), &candidate->proceed);
+                ImGui::PopStyleColor();
+                ImGui::PopID();
+            }
+            ImGui::EndChild();
+            ImGui::Separator();
+            const auto width = (360.f * GwUi::Scale() - 6.f) / 2.f;
+            ImGui::BeginDisabled(chosen == 0);
+            if (ImGui::Button(ICON_FA_CHECK "  Salvage", {width, 0.f})) {
+                batch.stage = Stage::Running;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button(ICON_FA_TIMES "  Cancel", {width, 0.f})) {
+                batch.job = Job::None;
+                batch.stage = Stage::Idle;
+                batch.items.clear();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+        const bool running = batch.stage == Stage::Running;
+        const bool message = !batch.message.empty() && clock() < batch.message_until;
+        if (running || message) {
+            const auto display = ImGui::GetIO().DisplaySize;
+            ImGui::SetNextWindowPos({display.x * 0.5f, 90.f * GwUi::Scale()}, ImGuiCond_Always, {0.5f, 0.f});
+            if (ImGui::Begin("##batchnote", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing)) {
+                if (running) {
+                    size_t total = 0;
+                    for (const auto& candidate : batch.items) {
+                        total += candidate->proceed ? 1 : 0;
+                    }
+                    ImGui::Text("%s %zu of %zu", batch.job == Job::Identify ? "Identifying" : "Salvaging", std::min(batch.finished + 1, total), total);
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton(ICON_FA_TIMES "  Stop")) {
+                        cancel_salvage_session = batch.job == Job::Salvage;
+                        batch.job = Job::None;
+                        batch.stage = Stage::Idle;
+                        batch.items.clear();
+                        batch.current_id = 0;
+                        Say("Stopped");
+                    }
+                }
+                else {
+                    ImGui::TextUnformatted(batch.message.c_str());
+                }
+            }
+            ImGui::End();
+        }
+        PopPanelStyle();
     }
 } // namespace
 
@@ -1251,6 +1697,7 @@ void ItemTools::Update(float)
         return;
     }
     CaptureTooltips();
+    StepBatch();
     if (options.show_prices) {
         Prices::Update();
         if (Prices::TakeChanged()) {
@@ -1305,6 +1752,7 @@ void ItemTools::Draw(IDirect3DDevice9*)
         }
     }
     DrawMenu();
+    DrawBatch();
 }
 
 void ItemTools::DrawPage()
