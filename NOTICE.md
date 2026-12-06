@@ -18,6 +18,11 @@ project would not exist without it. Specifically:
 - `resources/mission_map/portal_connections.json` and the map file id table `map_file_ids.json` are derived from data
   in GWToolbox++ (the zone connection data and `maps_constant_data.h`).
 - `src/features/WorldMapConstants.h` takes the positions of the elite skill bosses from GWToolbox++.
+- `src/core/Prices.cpp` (the table that tells runes, insignias, dyes and materials apart) and the material names in
+  `src/features/ItemTools.cpp` come from GWToolbox++'s price checker and encoded strings. The prices themselves are
+  fetched from the public list at https://kamadan.gwtoolbox.com.
+- The item right-click menu, bulk moves, and identify and salvage in bulk follow GWToolbox++'s inventory manager,
+  re-implemented here.
 - The approach for reading a map's pathing data and draping a line over stairs and bridges follows GWToolbox++'s
   pathfinding and terrain code, re-implemented here.
 

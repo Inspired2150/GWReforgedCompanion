@@ -15,6 +15,9 @@ runs on its own or side by side with GWToolbox++ (see [NOTICE.md](NOTICE.md) for
   map, the world map and on the ground in front of you, through other zones when it has to. For a destination on
   another continent it leads to the boat.
 - **Minimap** and **Mission Map** overlays with the walkable terrain, markers, and your own pins.
+- **Items**: a right-click menu on any item (deposit or withdraw it and everything like it, open its wiki page, destroy
+  it, identify or salvage everything of a quality from a kit), and tooltip extras: salvage materials, trader prices for
+  runes, insignias, dyes and materials, and the quest a quest item belongs to, inside square-cornered tooltips.
 - **World map**: quest exclamation points you can hover and right-click (make a quest active), and routes across zones.
 
 Everything is configured from the GW Companion window (its own floating button, or the launcher).
