@@ -330,6 +330,17 @@ namespace {
             }
         }
 
+        if (index > 0 && WorldMap::IsPoint(detailed_world.path[index])) {
+            // a town on the way is a single point on the world map, so the walk through it is not drawn there: the line
+            // reaches the town and carries on from its other exit
+            detailed_world.entry = next_entry;
+            detailed_world.index++;
+            if (detailed_world.index >= detailed_world.path.size()) {
+                detailed_world.building = false;
+                detailed_world.ready = true;
+            }
+            return;
+        }
         std::vector<ImVec2> local_route;
         std::shared_ptr<const MapGrid::Grid> grid;
         const auto state = GridForMap(detailed_world.path[index], grid);

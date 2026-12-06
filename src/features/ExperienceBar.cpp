@@ -111,6 +111,21 @@ namespace {
         draw_list->AddPolyline(std::array{left, top, right, ImVec2{min.x + size, min.y + size}, notch, ImVec2{min.x, min.y + size}}.data(), 6, IM_COL32(8, 30, 36, 220), ImDrawFlags_Closed, 1.2f);
     }
 
+
+    // A black tab with the uneven, brushed top edge of the Guild Wars 2 art (a plain rounded tab without it)
+    void DrawTab(ImDrawList* draw_list, const ImVec2& min, const ImVec2& max, const bool rounded_right, const float scale)
+    {
+        if (const auto art = Textures::FromAsset("gw2/ink_edge.png"); art && *art) {
+            // the strip is 1024 x 47; it is shown at the height of the tab, so the brushwork keeps its proportions
+            const auto tile = (max.y - min.y) * 1024.f / 47.f;
+            const auto width = (max.x - min.x) / tile;
+            const auto start = rounded_right ? 0.f : 1.f - width;
+            draw_list->AddImage(*art, min, max, {start, 0.f}, {start + width, 1.f}, IM_COL32_WHITE);
+            return;
+        }
+        draw_list->AddRectFilled(min, max, IM_COL32(0, 0, 0, 240), 8.f * scale, rounded_right ? ImDrawFlags_RoundCornersTopRight : ImDrawFlags_RoundCornersTopLeft);
+    }
+
     // The bar itself, as in Guild Wars 2: a dark edge, a gold fill with a brighter top and bottom line, ten parts divided
     // by thin black lines, and a bright cap where the fill ends.
     void DrawBar(ImDrawList* draw_list, const float left, const float right, const float top, const float bottom, const float scale, const float fraction)
@@ -130,14 +145,23 @@ namespace {
                 return IM_COL32(mix(color & 0xFF), mix((color >> 8) & 0xFF), mix((color >> 16) & 0xFF), 255);
             };
             const auto line = std::max(1.f, std::round(scale));
-            draw_list->AddRectFilled(inner_min, {fill_right, inner_max.y}, gold);
-            draw_list->AddRectFilled(inner_min, {fill_right, inner_min.y + line}, lighter(gold, 0.28f));
-            draw_list->AddRectFilled({inner_min.x, inner_max.y - line}, {fill_right, inner_max.y}, lighter(gold, 0.12f));
+            if (const auto art = Textures::FromAsset("gw2/xp_fill.png"); art && *art) {
+                // the bar's own gold texture, repeated along the bar at the height of the bar
+                const auto tile = (inner_max.y - inner_min.y) * 276.f / 11.f;
+                draw_list->AddImage(*art, inner_min, {fill_right, inner_max.y}, {0.f, 0.f}, {(fill_right - inner_min.x) / tile, 1.f}, gold);
+            }
+            else {
+                const ImU32 plain = IM_COL32(208, 150, 0, 255);
+                draw_list->AddRectFilled(inner_min, {fill_right, inner_max.y}, plain);
+                draw_list->AddRectFilled(inner_min, {fill_right, inner_min.y + line}, lighter(plain, 0.28f));
+                draw_list->AddRectFilled({inner_min.x, inner_max.y - line}, {fill_right, inner_max.y}, lighter(plain, 0.12f));
+            }
             // the cap: the gold brightens to white right at the end of what you have earned
             const auto cap = std::min(12.f * scale, inner_max.x - fill_right);
             if (cap > 1.f) {
                 const ImU32 white = IM_COL32(255, 249, 232, 255);
-                draw_list->AddRectFilledMultiColor({fill_right, inner_min.y}, {fill_right + cap, inner_max.y}, gold, white, white, gold);
+                const ImU32 cap_start = IM_COL32(234, 197, 14, 255);
+                draw_list->AddRectFilledMultiColor({fill_right, inner_min.y}, {fill_right + cap, inner_max.y}, cap_start, white, white, cap_start);
             }
         }
         if (options.show_ticks) {
@@ -171,56 +195,44 @@ void ExperienceBar::Draw(IDirect3DDevice9*)
     const auto scale = display.y / 1080.f * options.size;
     const auto draw_list = ImGui::GetBackgroundDrawList();
     const auto font = ImGui::GetFont();
-    const auto text_size = 16.f * scale;
+    const auto text_size = 19.f * scale; // the skill point figure
     const auto progress = CalculateProgress(world->experience);
 
     // what goes in the tabs
     const auto badge_value = options.badge_value == 1 ? world->current_skill_points : options.badge_value == 2 ? CountUnlockedSkills(world) : world->total_earned_skill_points;
     char left_text[16];
     snprintf(left_text, sizeof(left_text), "%u", badge_value);
-    char right_text[48];
-    if (progress.at_max_level) {
-        snprintf(right_text, sizeof(right_text), "+1 Skill Point");
-    }
-    else {
-        snprintf(right_text, sizeof(right_text), "Level %u", progress.next_level);
-    }
     const auto left_extent = font->CalcTextSizeA(text_size, FLT_MAX, 0.f, left_text);
-    const auto right_extent = font->CalcTextSizeA(text_size, FLT_MAX, 0.f, right_text);
-    const auto icon = 20.f * scale;
+    const auto diamond_height = 24.f * scale;
+    const auto diamond_width = diamond_height * 47.f / 55.f;
+    const auto gap = 6.f * scale;
     const auto padding = 14.f * scale;
+    const auto chevron = 24.f * scale;
 
     const auto band = 13.f * scale;
-    const auto tab_height = 25.f * scale;
-    const auto left_tab = std::max(88.f * scale, left_extent.x + icon + padding * 2.f + 4.f * scale);
-    const auto right_tab = options.show_label ? std::max(92.f * scale, right_extent.x + (progress.at_max_level ? icon + 6.f * scale : 0.f) + padding * 2.f) : 0.f;
+    const auto tab_height = 27.f * scale;
+    const auto left_tab = std::max(88.f * scale, diamond_width + gap + left_extent.x + padding * 2.f);
+    const auto right_tab = options.show_label ? std::max(64.f * scale, chevron + padding * 2.f) : 0.f;
     const auto bottom = display.y;
     const auto top = bottom - band;
 
-    const auto black = IM_COL32(0, 0, 0, 240);
-    const auto corner = 8.f * scale;
-    draw_list->AddRectFilled({0.f, bottom - tab_height}, {left_tab, bottom}, black, corner, ImDrawFlags_RoundCornersTopRight);
+    DrawTab(draw_list, {0.f, bottom - tab_height}, {left_tab, bottom}, true, scale);
     if (options.show_label) {
-        draw_list->AddRectFilled({display.x - right_tab, bottom - tab_height}, {display.x, bottom}, black, corner, ImDrawFlags_RoundCornersTopLeft);
+        DrawTab(draw_list, {display.x - right_tab, bottom - tab_height}, {display.x, bottom}, false, scale);
     }
     DrawBar(draw_list, left_tab, display.x - right_tab, top, bottom, scale, progress.fraction);
 
-    // left: the skill points
+    // left: the diamond, then the skill points
     const auto centre_y = bottom - band * 0.5f - 1.f * scale;
     {
-        const auto content = left_extent.x + 5.f * scale + icon * 47.f / 55.f;
+        const auto content = diamond_width + gap + left_extent.x;
         const auto x = (left_tab - content) / 2.f;
-        ShadowedText(draw_list, font, text_size, {x, centre_y - left_extent.y / 2.f}, IM_COL32(214, 210, 198, 255), left_text);
-        DrawDiamond(draw_list, {x + left_extent.x + 5.f * scale, centre_y - icon / 2.f}, icon);
+        DrawDiamond(draw_list, {x, centre_y - diamond_height / 2.f}, diamond_height);
+        ShadowedText(draw_list, font, text_size, {x + diamond_width + gap, centre_y - left_extent.y / 2.f}, IM_COL32(222, 218, 205, 255), left_text);
     }
-    // right: what the bar earns
+    // right: the skill point icon, in the middle of the tab
     if (options.show_label) {
-        const auto content = right_extent.x + (progress.at_max_level ? icon + 6.f * scale : 0.f);
-        const auto x = display.x - right_tab + (right_tab - content) / 2.f;
-        ShadowedText(draw_list, font, text_size, {x, centre_y - right_extent.y / 2.f}, GwUi::kCream, right_text);
-        if (progress.at_max_level) {
-            DrawChevron(draw_list, {x + right_extent.x + 6.f * scale, centre_y - icon / 2.f}, icon);
-        }
+        DrawChevron(draw_list, {display.x - right_tab + (right_tab - chevron) / 2.f, centre_y - chevron / 2.f}, chevron);
     }
 
     // hover for the figures
@@ -256,13 +268,13 @@ void ExperienceBar::DrawPage()
 
     BeginCard("What it shows", ICON_FA_EYE);
     Choice("Number on the left", &options.badge_value, badge_names, 3, "Skill points earned in total, skill points you still have to spend, or how many skills this character has unlocked.");
-    Toggle("Tab on the right", &options.show_label, "What the bar earns you: the next level, and from level 20 a skill point.");
+    Toggle("Skill point tab on the right", &options.show_label, "A tab with the skill point icon at the right end of the bar.");
     Toggle("Ten parts", &options.show_ticks, "Thin dividers that cut the bar into ten parts.");
     Note("Hover the bar for exact experience, skill points and unlocked skills.");
     EndCard();
 
     BeginCard("Colors", ICON_FA_PALETTE);
-    ColorRow("Bar", &options.fill_color.value);
+    ColorRow("Bar tint", &options.fill_color.value);
     ColorRow("Empty part", &options.track_color.value);
     EndCard();
 }

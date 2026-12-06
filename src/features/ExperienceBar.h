@@ -22,7 +22,7 @@ public:
         int badge_value = 0; // 0 skill points earned in total, 1 skill points available, 2 skills unlocked
         bool show_label = true;
         bool show_ticks = true;
-        Colors::SettingColor fill_color = IM_COL32(208, 150, 0, 255);
+        Colors::SettingColor fill_color = IM_COL32(232, 207, 40, 255); // tints the bar's gold texture
         Colors::SettingColor track_color = IM_COL32(52, 50, 38, 235);
     };
 
