@@ -1146,6 +1146,7 @@ namespace {
         clock_t last_action = 0;    // when the game was last asked to do something
         clock_t last_materials = 0; // when the materials were last chosen in the salvage window
         clock_t last_click = 0;     // when the warning was last clicked through
+        bool seen_session = false;  // the salvage window has opened for the current item
         std::string message;
         clock_t message_until = 0;
     };
@@ -1283,16 +1284,20 @@ namespace {
                     return;
                 }
             }
-            else if (current && current->quantity == batch.current_quantity) {
-                // still being salvaged: choose the materials, and accept the lesser-kit warning
-                if (clock() - batch.started > 5 * CLOCKS_PER_SEC) {
-                    StopBatch("Stopped: an item would not salvage");
-                    return;
-                }
-                if (const auto info = GW::Items::GetSalvageSessionInfo()) {
+            else {
+                // A salvage is one thing from the first request to the last: the game opens a salvage window, the
+                // materials are chosen in it, and it closes. Taking one off a stack can lower the stack at once, so
+                // the count alone does not say it is over; the window has to have closed too.
+                const auto info = GW::Items::GetSalvageSessionInfo();
+                const bool changed = !current || current->quantity != batch.current_quantity;
+                if (info) {
                     if (info->item_id != batch.current_id) {
                         StopBatch("Stopped: the salvage window did not open as expected");
                         return;
+                    }
+                    if (!batch.seen_session) {
+                        batch.seen_session = true;
+                        batch.started = clock();
                     }
                     if (clock() - batch.last_materials > CLOCKS_PER_SEC * 3 / 4) {
                         batch.last_materials = clock();
@@ -1301,19 +1306,26 @@ namespace {
                             StopBatch("Stopped: the salvage window did not accept the choice");
                             return;
                         }
-                        batch.started = clock();
                     }
                 }
                 if (clock() - batch.last_click > CLOCKS_PER_SEC * 3 / 4) {
                     if (const auto prompt = GW::UI::GetMultilineTextFrameByEncodedString(L"\x7c82\x10a", true)) {
                         batch.last_click = clock();
+                        batch.started = clock();
                         Log::Log("items: accepting the lesser kit warning");
                         if (const auto button = GW::UI::GetChildFrame(ParentOf(reinterpret_cast<GW::UI::Frame*>(prompt), 3), 6)) {
                             GW::UI::ButtonClick(button);
                         }
                     }
                 }
-                return;
+                const bool complete = !info && (changed || (batch.seen_session && batch.last_materials && clock() - batch.last_materials > CLOCKS_PER_SEC / 2));
+                if (!complete) {
+                    if (clock() - batch.started > 6 * CLOCKS_PER_SEC) {
+                        Log::Log("items: salvage of item %u timed out (window seen: %d, count changed: %d)", batch.current_id, batch.seen_session ? 1 : 0, changed ? 1 : 0);
+                        StopBatch("Stopped: an item would not salvage");
+                    }
+                    return;
+                }
             }
             batch.finished++;
             batch.current_id = 0;
@@ -1328,6 +1340,12 @@ namespace {
         }
         if (clock() - batch.last_action < CLOCKS_PER_SEC / 3) {
             return; // one thing at a time, and not too fast
+        }
+        if (batch.job == Job::Salvage && GW::Items::GetSalvageSessionInfo()) {
+            // a salvage window is still open from before; it has to go before another item can start
+            GW::Items::SalvageSessionCancel();
+            batch.last_action = clock();
+            return;
         }
         const auto kit = GW::Items::GetItemById(batch.kit_id);
         if (!kit || !(batch.job == Job::Identify ? IsIdentificationKit(kit) : IsSalvageKit(kit))) {
@@ -1359,6 +1377,7 @@ namespace {
         batch.last_action = clock();
         batch.last_materials = 0;
         batch.last_click = 0;
+        batch.seen_session = false;
     }
 
     // ---- the look of the menu: the near-black panel and grey border of the game's tooltips ----
