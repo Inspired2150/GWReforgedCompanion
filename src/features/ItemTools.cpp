@@ -4,6 +4,7 @@
 #include <deque>
 
 #include <GWCA/Constants/Constants.h>
+#include <GWCA/GameEntities/Frame.h>
 #include <GWCA/GameEntities/Item.h>
 #include <GWCA/GameEntities/Quest.h>
 #include <GWCA/Context/WorldContext.h>
@@ -1135,6 +1136,18 @@ namespace {
         return 0;
     }
 
+
+    // The text of a text label frame, read without letting a bad frame take the game down
+    const wchar_t* LabelOf(GW::UI::Frame* frame)
+    {
+        __try {
+            return reinterpret_cast<GW::TextLabelFrame*>(frame)->GetDecodedLabel();
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            return nullptr;
+        }
+    }
+
     enum class Job { None, Identify, Salvage };
     enum class Stage { Idle, Prompt, Running };
 
@@ -1335,7 +1348,7 @@ namespace {
                     }
                 }
                 // what appeared on screen once the request had had time to be handled, for working out what the game wants
-                if (!batch.probed && !batch.seen_session && clock() - batch.last_action > CLOCKS_PER_SEC * 6 / 5) {
+                if (!batch.probed && !batch.seen_session && clock() - batch.last_action > CLOCKS_PER_SEC * 3) {
                     batch.probed = true;
                     const auto root = GW::UI::GetRootFrame();
                     for (const auto id : VisibleFrames()) {
@@ -1349,7 +1362,15 @@ namespace {
                         const auto top_left = frame->position.GetContentTopLeft(root);
                         const auto bottom_right = frame->position.GetContentBottomRight(root);
                         const auto* parent = frame->relation.parent ? frame->relation.GetParent() : nullptr;
-                        Log::Log("items: after the salvage request a frame appeared: %u parent=%u offset=0x%X template=%u rect=%.0f,%.0f-%.0f,%.0f", id, parent ? parent->frame_id : 0u, frame->child_offset_id, frame->template_type, top_left.x, top_left.y, bottom_right.x, bottom_right.y);
+                        std::string label;
+                        if (frame->template_type == 7) {
+                            if (const auto text = LabelOf(frame); text && *text) {
+                                for (size_t i = 0; text[i] && i < 200; i++) {
+                                    label += text[i] < 128 ? static_cast<char>(text[i]) : '?';
+                                }
+                            }
+                        }
+                        Log::Log("items: after the salvage request a frame appeared: %u parent=%u offset=0x%X template=%u rect=%.0f,%.0f-%.0f,%.0f text='%s'", id, parent ? parent->frame_id : 0u, frame->child_offset_id, frame->template_type, top_left.x, top_left.y, bottom_right.x, bottom_right.y, label.c_str());
                     }
                 }
                 const bool complete = !info && (changed || (batch.seen_session && batch.last_materials && clock() - batch.last_materials > CLOCKS_PER_SEC / 2));
