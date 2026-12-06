@@ -278,6 +278,29 @@ bool WorldMap::MarkerPosition(const GW::Constants::MapID map_id, GW::Vec2f& worl
     return false;
 }
 
+bool WorldMap::PositionOnWorldMap(const GW::Constants::MapID map_id, const GW::Vec2f& game, GW::Vec2f& world, bool& exact)
+{
+    exact = false;
+    if (map_id == GW::Map::GetMapID()) {
+        exact = GameToWorld(map_id, game, world);
+        if (exact) {
+            return true;
+        }
+    }
+    ImVec2 min, max;
+    if (Bounds(map_id, min, max) && GameToWorld(map_id, game, world)) {
+        // the position has to land on the map's own rectangle; a position from another map's coordinates, or an anchor
+        // worked out from a bad portal, lands far outside it
+        const auto margin_x = (max.x - min.x) * 0.15f;
+        const auto margin_y = (max.y - min.y) * 0.15f;
+        if (world.x >= min.x - margin_x && world.x <= max.x + margin_x && world.y >= min.y - margin_y && world.y <= max.y + margin_y) {
+            exact = true;
+            return true;
+        }
+    }
+    return MarkerPosition(map_id, world);
+}
+
 uint32_t WorldMap::FileId(const GW::Constants::MapID map_id)
 {
     if (const auto area = GW::Map::GetMapInfo(map_id); area && area->file_id) {

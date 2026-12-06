@@ -169,7 +169,8 @@ namespace {
             destination.map = active->map_to != GW::Constants::MapID::None ? active->map_to : GW::Map::GetMapID();
             bool found = false;
             if (marker_finite) {
-                found = WorldMap::GameToWorld(destination.map, {active->marker.x, active->marker.y}, destination.world);
+                bool exact = false;
+                found = WorldMap::PositionOnWorldMap(destination.map, {active->marker.x, active->marker.y}, destination.world, exact);
             }
             if (!found && destination.map != GW::Map::GetMapID()) {
                 found = WorldMap::MarkerPosition(destination.map, destination.world);
@@ -989,13 +990,13 @@ void Navigation::Draw(IDirect3DDevice9*)
             const bool marker_finite = std::isfinite(quest.marker.x) && std::isfinite(quest.marker.y);
             bool found = false;
             bool exact = false;
-            // the quest's own marker where the game has told us, the same spot the route leads to; else the zone's icon
+            // the quest's own marker where it can be trusted, the same spot the route leads to; else the zone's icon
             if (marker_finite) {
-                found = WorldMap::GameToWorld(map, {quest.marker.x, quest.marker.y}, world);
-                exact = found;
+                found = WorldMap::PositionOnWorldMap(map, {quest.marker.x, quest.marker.y}, world, exact);
             }
             if (!found) {
                 found = WorldMap::MarkerPosition(map, world);
+                exact = false;
             }
             if (!found) {
                 return;

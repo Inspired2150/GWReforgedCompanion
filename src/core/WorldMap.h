@@ -39,6 +39,10 @@ namespace WorldMap {
     // The icon position the game itself uses for a marker on this map.
     bool MarkerPosition(GW::Constants::MapID map_id, GW::Vec2f& world);
 
+    // Where a position in a map's own coordinates (a quest marker, say) sits on the world map. `exact` is false when the
+    // position could not be trusted and the map's icon is used instead.
+    bool PositionOnWorldMap(GW::Constants::MapID map_id, const GW::Vec2f& game, GW::Vec2f& world, bool& exact);
+
     // The id of the map's data in the game archive. The game only fills it in for maps you have visited, so this falls
     // back to a table that ships with the companion. 0 when unknown.
     uint32_t FileId(GW::Constants::MapID map_id);
