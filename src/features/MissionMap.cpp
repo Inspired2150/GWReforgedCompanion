@@ -463,6 +463,7 @@ namespace {
     {
         upper_level.clear();
         stairs.clear();
+        std::vector<std::pair<float, GW::Vec2f>> candidates;
         const auto path = context ? context->path : nullptr;
         if (!path || !path->staticData) {
             return;
@@ -487,7 +488,17 @@ namespace {
                     middle.x += center.x / static_cast<float>(portal.count);
                     middle.y += center.y / static_cast<float>(portal.count);
                 }
-                stairs.push_back({middle});
+                candidates.push_back({static_cast<float>(portal.count), middle});
+            }
+        }
+        // Every join between two levels is a candidate, and a staircase is made of many. Only the widest are kept, and not
+        // two within a good walk of each other, so a map shows its main stairs and ramps and not a scatter of them.
+        std::ranges::sort(candidates, [](const auto& a, const auto& b) { return a.first > b.first; });
+        constexpr float kApart = 1500.f;
+        for (const auto& [weight, where] : candidates) {
+            const bool crowded = std::ranges::any_of(stairs, [&](const Stair& kept) { return std::hypot(kept.game.x - where.x, kept.game.y - where.y) < kApart; });
+            if (!crowded) {
+                stairs.push_back({where});
             }
         }
     }
@@ -803,11 +814,17 @@ namespace {
             draw_list->AddQuadFilled(a, b, c, d, UPPER_LEVEL_FILL);
         }
         const auto step = 3.f * scale;
+        std::vector<ImVec2> drawn;
         for (const auto& stair : stairs) {
             const auto pos = view.GameToScreen(stair.game);
             if (!view.Contains(pos)) {
                 continue;
             }
+            // zoomed out the stairs would crowd each other: skip one that lands on another
+            if (std::ranges::any_of(drawn, [&](const ImVec2& other) { return std::hypot(other.x - pos.x, other.y - pos.y) < 60.f * scale; })) {
+                continue;
+            }
+            drawn.push_back(pos);
             const ImVec2 stair_points[] = {
                 {pos.x - 1.5f * step, pos.y + step},
                 {pos.x - 0.5f * step, pos.y + step},
