@@ -24,6 +24,12 @@ public:
         Colors::SettingColor salvage_color = IM_COL32(190, 190, 190, 255);
         bool show_quest_info = true;
         Colors::SettingColor quest_color = IM_COL32(255, 214, 74, 255);
+        bool show_prices = true;
+        Colors::SettingColor price_color = IM_COL32(225, 225, 225, 255);
+        Colors::SettingColor high_price_color = IM_COL32(255, 204, 92, 255);
+        uint32_t high_price_threshold = 1000;
+        bool square_tooltips = true;  // squares off the corners of the game's tooltips
+        bool capture_tooltips = false; // writes what the game builds for tooltips to the log
     };
 
     void Init() override;

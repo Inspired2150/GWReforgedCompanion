@@ -7,6 +7,7 @@
 #include <GWCA/GameEntities/Quest.h>
 #include <GWCA/Managers/GameThreadMgr.h>
 #include <GWCA/Managers/ItemMgr.h>
+#include <GWCA/Managers/MemoryMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/QuestMgr.h>
 #include <GWCA/Managers/UIMgr.h>
@@ -16,6 +17,7 @@
 
 #include "../core/EncString.h"
 #include "../core/Input.h"
+#include "../core/Prices.h"
 #include "../core/Settings.h"
 #include "../core/Timer.h"
 #include "../ui/CompanionWindow.h"
@@ -327,10 +329,48 @@ namespace {
         return *slot;
     }
 
-    std::wstring Lower(std::wstring text)
+    // The words of a text, lower case, with a plural's s taken off, so "Marks of Aidan" matches "Mark of Aidan"
+    std::set<std::wstring> WordsOf(const std::wstring& text)
     {
-        std::ranges::transform(text, text.begin(), [](const wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
-        return text;
+        std::set<std::wstring> words;
+        std::wstring current;
+        const auto flush = [&] {
+            if (current.size() > 3 && current.back() == L's') {
+                current.pop_back();
+            }
+            if (!current.empty()) {
+                words.insert(current);
+            }
+            current.clear();
+        };
+        for (const auto c : text) {
+            if (std::iswalnum(c)) {
+                current += static_cast<wchar_t>(std::towlower(c));
+            }
+            else {
+                flush();
+            }
+        }
+        flush();
+        return words;
+    }
+
+    bool Mentions(const std::wstring& text, const std::set<std::wstring>& wanted)
+    {
+        if (wanted.empty() || text.empty()) {
+            return false;
+        }
+        const auto words = WordsOf(text);
+        return std::ranges::all_of(wanted, [&](const std::wstring& word) { return words.contains(word); });
+    }
+
+    std::string Narrow(const std::wstring& text)
+    {
+        std::string out;
+        for (const auto c : text) {
+            out += c < 128 ? static_cast<char>(c) : '?';
+        }
+        return out;
     }
 
     // The quests this item is for, as their encoded names. `ready` is false while text is still being decoded.
@@ -346,26 +386,32 @@ namespace {
         if (!words) {
             words = std::make_unique<EncString>(item->name_enc);
         }
-        const auto item_name = Lower(words->wstring());
+        const auto item_name = words->wstring();
+        const auto item_word_set = WordsOf(item_name);
         if (item_name.empty()) {
             ready = false;
         }
+        size_t checked = 0, with_objectives = 0;
         for (auto& quest : *log) {
             if (quest.IsCompleted() || !quest.name) {
                 continue;
             }
+            checked++;
             bool matches = false;
             if ((quest.objectives && wcsstr(quest.objectives, item->name_enc)) || (quest.description && wcsstr(quest.description, item->name_enc))) {
                 matches = true;
             }
-            else if (quest.objectives && !item_name.empty()) {
+            if (quest.objectives) {
+                with_objectives++;
+            }
+            if (!matches && quest.objectives && !item_word_set.empty()) {
                 auto& quest_text = WordsFor(quest);
                 for (auto& part : quest_text.parts) {
-                    const auto text = Lower(part->wstring());
+                    const auto& text = part->wstring();
                     if (text.empty()) {
                         ready = false;
                     }
-                    else if (text.find(item_name) != std::wstring::npos) {
+                    else if (Mentions(text, item_word_set)) {
                         matches = true;
                         break;
                     }
@@ -374,6 +420,10 @@ namespace {
             if (matches) {
                 found.push_back(quest.name);
             }
+        }
+        static std::set<uint32_t> logged;
+        if (ready && logged.insert(item->item_id).second) {
+            Log::Log("items: quest item '%s' belongs to %zu of %zu open quests (%zu with objectives loaded)", Narrow(item_name).c_str(), found.size(), checked, with_objectives);
         }
         return found;
     }
@@ -401,6 +451,48 @@ namespace {
         AppendSection(description, Coloured(lines, options.quest_color.value));
     }
 
+
+    // ---- trader prices ----
+
+    std::wstring Money(const uint32_t gold)
+    {
+        if (gold >= 1000) {
+            const auto platinum = gold / 1000;
+            const auto rest = gold % 1000;
+            return rest ? std::format(L"{} platinum {} gold", platinum, rest) : std::format(L"{} platinum", platinum);
+        }
+        return std::format(L"{} gold", gold);
+    }
+
+    void AppendPriceInfo(const GW::Item* item, std::wstring& description)
+    {
+        std::wstring lines;
+        std::string first_name;
+        for (unsigned index = 0; index < 2; index++) {
+            std::string name;
+            const auto price = Prices::ForItem(item, &name, index);
+            if (!price || (index == 1 && name == first_name)) {
+                continue;
+            }
+            first_name = name;
+            if (!lines.empty()) {
+                lines += NewLine();
+            }
+            std::wstring subject = L"Trader Value";
+            if (!name.empty()) {
+                subject.assign(name.begin(), name.end());
+            }
+            auto text = Literal(subject + L": ") + kSeparator + Literal(Money(price));
+            if (price > options.high_price_threshold) {
+                text = Literal(subject + L": ") + kSeparator + Coloured(Literal(Money(price)), options.high_price_color.value);
+            }
+            lines += text;
+        }
+        if (!lines.empty()) {
+            AppendSection(description, Coloured(lines, options.price_color.value));
+        }
+    }
+
     // ---- the item description hook ----
 
     using GetItemDescriptionFn = void(__cdecl*)(uint32_t item_id, uint32_t flags, uint32_t quantity, uint32_t unknown, wchar_t** out_name, wchar_t** out_description);
@@ -412,7 +504,7 @@ namespace {
     {
         GW::Hook::EnterHook();
         description_original(item_id, flags, quantity, unknown, out_name, out_description);
-        if (out_description && (options.show_salvage_info || options.show_quest_info)) {
+        if (out_description && (options.show_salvage_info || options.show_quest_info || options.show_prices)) {
             if (*out_description != built_description.data()) {
                 built_description.assign(*out_description ? *out_description : L"");
             }
@@ -420,6 +512,9 @@ namespace {
             if (item) {
                 if (options.show_salvage_info) {
                     AppendSalvageInfo(item, built_description);
+                }
+                if (options.show_prices) {
+                    AppendPriceInfo(item, built_description);
                 }
                 if (options.show_quest_info) {
                     AppendQuestInfo(item, built_description);
@@ -648,6 +743,242 @@ namespace {
             MoveItemToInventory(item);
         }
         pending_moves.clear();
+    }
+
+
+    // ---- tooltip capture ----
+    // The game draws tooltips itself. To replace them, the frames that make one up have to be found: the ones that exist
+    // while a tooltip is showing and did not a moment before.
+
+    std::set<uint32_t> VisibleFrames()
+    {
+        std::set<uint32_t> ids;
+        for (uint32_t id = 1; id < 4096; id++) {
+            const auto frame = GW::UI::GetFrameById(id);
+            if (frame && frame->IsCreated() && frame->IsVisible()) {
+                ids.insert(id);
+            }
+        }
+        return ids;
+    }
+
+    std::set<uint32_t> frames_before_tooltip;
+    clock_t tooltip_seen_at = 0;
+    bool tooltip_logged = false;
+    int tooltips_logged = 0;
+
+    void CaptureTooltips()
+    {
+        if (!options.capture_tooltips || tooltips_logged >= 8) {
+            return;
+        }
+        const auto tooltip = GW::UI::GetCurrentTooltip();
+        if (!tooltip) {
+            tooltip_logged = false;
+            tooltip_seen_at = 0;
+            static clock_t last_baseline = 0;
+            if (clock() - last_baseline > CLOCKS_PER_SEC / 2) {
+                last_baseline = clock();
+                frames_before_tooltip = VisibleFrames();
+            }
+            return;
+        }
+        if (tooltip_logged) {
+            return;
+        }
+        if (!tooltip_seen_at) {
+            tooltip_seen_at = clock();
+        }
+        if (clock() - tooltip_seen_at < CLOCKS_PER_SEC / 3) {
+            return; // give the tooltip a moment to be built
+        }
+        tooltip_logged = true;
+        tooltips_logged++;
+        const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        if (const auto window = GW::MemoryMgr::GetGWWindowHandle()) {
+            ScreenToClient(window, &cursor);
+        }
+        const auto render_rva = tooltip->render && *tooltip->render ? reinterpret_cast<uintptr_t>(*tooltip->render) - base : 0;
+        Log::Log("tooltip probe #%d: bits=0x%X render=+0x%X payload_len=%u payload0=0x%X unk=%X,%X,%X,%X cursor=%ld,%ld", tooltips_logged, tooltip->bit_field, static_cast<unsigned>(render_rva), tooltip->payload_len, tooltip->payload && tooltip->payload_len >= 4 ? tooltip->payload[0] : 0u, tooltip->unk1, tooltip->unk2, tooltip->unk3, tooltip->unk4, cursor.x, cursor.y);
+        if (const auto hovered = GW::Items::GetHoveredItem()) {
+            Log::Log("tooltip probe #%d: hovered item id=%u model=%u type=%u", tooltips_logged, hovered->item_id, hovered->model_id, static_cast<unsigned>(hovered->type));
+        }
+        const auto root = GW::UI::GetRootFrame();
+        int shown = 0;
+        for (const auto id : VisibleFrames()) {
+            if (frames_before_tooltip.contains(id) || shown >= 40) {
+                continue;
+            }
+            const auto frame = GW::UI::GetFrameById(id);
+            if (!frame) {
+                continue;
+            }
+            shown++;
+            const auto top_left = frame->position.GetContentTopLeft(root);
+            const auto bottom_right = frame->position.GetContentBottomRight(root);
+            const auto* parent = frame->relation.parent ? frame->relation.GetParent() : nullptr;
+            const auto callback_rva = frame->frame_callbacks.size() && frame->frame_callbacks[0].callback ? reinterpret_cast<uintptr_t>(frame->frame_callbacks[0].callback) - base : 0;
+            if (parent && parent->frame_id == 1 && frame->child_offset_id == 0xFFFFFFFF && frame->template_type == 2) {
+                const auto outer_top_left = frame->position.GetTopLeftOnScreen(frame);
+                const auto outer_bottom_right = frame->position.GetBottomRightOnScreen(frame);
+                const auto& position = frame->position;
+                Log::Log("tooltip probe #%d: TOOLTIP FRAME %u outer=%.0f,%.0f-%.0f,%.0f content=%.0f,%.0f-%.0f,%.0f raw l=%.1f b=%.1f r=%.1f t=%.1f content l=%.1f b=%.1f r=%.1f t=%.1f screen l=%.1f b=%.1f r=%.1f t=%.1f scale=%.3f viewport=%.0fx%.0f", tooltips_logged, id, outer_top_left.x, outer_top_left.y, outer_bottom_right.x, outer_bottom_right.y, top_left.x, top_left.y, bottom_right.x, bottom_right.y, position.left, position.bottom, position.right, position.top, position.content_left, position.content_bottom, position.content_right, position.content_top, position.screen_left, position.screen_bottom, position.screen_right, position.screen_top, position.scale_factor, position.viewport_width, position.viewport_height);
+            }
+            Log::Log("tooltip probe #%d: new frame %u parent=%u offset=0x%X type=%u template=%u layout=%u state=0x%X vis=0x%X callbacks=%u first=+0x%X rect=%.0f,%.0f-%.0f,%.0f", tooltips_logged, id, parent ? parent->frame_id : 0u, frame->child_offset_id, frame->type, frame->template_type, frame->frame_layout, frame->frame_state, frame->visibility_flags, static_cast<unsigned>(frame->frame_callbacks.size()), static_cast<unsigned>(callback_rva), top_left.x, top_left.y, bottom_right.x, bottom_right.y);
+        }
+        Log::Log("tooltip probe #%d: %d new frames", tooltips_logged, shown);
+    }
+
+
+    // ---- square tooltips ----
+    // The game draws tooltips itself, with rounded corners about 6 px across. The tooltip is a window directly under the
+    // top frame; its outer rectangle is the whole panel. The corners are filled in and the border is carried round them.
+
+    uint32_t tooltip_frame_id = 0;
+
+    bool IsTooltipFrame(const GW::UI::Frame* frame)
+    {
+        if (!frame || !frame->IsCreated() || frame->IsHidden() || frame->child_offset_id != 0xFFFFFFFF || frame->template_type != 2 || !frame->relation.parent) {
+            return false;
+        }
+        const auto* parent = frame->relation.GetParent();
+        return parent && parent->frame_id == 1;
+    }
+
+    bool FindTooltipRect(ImVec2& min, ImVec2& max)
+    {
+        if (!GW::UI::GetCurrentTooltip()) {
+            tooltip_frame_id = 0;
+            return false;
+        }
+        const GW::UI::Frame* frame = tooltip_frame_id ? GW::UI::GetFrameById(tooltip_frame_id) : nullptr;
+        if (!IsTooltipFrame(frame)) {
+            frame = nullptr;
+            tooltip_frame_id = 0;
+            // the tooltip nearest the cursor, if there is more than one window of this kind
+            const auto cursor = ImGui::GetMousePos();
+            float best = FLT_MAX;
+            for (uint32_t id = 1; id < 4096; id++) {
+                const auto* candidate = GW::UI::GetFrameById(id);
+                if (!IsTooltipFrame(candidate)) {
+                    continue;
+                }
+                const auto top_left = candidate->position.GetTopLeftOnScreen(candidate);
+                const auto bottom_right = candidate->position.GetBottomRightOnScreen(candidate);
+                const auto dx = std::max({top_left.x - cursor.x, 0.f, cursor.x - bottom_right.x});
+                const auto dy = std::max({top_left.y - cursor.y, 0.f, cursor.y - bottom_right.y});
+                const auto distance = std::hypot(dx, dy);
+                if (distance < best) {
+                    best = distance;
+                    frame = candidate;
+                    tooltip_frame_id = id;
+                }
+            }
+        }
+        if (!frame) {
+            return false;
+        }
+        const auto top_left = frame->position.GetTopLeftOnScreen(frame);
+        const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
+        if (!(bottom_right.x - top_left.x > 24.f && bottom_right.y - top_left.y > 16.f)) {
+            return false;
+        }
+        min = {top_left.x, top_left.y};
+        max = {bottom_right.x, bottom_right.y};
+        return true;
+    }
+
+    // Fills the sliver between a rounded corner and the square corner around it
+    void FillCorner(ImDrawList* draw_list, const ImVec2& corner, const ImVec2& centre, const float radius, const float from, const float to, const ImU32 color)
+    {
+        constexpr int segments = 8;
+        const auto uv = draw_list->_Data->TexUvWhitePixel;
+        draw_list->PrimReserve(segments * 3, segments + 2);
+        const auto base = static_cast<ImDrawIdx>(draw_list->_VtxCurrentIdx);
+        draw_list->PrimWriteVtx(corner, uv, color);
+        for (int i = 0; i <= segments; i++) {
+            const auto angle = from + (to - from) * static_cast<float>(i) / segments;
+            draw_list->PrimWriteVtx({centre.x + std::cos(angle) * radius, centre.y + std::sin(angle) * radius}, uv, color);
+        }
+        for (int i = 0; i < segments; i++) {
+            draw_list->PrimWriteIdx(base);
+            draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(base + 1 + i));
+            draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(base + 2 + i));
+        }
+    }
+
+    // A band of a circle between two radii, from one angle to another
+    void FillBand(ImDrawList* draw_list, const ImVec2& centre, const float inner, const float outer, const float from, const float to, const ImU32 color)
+    {
+        constexpr int segments = 10;
+        const auto uv = draw_list->_Data->TexUvWhitePixel;
+        draw_list->PrimReserve(segments * 6, (segments + 1) * 2);
+        const auto base = static_cast<ImDrawIdx>(draw_list->_VtxCurrentIdx);
+        for (int i = 0; i <= segments; i++) {
+            const auto angle = from + (to - from) * static_cast<float>(i) / segments;
+            const auto c = std::cos(angle), s = std::sin(angle);
+            draw_list->PrimWriteVtx({centre.x + c * inner, centre.y + s * inner}, uv, color);
+            draw_list->PrimWriteVtx({centre.x + c * outer, centre.y + s * outer}, uv, color);
+        }
+        for (int i = 0; i < segments; i++) {
+            const auto a = static_cast<ImDrawIdx>(base + i * 2);
+            draw_list->PrimWriteIdx(a);
+            draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(a + 1));
+            draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(a + 3));
+            draw_list->PrimWriteIdx(a);
+            draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(a + 3));
+            draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(a + 2));
+        }
+    }
+
+    // A square frame around the game's tooltip: the rounded panel stays as it is, inside a one-pixel border with square
+    // corners, with the gap between them filled the way the panel itself is (black, about 84% opaque).
+    void DrawSquareTooltip()
+    {
+        ImVec2 min, max;
+        if (!FindTooltipRect(min, max)) {
+            return;
+        }
+        const auto draw_list = ImGui::GetBackgroundDrawList();
+        const auto x0 = std::round(min.x), y0 = std::round(min.y), x1 = std::round(max.x), y1 = std::round(max.y);
+        constexpr float radius = 6.f; // the game's corner
+        constexpr float margin = 3.f; // how far the frame stands off the panel
+        const auto fill = IM_COL32(0, 0, 0, 214);
+        const auto border = IM_COL32(157, 157, 157, 255);
+        constexpr float pi = 3.14159265f;
+
+        // the corners of the panel itself
+        FillCorner(draw_list, {x0, y0}, {x0 + radius, y0 + radius}, radius, pi, 1.5f * pi, fill);
+        FillCorner(draw_list, {x1, y0}, {x1 - radius, y0 + radius}, radius, 1.5f * pi, 2.f * pi, fill);
+        FillCorner(draw_list, {x1, y1}, {x1 - radius, y1 - radius}, radius, 0.f, 0.5f * pi, fill);
+        FillCorner(draw_list, {x0, y1}, {x0 + radius, y1 - radius}, radius, 0.5f * pi, pi, fill);
+
+        // the game's own border, straight along the sides and curved at the corners, is covered over with near-black so
+        // that only the square frame shows
+        const auto cover = IM_COL32(0, 0, 0, 238);
+        draw_list->AddRectFilled({x0 + radius, y0}, {x1 - radius, y0 + 2.f}, cover);
+        draw_list->AddRectFilled({x0 + radius, y1 - 2.f}, {x1 - radius, y1}, cover);
+        draw_list->AddRectFilled({x0, y0 + radius}, {x0 + 2.f, y1 - radius}, cover);
+        draw_list->AddRectFilled({x1 - 2.f, y0 + radius}, {x1, y1 - radius}, cover);
+        FillBand(draw_list, {x0 + radius, y0 + radius}, radius - 2.6f, radius + 0.6f, pi, 1.5f * pi, cover);
+        FillBand(draw_list, {x1 - radius, y0 + radius}, radius - 2.6f, radius + 0.6f, 1.5f * pi, 2.f * pi, cover);
+        FillBand(draw_list, {x1 - radius, y1 - radius}, radius - 2.6f, radius + 0.6f, 0.f, 0.5f * pi, cover);
+        FillBand(draw_list, {x0 + radius, y1 - radius}, radius - 2.6f, radius + 0.6f, 0.5f * pi, pi, cover);
+
+        // the band around the panel
+        draw_list->AddRectFilled({x0 - margin, y0 - margin}, {x1 + margin, y0}, fill);
+        draw_list->AddRectFilled({x0 - margin, y1}, {x1 + margin, y1 + margin}, fill);
+        draw_list->AddRectFilled({x0 - margin, y0}, {x0, y1}, fill);
+        draw_list->AddRectFilled({x1, y0}, {x1 + margin, y1}, fill);
+
+        // and the border on the outside of it
+        const auto left = x0 - margin, top = y0 - margin, right = x1 + margin, bottom = y1 + margin;
+        draw_list->AddRectFilled({left, top}, {right, top + 1.f}, border);
+        draw_list->AddRectFilled({left, bottom - 1.f}, {right, bottom}, border);
+        draw_list->AddRectFilled({left, top}, {left + 1.f, bottom}, border);
+        draw_list->AddRectFilled({right - 1.f, top}, {right, bottom}, border);
     }
 
     // ---- the right-click menu ----
@@ -919,6 +1250,15 @@ void ItemTools::Update(float)
     if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
         return;
     }
+    CaptureTooltips();
+    if (options.show_prices) {
+        Prices::Update();
+        if (Prices::TakeChanged()) {
+            if (const auto hovered = GW::Items::GetHoveredItem()) {
+                wanted_refresh_item = hovered->item_id; // the tooltip is built again with the new prices
+            }
+        }
+    }
     // quests only describe themselves once the game has been asked
     if (options.show_quest_info && clock() - last_quest_request > 2 * CLOCKS_PER_SEC) {
         last_quest_request = clock();
@@ -953,6 +1293,9 @@ void ItemTools::Update(float)
 
 void ItemTools::Draw(IDirect3DDevice9*)
 {
+    if (options.square_tooltips) {
+        DrawSquareTooltip();
+    }
     if (options.right_click_menu && MenuAllowed() && !ImGui::GetIO().WantCaptureMouse) {
         if (const auto hovered = GW::Items::GetHoveredItem()) {
             const auto display = ImGui::GetIO().DisplaySize;
@@ -979,10 +1322,18 @@ void ItemTools::DrawPage()
     if (options.show_salvage_info) {
         ColorRow("Salvage text color", &options.salvage_color.value);
     }
+    Toggle("Trader prices", &options.show_prices, "What runes, insignias, dyes and materials sell for, from the shared price list at kamadan.gwtoolbox.com. Only the list is requested; nothing about you or your game is sent.");
+    if (options.show_prices) {
+        ColorRow("Price text color", &options.price_color.value);
+        ColorRow("High price color", &options.high_price_color.value);
+        SliderInt("High price from", reinterpret_cast<int*>(&options.high_price_threshold), 100, 50000, "%d gold", "Prices above this are shown in the high price color.");
+    }
     Toggle("Quest for a quest item", &options.show_quest_info, "Names the quest a quest item is for, in yellow.");
     if (options.show_quest_info) {
         ColorRow("Quest text color", &options.quest_color.value);
     }
+    Toggle("Square tooltips", &options.square_tooltips, "Squares off the rounded corners of the game's tooltips (items, skills and the rest).");
+    Toggle("Record tooltip details in the log", &options.capture_tooltips, "Writes what the game builds for the first few tooltips you hover to log.txt. Used to work out how to draw square tooltips.");
     Note("Added to the game's own tooltips. Quest items are matched to your quest log by their name, so a quest has to be in your log and its objectives loaded.");
     EndCard();
 }
