@@ -19,6 +19,7 @@
 #include "Feature.h"
 #include "GameDat.h"
 #include "GameData.h"
+#include "QuestGuard.h"
 #include "Fonts.h"
 #include "GameWorldCompositor.h"
 #include "Host.h"
@@ -232,6 +233,7 @@ namespace {
                 Log::Log("started %s", feature->Name());
             }
             GameData::Init();
+            QuestGuard::Init();
             Settings::Load();
             last_save = clock();
         }
@@ -240,6 +242,7 @@ namespace {
         }
         GameDat::Update();
         GameData::Update();
+        QuestGuard::Update();
         for (const auto feature : Features::All()) {
             feature->Update(delta);
         }
@@ -257,6 +260,7 @@ namespace {
         Worker::Shutdown();
         GameDat::Shutdown();
         GameData::Shutdown();
+        QuestGuard::Shutdown();
         Textures::Shutdown();
         state = State::Terminated;
     }

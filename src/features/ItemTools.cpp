@@ -1,6 +1,7 @@
 #include "../core/Common.h"
 
 #include <cwctype>
+#include <deque>
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/GameEntities/Item.h>
@@ -18,6 +19,7 @@
 #include "../core/EncString.h"
 #include "../core/Input.h"
 #include "../core/Prices.h"
+#include "../core/QuestGuard.h"
 #include "../core/Settings.h"
 #include "../core/Timer.h"
 #include "../ui/CompanionWindow.h"
@@ -763,20 +765,43 @@ namespace {
     std::vector<GW::Item*> InStorage(const std::function<bool(const GW::Item*)>& matches) { return FindItems(GW::Constants::Bag::Material_Storage, GW::Constants::Bag::Storage_14, matches); }
     std::vector<GW::Item*> InInventory(const std::function<bool(const GW::Item*)>& matches) { return FindItems(GW::Constants::Bag::Backpack, GW::Constants::Bag::Bag_2, matches); }
 
+    // Bulk moves are sent a few at a time, not all in one frame, so the server is never flooded
+    struct QueuedMove {
+        uint32_t item_id;
+        bool to_storage;
+    };
+    std::deque<QueuedMove> move_queue;
+    clock_t last_move = 0;
+
     void Store(const std::vector<GW::Item*>& items)
     {
         for (const auto* item : items) {
-            MoveItemToStorage(item);
+            move_queue.push_back({item->item_id, true});
         }
-        pending_moves.clear();
     }
 
     void Withdraw(const std::vector<GW::Item*>& items)
     {
         for (const auto* item : items) {
-            MoveItemToInventory(item);
+            move_queue.push_back({item->item_id, false});
         }
-        pending_moves.clear();
+    }
+
+    void StepMoves()
+    {
+        if (move_queue.empty()) {
+            pending_moves.clear();
+            return;
+        }
+        if (clock() - last_move < CLOCKS_PER_SEC / 6) {
+            return;
+        }
+        last_move = clock();
+        const auto move = move_queue.front();
+        move_queue.pop_front();
+        if (const auto* item = GW::Items::GetItemById(move.item_id)) {
+            move.to_storage ? MoveItemToStorage(item) : MoveItemToInventory(item);
+        }
     }
 
 
@@ -1118,6 +1143,9 @@ namespace {
         uint32_t current_id = 0;
         uint16_t current_quantity = 0;
         clock_t started = 0;
+        clock_t last_action = 0;    // when the game was last asked to do something
+        clock_t last_materials = 0; // when the materials were last chosen in the salvage window
+        clock_t last_click = 0;     // when the warning was last clicked through
         std::string message;
         clock_t message_until = 0;
     };
@@ -1262,14 +1290,28 @@ namespace {
                     return;
                 }
                 if (const auto info = GW::Items::GetSalvageSessionInfo()) {
-                    if (info->item_id != batch.current_id || !GW::Items::SalvageMaterials()) {
+                    if (info->item_id != batch.current_id) {
                         StopBatch("Stopped: the salvage window did not open as expected");
                         return;
                     }
-                    batch.started = clock();
+                    if (clock() - batch.last_materials > CLOCKS_PER_SEC * 3 / 4) {
+                        batch.last_materials = clock();
+                        Log::Log("items: salvage materials of item %u", batch.current_id);
+                        if (!GW::Items::SalvageMaterials()) {
+                            StopBatch("Stopped: the salvage window did not accept the choice");
+                            return;
+                        }
+                        batch.started = clock();
+                    }
                 }
-                if (const auto prompt = GW::UI::GetMultilineTextFrameByEncodedString(L"\x7c82\x10a", true)) {
-                    GW::UI::ButtonClick(GW::UI::GetChildFrame(ParentOf(reinterpret_cast<GW::UI::Frame*>(prompt), 3), 6));
+                if (clock() - batch.last_click > CLOCKS_PER_SEC * 3 / 4) {
+                    if (const auto prompt = GW::UI::GetMultilineTextFrameByEncodedString(L"\x7c82\x10a", true)) {
+                        batch.last_click = clock();
+                        Log::Log("items: accepting the lesser kit warning");
+                        if (const auto button = GW::UI::GetChildFrame(ParentOf(reinterpret_cast<GW::UI::Frame*>(prompt), 3), 6)) {
+                            GW::UI::ButtonClick(button);
+                        }
+                    }
                 }
                 return;
             }
@@ -1283,6 +1325,9 @@ namespace {
             const auto count = batch.finished;
             StopBatch(std::format("{} {} item{}", batch.job == Job::Identify ? "Identified" : "Salvaged", count, count == 1 ? "" : "s"));
             return;
+        }
+        if (clock() - batch.last_action < CLOCKS_PER_SEC / 3) {
+            return; // one thing at a time, and not too fast
         }
         const auto kit = GW::Items::GetItemById(batch.kit_id);
         if (!kit || !(batch.job == Job::Identify ? IsIdentificationKit(kit) : IsSalvageKit(kit))) {
@@ -1298,17 +1343,22 @@ namespace {
             if (IsIdentified(item)) {
                 return;
             }
+            Log::Log("items: identify item %u with kit %u", item->item_id, batch.kit_id);
             GW::Items::IdentifyItem(batch.kit_id, item->item_id);
         }
         else {
             if (!item->bag || !item->bag->IsInventoryBag()) {
                 return;
             }
+            Log::Log("items: salvage item %u (model %u, type %u) with kit %u", item->item_id, item->model_id, static_cast<unsigned>(item->type), batch.kit_id);
             GW::Items::SalvageStart(batch.kit_id, item->item_id);
             batch.current_quantity = item->quantity;
         }
         batch.current_id = item->item_id;
         batch.started = clock();
+        batch.last_action = clock();
+        batch.last_materials = 0;
+        batch.last_click = 0;
     }
 
     // ---- the look of the menu: the near-black panel and grey border of the game's tooltips ----
@@ -1698,6 +1748,7 @@ void ItemTools::Update(float)
     }
     CaptureTooltips();
     StepBatch();
+    StepMoves();
     if (options.show_prices) {
         Prices::Update();
         if (Prices::TakeChanged()) {
@@ -1712,7 +1763,7 @@ void ItemTools::Update(float)
         if (const auto log = GW::QuestMgr::GetQuestLog()) {
             for (auto& quest : *log) {
                 if (!quest.objectives && !quest.IsCompleted()) {
-                    GW::QuestMgr::RequestQuestInfo(&quest);
+                    QuestGuard::RequestInfo(&quest);
                     break;
                 }
             }

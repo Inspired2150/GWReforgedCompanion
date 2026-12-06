@@ -12,6 +12,7 @@
 #include <GWCA/Utilities/Scanner.h>
 
 #include "../core/EncString.h"
+#include "../core/QuestGuard.h"
 #include "../core/Fonts.h"
 #include "../core/GameDat.h"
 #include "../core/GameData.h"
@@ -153,7 +154,7 @@ namespace {
             return;
         }
         if (!quest->objectives) {
-            GW::QuestMgr::RequestQuestInfo(quest);
+            QuestGuard::RequestInfo(quest);
         }
         const wchar_t* current = quest->objectives;
         while (current) {

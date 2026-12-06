@@ -11,6 +11,7 @@
 #include <GWCA/Managers/UIMgr.h>
 
 #include "../core/EncString.h"
+#include "../core/QuestGuard.h"
 #include "../core/GameData.h"
 #include "../core/Input.h"
 #include "../core/MapGrid.h"
@@ -480,7 +481,7 @@ namespace {
         if (!quest.objectives) {
             if (clock() - slot->requested > 3 * CLOCKS_PER_SEC) {
                 slot->requested = clock();
-                GW::QuestMgr::RequestQuestInfo(&quest);
+                QuestGuard::RequestInfo(&quest);
             }
             return *slot;
         }
