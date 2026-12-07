@@ -18,16 +18,16 @@ namespace {
     struct Registration {
         Registration()
         {
+            Features::Add(&Navigation::Instance());
+            Features::Add(&NavigationTrail::Instance());
+            Features::Add(&MissionMap::Instance()); // covers the trail on the ground, but not the bars below
             Features::Add(&ExperienceBar::Instance());
             Features::Add(&ActionBar::Instance());
             Features::Add(&QuestTracker::Instance());
             Features::Add(&UnitFrames::Instance());
             Features::Add(&DamageMeter::Instance());
-            Features::Add(&Navigation::Instance());
-            Features::Add(&NavigationTrail::Instance());
             Features::Add(&Minimap::Instance());
             Features::Add(&ItemTools::Instance());
-            Features::Add(&MissionMap::Instance());
             Features::Add(&CompanionWindow::Instance());
         }
     } registration;

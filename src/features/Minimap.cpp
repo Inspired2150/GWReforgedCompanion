@@ -5,6 +5,7 @@
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Camera.h>
 #include <GWCA/GameEntities/Hero.h>
+#include <GWCA/GameEntities/Party.h>
 #include <GWCA/GameEntities/Quest.h>
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/Managers/AgentMgr.h>
@@ -19,16 +20,13 @@
 #include <GWCA/Packets/StoC.h>
 #include <GWCA/Utilities/Hooker.h>
 
-#include "../core/GameDat.h"
 #include "../core/GameData.h"
+#include "../core/GroundPicture.h"
 #include "../core/Input.h"
 #include "../core/MapGrid.h"
 #include "../core/MarkerLibrary.h"
 #include "../core/Settings.h"
-#include "../core/TerrainBake.h"
 #include "../core/Textures.h"
-#include "../core/Worker.h"
-#include "../core/WorldMap.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "Minimap.h"
@@ -129,73 +127,6 @@ namespace {
     std::shared_ptr<const MapGrid::Grid> terrain_grid;
     IDirect3DTexture9** terrain_texture = nullptr;
     uint32_t terrain_version = 0;
-
-    // The painted ground of the zone you are in, built once per map in the background
-    struct PaintedGround {
-        GW::Constants::MapID map{};
-        float min_x = 0.f;
-        float min_y = 0.f;
-        float max_x = 0.f;
-        float max_y = 0.f;
-    };
-    std::mutex painted_mutex;
-    PaintedGround painted;                         // what the two textures show
-    GW::Constants::MapID painted_wanted{};         // the map last asked for
-    IDirect3DTexture9** painted_all = nullptr;     // the whole zone
-    IDirect3DTexture9** painted_walkable = nullptr; // only where you can walk
-
-    // The same picture, see-through wherever you cannot walk
-    std::vector<uint32_t> CutToWalkable(const TerrainBake::Image& image, const MapGrid::Grid& grid)
-    {
-        std::vector<uint32_t> out(image.pixels.size());
-        const auto step_x = (image.max_x - image.min_x) / static_cast<float>(image.width);
-        const auto step_y = (image.max_y - image.min_y) / static_cast<float>(image.height);
-        for (int y = 0; y < image.height; y++) {
-            const auto row = (image.max_y - (static_cast<float>(y) + 0.5f) * step_y - grid.min_y) / grid.cell - 0.5f;
-            const auto row0 = static_cast<int>(std::floor(row));
-            const auto ty = row - static_cast<float>(row0);
-            for (int x = 0; x < image.width; x++) {
-                const auto column = (image.min_x + (static_cast<float>(x) + 0.5f) * step_x - grid.min_x) / grid.cell - 0.5f;
-                const auto column0 = static_cast<int>(std::floor(column));
-                const auto tx = column - static_cast<float>(column0);
-                const auto cover = (grid.Walkable(column0, row0) ? (1.f - tx) * (1.f - ty) : 0.f) + (grid.Walkable(column0 + 1, row0) ? tx * (1.f - ty) : 0.f) +
-                                   (grid.Walkable(column0, row0 + 1) ? (1.f - tx) * ty : 0.f) + (grid.Walkable(column0 + 1, row0 + 1) ? tx * ty : 0.f);
-                const auto index = static_cast<size_t>(y) * image.width + x;
-                out[index] = (image.pixels[index] & 0x00FFFFFFu) | (static_cast<uint32_t>(cover * 255.f) << 24);
-            }
-        }
-        return out;
-    }
-
-    void UpdatePaintedGround(const std::shared_ptr<const MapGrid::Grid>& grid)
-    {
-        if (!grid || grid->map_id == painted_wanted) {
-            return;
-        }
-        const auto file_id = WorldMap::FileId(grid->map_id);
-        if (!file_id) {
-            return; // a map we do not know the file of
-        }
-        painted_wanted = grid->map_id;
-        if (!painted_all) {
-            painted_all = Textures::NewSlot();
-            painted_walkable = Textures::NewSlot();
-        }
-        Worker::Enqueue([grid, file_id, all = painted_all, walkable = painted_walkable] {
-            std::vector<uint8_t> file;
-            TerrainBake::Image image;
-            if (!GameDat::ReadFile(file_id, file, 1) || !TerrainBake::Bake(file.data(), file.size(), GameDat::ReadImage, image)) {
-                Log::Log("no ground picture for map %u (file %u)", static_cast<unsigned>(grid->map_id), file_id);
-                return;
-            }
-            auto cut = CutToWalkable(image, *grid);
-            std::scoped_lock lock(painted_mutex);
-            painted = {grid->map_id, image.min_x, image.min_y, image.max_x, image.max_y};
-            Textures::QueueArgb(walkable, std::move(cut), image.width, image.height);
-            Textures::QueueArgb(all, std::move(image.pixels), image.width, image.height);
-            Log::Log("ground picture for map %u: %d x %d", static_cast<unsigned>(grid->map_id), image.width, image.height);
-        });
-    }
 
     struct View {
         ImVec2 centre;      // where the player is, on the screen
@@ -366,7 +297,7 @@ namespace {
         }
     }
 
-    void DrawPartyMarks(ImDrawList* draw_list, const View& view, const ImVec2& min, const ImVec2& max)
+    void DrawPartyMarks(ImDrawList* draw_list, const GroundPicture::ToScreen& to_screen, const ImVec2& min, const ImVec2& max)
     {
         const auto now = GetTickCount64();
         std::erase_if(ping_markers, [now](const PingMarker& ping) { return now - ping.start > ping.duration; });
@@ -380,7 +311,7 @@ namespace {
                 }
                 game = {agent->pos.x, agent->pos.y};
             }
-            const auto at = view.ToScreen(game.x, game.y);
+            const auto at = to_screen(game.x, game.y);
             if (at.x < min.x || at.x > max.x || at.y < min.y || at.y > max.y) {
                 continue;
             }
@@ -394,12 +325,34 @@ namespace {
         for (auto& [player, lines] : compass_drawings) {
             std::erase_if(lines, [now](const DrawingLine& line) { return now - line.start > 5000; });
             for (const auto& line : lines) {
-                const auto from = view.ToScreen(line.from.x, line.from.y);
-                const auto to = view.ToScreen(line.to.x, line.to.y);
+                const auto from = to_screen(line.from.x, line.from.y);
+                const auto to = to_screen(line.to.x, line.to.y);
                 draw_list->AddLine(from, to, IM_COL32(245, 245, 245, 190), 1.5f);
             }
         }
         std::erase_if(compass_drawings, [](const auto& entry) { return entry.second.empty(); });
+    }
+
+    // small pennants where the heroes were sent
+    void DrawHeroFlags(ImDrawList* draw_list, const GroundPicture::ToScreen& to_screen, const ImVec2& min, const ImVec2& max)
+    {
+        const auto world = GW::GetWorldContext();
+        if (!world) {
+            return;
+        }
+        const auto scale = GwUi::Scale();
+        for (const auto& flag : world->hero_flags) {
+            if (!std::isfinite(flag.flag.x) || !std::isfinite(flag.flag.y)) {
+                continue;
+            }
+            const auto at = to_screen(flag.flag.x, flag.flag.y);
+            if (at.x < min.x || at.x > max.x || at.y < min.y || at.y > max.y) {
+                continue;
+            }
+            const auto height = 9.f * scale;
+            draw_list->AddLine({at.x, at.y}, {at.x, at.y - height}, IM_COL32(225, 238, 210, 230), 1.4f);
+            draw_list->AddTriangleFilled({at.x, at.y - height}, {at.x + 7.f * scale, at.y - height + 3.f * scale}, {at.x, at.y - height + 6.f * scale}, IM_COL32(120, 220, 140, 235));
+        }
     }
 
     void DrawQuestMarker(ImDrawList* draw_list, const View& view, const ImVec2& min, const ImVec2& max)
@@ -473,6 +426,56 @@ namespace {
         }
     }
 } // namespace
+
+void Minimap::DrawParty(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max)
+{
+    const auto player = GW::Agents::GetControlledCharacter();
+    if (!player) {
+        return;
+    }
+    DrawPartyMarks(draw_list, to_screen, min, max);
+    const auto radius = 4.f * GwUi::Scale();
+    const auto party = GW::PartyMgr::GetPartyInfo();
+    const bool explorable = GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable;
+    const auto in_party = [party](const GW::AgentLiving* living) {
+        if (!party) {
+            return false;
+        }
+        if (living->login_number != 0) {
+            return std::ranges::any_of(party->players, [living](const auto& member) { return member.login_number == living->login_number; });
+        }
+        return std::ranges::any_of(party->heroes, [living](const auto& member) { return member.agent_id == living->agent_id; }) ||
+               std::ranges::any_of(party->henchmen, [living](const auto& member) { return member.agent_id == living->agent_id; });
+    };
+    if (const auto agents = GW::Agents::GetAgentArray()) {
+        const auto target_id = GW::Agents::GetTargetId();
+        for (const auto agent : *agents) {
+            const auto living = agent ? agent->GetAsAgentLiving() : nullptr;
+            if (!living || living->agent_id == player->agent_id || living->allegiance == GW::Constants::Allegiance::Enemy) {
+                continue;
+            }
+            // your party everywhere; allies, spirits and minions only out in the field, so towns stay uncluttered
+            if (!in_party(living) && !(explorable && living->allegiance != GW::Constants::Allegiance::Neutral)) {
+                continue;
+            }
+            const auto at = to_screen(living->pos.x, living->pos.y);
+            if (at.x < min.x || at.x > max.x || at.y < min.y || at.y > max.y) {
+                continue;
+            }
+            draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
+            draw_list->AddCircleFilled(at, radius, AgentColor(living, living->agent_id == target_id));
+        }
+    }
+    DrawHeroFlags(draw_list, to_screen, min, max);
+
+    // you, pointing the way you face
+    const auto at = to_screen(player->pos.x, player->pos.y);
+    const auto ahead = to_screen(player->pos.x + std::cos(player->rotation_angle) * 1000.f, player->pos.y + std::sin(player->rotation_angle) * 1000.f);
+    const auto length = std::hypot(ahead.x - at.x, ahead.y - at.y);
+    if (length > 0.f) {
+        DrawPlayer(draw_list, at, (ahead.x - at.x) / length, (ahead.y - at.y) / length, radius * 1.6f);
+    }
+}
 
 void Minimap::Init()
 {
@@ -553,9 +556,6 @@ void Minimap::Draw(IDirect3DDevice9*)
         return;
     }
     UpdateTerrain();
-    if (options.terrain_texture) {
-        UpdatePaintedGround(terrain_grid);
-    }
 
     const auto scale = GwUi::Scale();
     const auto display = ImGui::GetIO().DisplaySize;
@@ -612,20 +612,11 @@ void Minimap::Draw(IDirect3DDevice9*)
         const auto alpha = static_cast<int>(options.opacity * 255.f);
         draw_list->AddRectFilled(origin, max, (options.background_color.value & 0x00FFFFFFu) | (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT));
 
-        PaintedGround picture;
-        {
-            std::scoped_lock lock(painted_mutex);
-            picture = painted;
-        }
-        const bool has_picture = options.terrain_texture && terrain_grid && picture.map == terrain_grid->map_id && painted_all && *painted_all && *painted_walkable;
-        const auto draw_picture = [&](IDirect3DTexture9* texture, const float strength, const float brightness) {
-            const auto light = static_cast<int>(std::clamp(brightness, 0.f, 1.f) * 255.f);
-            const auto color = IM_COL32(light, light, light, static_cast<int>(static_cast<float>(alpha) * std::clamp(strength, 0.f, 1.f)));
-            // the picture's top row is its northern edge
-            draw_list->AddImageQuad(texture, view.ToScreen(picture.min_x, picture.max_y), view.ToScreen(picture.max_x, picture.max_y), view.ToScreen(picture.max_x, picture.min_y), view.ToScreen(picture.min_x, picture.min_y), {0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}, color);
-        };
+        GroundPicture::Picture picture;
+        const bool has_picture = options.terrain_texture && GroundPicture::Get(terrain_grid, picture);
+        const GroundPicture::ToScreen to_screen = [&view](const float x, const float y) { return view.ToScreen(x, y); };
         if (has_picture) {
-            draw_picture(*painted_all, options.outside_texture, options.outside_brightness);
+            GroundPicture::Draw(draw_list, picture, picture.whole, to_screen, options.outside_texture * options.opacity, options.outside_brightness);
         }
 
         if (options.show_terrain && terrain_grid && terrain_texture && *terrain_texture) {
@@ -633,7 +624,7 @@ void Minimap::Draw(IDirect3DDevice9*)
             const auto ground = (options.ground_color.value & 0x00FFFFFFu) | (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT);
             draw_list->AddImageQuad(*terrain_texture, view.ToScreen(grid.min_x, grid.min_y), view.ToScreen(grid.MaxX(), grid.min_y), view.ToScreen(grid.MaxX(), grid.MaxY()), view.ToScreen(grid.min_x, grid.MaxY()), {0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}, ground);
             if (has_picture) {
-                draw_picture(*painted_walkable, options.inside_texture, options.inside_brightness);
+                GroundPicture::Draw(draw_list, picture, picture.walkable, to_screen, options.inside_texture * options.opacity, options.inside_brightness);
             }
         }
 
@@ -669,7 +660,7 @@ void Minimap::Draw(IDirect3DDevice9*)
         }
 
         DrawCustomMarkers(draw_list, view, origin, max);
-        DrawPartyMarks(draw_list, view, origin, max);
+        DrawPartyMarks(draw_list, to_screen, origin, max);
 
         // everyone around you
         const auto target_id = GW::Agents::GetTargetId();
@@ -717,22 +708,7 @@ void Minimap::Draw(IDirect3DDevice9*)
             }
         }
 
-        // hero flags, drawn as small pennants where the heroes were sent
-        if (const auto world = GW::GetWorldContext()) {
-            const auto flag_scale = GwUi::Scale();
-            for (const auto& flag : world->hero_flags) {
-                if (!std::isfinite(flag.flag.x) || !std::isfinite(flag.flag.y)) {
-                    continue;
-                }
-                const auto at = view.ToScreen(flag.flag.x, flag.flag.y);
-                if (at.x < origin.x || at.x > max.x || at.y < origin.y || at.y > max.y) {
-                    continue;
-                }
-                const auto height = 9.f * flag_scale;
-                draw_list->AddLine({at.x, at.y}, {at.x, at.y - height}, IM_COL32(225, 238, 210, 230), 1.4f);
-                draw_list->AddTriangleFilled({at.x, at.y - height}, {at.x + 7.f * flag_scale, at.y - height + 3.f * flag_scale}, {at.x, at.y - height + 6.f * flag_scale}, IM_COL32(120, 220, 140, 235));
-            }
-        }
+        DrawHeroFlags(draw_list, to_screen, origin, max);
 
         // you, pointing the way you face
         DrawQuestMarker(draw_list, view, origin, max);

@@ -63,6 +63,9 @@ public:
     void Draw(IDirect3DDevice9*) override;
     void Shutdown() override;
 
+    // You, your party, hero flags and pings, for another map laid over the same ground (the mission map).
+    static void DrawParty(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max);
+
 private:
     void DrawPage();
     void UpdateTerrain();

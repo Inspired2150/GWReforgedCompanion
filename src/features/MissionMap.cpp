@@ -26,8 +26,11 @@
 #include "../core/Paths.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
+#include "../core/GroundPicture.h"
+#include "../core/MapGrid.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
+#include "Minimap.h"
 #include "MissionMap.h"
 #include "Navigation.h"
 #include "WorldMapConstants.h"
@@ -217,7 +220,8 @@ namespace {
     };
 
     TerrainGeometry terrain;
-    IDirect3DTexture9** terrain_texture = nullptr;
+    IDirect3DTexture9** terrain_texture = nullptr; // the shading outside the walkable ground
+    IDirect3DTexture9** edge_texture = nullptr;    // the line and glow along its edge
     GW::Constants::MapID terrain_map = GW::Constants::MapID::None;
 
     void LoadPortals()
@@ -752,33 +756,39 @@ namespace {
         const auto edge = unpack(options.terrain_edge_color.value);
         const auto glow = unpack(options.terrain_glow_color.value);
 
+        const auto pack = [](const Rgba& color) {
+            const auto byte = [](const float value) { return static_cast<uint32_t>(std::clamp(value, 0.f, 1.f) * 255.f + 0.5f); };
+            return (byte(color.a) << 24) | (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b);
+        };
         std::vector<uint32_t> pixels(static_cast<size_t>(texture_width) * texture_height);
+        std::vector<uint32_t> lines(pixels.size());
         for (int y = 0; y < texture_height; y++) {
             const auto field_y = texture_height > 1 ? static_cast<float>(y) * static_cast<float>(height - 1) / static_cast<float>(texture_height - 1) : 0.f;
             for (int x = 0; x < texture_width; x++) {
                 const auto field_x = texture_width > 1 ? static_cast<float>(x) * static_cast<float>(width - 1) / static_cast<float>(texture_width - 1) : 0.f;
                 const auto value = sample(field_x, field_y);
-                Rgba color;
+                const auto index = static_cast<size_t>(y) * texture_width + x;
+                Rgba shade;
                 auto outside_part = outside;
                 outside_part.a *= 1.f - std::clamp((value - 0.42f) / 0.08f, 0.f, 1.f);
-                blend(color, outside_part);
+                blend(shade, outside_part);
+                pixels[index] = pack(shade);
+                Rgba color;
                 auto glow_part = glow;
                 glow_part.a *= 1.f - std::clamp(std::abs(value - 0.5f) / 0.3f, 0.f, 1.f);
                 blend(color, glow_part);
                 auto edge_part = edge;
                 edge_part.a *= 1.f - std::clamp(std::abs(value - 0.5f) / 0.08f, 0.f, 1.f);
                 blend(color, edge_part);
-                const auto alpha = static_cast<uint32_t>(std::clamp(color.a, 0.f, 1.f) * 255.f + 0.5f);
-                const auto red = static_cast<uint32_t>(std::clamp(color.r, 0.f, 1.f) * 255.f + 0.5f);
-                const auto green = static_cast<uint32_t>(std::clamp(color.g, 0.f, 1.f) * 255.f + 0.5f);
-                const auto blue = static_cast<uint32_t>(std::clamp(color.b, 0.f, 1.f) * 255.f + 0.5f);
-                pixels[static_cast<size_t>(y) * texture_width + x] = (alpha << 24) | (red << 16) | (green << 8) | blue;
+                lines[index] = pack(color);
             }
         }
         if (!terrain_texture) {
             terrain_texture = Textures::NewSlot();
+            edge_texture = Textures::NewSlot();
         }
         Textures::QueueArgb(terrain_texture, std::move(pixels), texture_width, texture_height);
+        Textures::QueueArgb(edge_texture, std::move(lines), texture_width, texture_height);
         terrain.texture = terrain_texture;
         terrain.min = {origin.x, origin.y};
         terrain.max = {origin.x + static_cast<float>(width - 1) * CELL, origin.y + static_cast<float>(height - 1) * CELL};
@@ -786,18 +796,58 @@ namespace {
         Log::Log("mission map: walkable terrain for map %u: %dx%d texture", static_cast<unsigned>(map_id), texture_width, texture_height);
     }
 
+    bool ground_painted = false;
+
     void DrawTerrain(ImDrawList* draw_list, const View& view)
     {
-        if (!terrain.valid || !options.show_walkable_terrain || !terrain.texture || !*terrain.texture) {
-            return;
+        const GroundPicture::ToScreen to_screen = [&view](const float x, const float y) { return view.GameToScreen({x, y}); };
+        const auto lay = [&](IDirect3DTexture9* texture) {
+            draw_list->AddImageQuad(
+                texture,
+                view.GameToScreen(terrain.min),
+                view.GameToScreen({terrain.max.x, terrain.min.y}),
+                view.GameToScreen(terrain.max),
+                view.GameToScreen({terrain.min.x, terrain.max.y}),
+                {0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}, IM_COL32_WHITE);
+        };
+        const bool shaded = options.show_walkable_terrain && terrain.valid && terrain.texture && *terrain.texture;
+        if (shaded) {
+            lay(*terrain.texture);
+            // the same shade over everything beyond the zone, so that it does not end in a lighter frame
+            const auto a = view.GameToScreen(terrain.min);
+            const auto b = view.GameToScreen(terrain.max);
+            const ImVec2 low{std::min(a.x, b.x), std::min(a.y, b.y)};
+            const ImVec2 high{std::max(a.x, b.x), std::max(a.y, b.y)};
+            const auto shade = options.terrain_outside_color.value;
+            const auto& from = view.top_left;
+            const auto& to = view.bottom_right;
+            const auto top = std::clamp(low.y, from.y, to.y);
+            const auto bottom = std::clamp(high.y, from.y, to.y);
+            if (top > from.y) {
+                draw_list->AddRectFilled(from, {to.x, top}, shade);
+            }
+            if (bottom < to.y) {
+                draw_list->AddRectFilled({from.x, bottom}, to, shade);
+            }
+            if (low.x > from.x) {
+                draw_list->AddRectFilled({from.x, top}, {std::min(low.x, to.x), bottom}, shade);
+            }
+            if (high.x < to.x) {
+                draw_list->AddRectFilled({std::max(high.x, from.x), top}, {to.x, bottom}, shade);
+            }
         }
-        draw_list->AddImageQuad(
-            *terrain.texture,
-            view.GameToScreen(terrain.min),
-            view.GameToScreen({terrain.max.x, terrain.min.y}),
-            view.GameToScreen(terrain.max),
-            view.GameToScreen({terrain.min.x, terrain.max.y}),
-            {0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}, IM_COL32_WHITE);
+
+        GroundPicture::Picture picture;
+        const auto grid = MapGrid::Current();
+        const bool painted = options.terrain_texture && grid && grid->map_id == GW::Map::GetMapID() && GroundPicture::Get(grid, picture);
+        if (painted) {
+            GroundPicture::Draw(draw_list, picture, picture.whole, to_screen, options.outside_texture, options.outside_brightness);
+            GroundPicture::Draw(draw_list, picture, picture.walkable, to_screen, options.inside_texture, options.inside_brightness);
+        }
+        if (shaded && options.show_edge_line && edge_texture && *edge_texture) {
+            lay(*edge_texture);
+        }
+        ground_painted = painted;
     }
 
     void DrawLevels(ImDrawList* draw_list, const View& view)
@@ -1280,7 +1330,7 @@ void MissionMap::Update(float)
 
 void MissionMap::Draw(IDirect3DDevice9*)
 {
-    if ((!options.show_markers && !options.show_walkable_terrain && !options.show_navigation) || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
+    if ((!options.show_markers && !options.show_walkable_terrain && !options.terrain_texture && !options.show_navigation) || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
         return;
     }
     const auto view = CurrentView();
@@ -1311,6 +1361,10 @@ void MissionMap::Draw(IDirect3DDevice9*)
         DrawExits(draw_list, view);
         DrawToolboxMarkers(draw_list, view);
         DrawQuestMarkers(draw_list, view);
+    }
+    if (ground_painted) {
+        // the painted ground covers the game's own markers for you and your party, so draw them again on top
+        Minimap::DrawParty(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, view.top_left, view.bottom_right);
     }
     draw_list->PopClipRect();
 
@@ -1448,13 +1502,23 @@ void MissionMap::DrawPage()
     Toggle("Marker switches on the map", &options.show_toggles, "A small strip in the corner of the mission map for switching the marker families.");
     EndCard();
 
-    BeginCard("Walkable terrain", ICON_FA_MOUNTAIN);
-    Toggle("Show walkable terrain", &options.show_walkable_terrain, "Dims non-walkable parts of the map and outlines walkable terrain.");
+    BeginCard("Terrain", ICON_FA_MOUNTAIN);
+    Toggle("Terrain texture", &options.terrain_texture, "The zone's own grass, dirt, rock and roads, shaded so that hills and cliffs show.");
+    if (options.terrain_texture) {
+        SliderFloat("Walkable area: texture", &options.inside_texture, 0.f, 1.f, "%.2f", "Lower it to see more of the game's own map and markers.");
+        SliderFloat("Walkable area: brightness", &options.inside_brightness, 0.1f, 1.f, "%.2f");
+        SliderFloat("Outside: texture", &options.outside_texture, 0.f, 1.f, "%.2f", "0 leaves the game's own map, shaded.");
+        SliderFloat("Outside: brightness", &options.outside_brightness, 0.1f, 1.f, "%.2f");
+    }
+    Toggle("Shade where you cannot walk", &options.show_walkable_terrain, "Darkens the map everywhere but the walkable ground.");
     if (options.show_walkable_terrain) {
         bool changed = false;
-        changed |= ColorRow("Non-walkable shading", &options.terrain_outside_color.value);
-        changed |= ColorRow("Edge line", &options.terrain_edge_color.value);
-        changed |= ColorRow("Walkable glow", &options.terrain_glow_color.value);
+        changed |= ColorRow("Shading", &options.terrain_outside_color.value);
+        Toggle("Edge line", &options.show_edge_line, "A line and glow along the edge of the walkable ground.");
+        if (options.show_edge_line) {
+            changed |= ColorRow("Line colour", &options.terrain_edge_color.value);
+            changed |= ColorRow("Glow colour", &options.terrain_glow_color.value);
+        }
         if (changed) {
             terrain_map = GW::Constants::MapID::None;
         }
@@ -1469,7 +1533,7 @@ void MissionMap::DrawPage()
     EndCard();
 
     BeginCard("Terrain colours", ICON_FA_PALETTE);
-    if (Button(ICON_FA_UNDO "  Reset the walkable terrain colours")) {
+    if (Button(ICON_FA_UNDO "  Reset the shading and line colours")) {
         const Options defaults;
         options.terrain_outside_color = defaults.terrain_outside_color;
         options.terrain_edge_color = defaults.terrain_edge_color;

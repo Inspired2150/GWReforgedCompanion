@@ -30,6 +30,12 @@ public:
         bool click_to_target = true;
         bool show_walkable_terrain = false;
         bool show_navigation = true;
+        bool terrain_texture = true;       // the zone's own ground painted over the game's map
+        float inside_texture = 1.f;        // where you can walk: how much of it, and how bright
+        float inside_brightness = 0.95f;
+        float outside_texture = 1.f;       // and the same for everywhere else
+        float outside_brightness = 0.45f;
+        bool show_edge_line = false;       // a line and glow along the edge of the walkable ground
         Colors::SettingColor terrain_outside_color = IM_COL32(6, 10, 18, 125);
         Colors::SettingColor terrain_edge_color = IM_COL32(185, 222, 230, 215);
         Colors::SettingColor terrain_glow_color = IM_COL32(110, 205, 215, 55);
