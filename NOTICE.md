@@ -156,8 +156,7 @@ These are not stored in this repository; CMake / vcpkg download them when you bu
 
 `resources/ui/` is original artwork for this project.
 
-`assets/gw2/` holds user interface textures and map icons from Guild Wars 2, some of them cropped, resized or shaded,
-and the quest tracker icons cut from a screenshot of it.
+`assets/gw2/` holds user interface textures and map icons from Guild Wars 2, some of them cropped, resized or shaded.
 They belong to ArenaNet / NCSOFT. The MIT license of this project does **not** cover them, and they will be removed if
 ArenaNet asks.
 
