@@ -44,8 +44,8 @@ Everything is configured from the GW Companion window (its own floating button, 
 | ![Target frame](docs/screenshots/target-frame.png) | ![Quest tracker](docs/screenshots/quest-tracker.png) |
 | **Damage meter** | **Damage meter breakdown** |
 | ![Damage meter](docs/screenshots/damage-meter.png) | ![Damage meter breakdown](docs/screenshots/damage-meter-tooltip.png) |
-| **Minimap** | |
-| ![Minimap](docs/screenshots/minimap.png) | |
+| **Minimap** | **Fast travel wheel** (hold a key, release to travel) |
+| ![Minimap](docs/screenshots/minimap.png) | ![Fast travel wheel](docs/screenshots/travel-wheel.png) |
 
 The Guild Wars 2 style pieces are drawn from ArenaNet's textures, see [Art](#art) below.
 
