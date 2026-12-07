@@ -426,7 +426,7 @@ void QuestTracker::Draw(IDirect3DDevice9*)
     std::vector<Nearby> nearby;
     if (const auto log = GW::QuestMgr::GetQuestLog()) {
         if (options.show_story) {
-            // the closest story quest: unfinished before finished, then on this map, then fewest maps to travel through
+            // the closest story quest, from the main quests and those of each region: unfinished before finished, then on this map, then fewest maps to travel through
             static GW::Constants::MapID hops_from{};
             static std::map<uint32_t, int> hops;
             if (hops_from != map_id) {
@@ -457,7 +457,8 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                 return count;
             };
             for (auto& quest : *log) {
-                if (!quest.name || quest.quest_id == active_quest_id || !quest.IsPrimary()) {
+                // the log's "Primary ..." groups: your main quests, and the main quests of each region, such as "Primary Norn Quests"
+                if (!quest.name || quest.quest_id == active_quest_id || !(quest.IsPrimary() || quest.IsAreaPrimary())) {
                     continue;
                 }
                 if (!story) {
