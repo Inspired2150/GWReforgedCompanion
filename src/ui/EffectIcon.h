@@ -45,18 +45,10 @@ namespace EffectIcon {
 
     inline bool Helps(const Kind kind) { return kind == Kind::Boon || kind == Kind::Weapon; }
 
-    inline ImU32 EdgeColor(const Kind kind)
+    // White for all of them, as in Guild Wars 2; the shape says whether it helps or harms
+    inline ImU32 EdgeColor(const Kind)
     {
-        switch (kind) {
-            case Kind::Boon:
-                return IM_COL32(255, 218, 120, 255);
-            case Kind::Weapon:
-                return IM_COL32(110, 220, 220, 255);
-            case Kind::Hex:
-                return IM_COL32(205, 130, 250, 255);
-            default:
-                return IM_COL32(240, 236, 232, 255);
-        }
+        return IM_COL32(240, 236, 228, 255);
     }
 
     inline void CountText(ImDrawList* draw_list, const ImVec2& max, const float scale, const int count)

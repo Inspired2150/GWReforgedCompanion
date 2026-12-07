@@ -220,10 +220,15 @@ namespace {
         int count = 0; // minions under this one's control
     };
 
+    // Three rows, as in Guild Wars 2: what is temporary, what lasts or has no timer, then what harms
     struct Auras {
-        std::vector<Aura> boons;
+        std::vector<Aura> temporary;
+        std::vector<Aura> lasting;
         std::vector<Aura> harms;
     };
+
+    constexpr float TEMPORARY_SECONDS = 60.f; // up to this long counts as temporary
+    constexpr size_t MAX_PER_ROW = 32;
 
     ImU32 Scale(const ImU32 color, const float factor)
     {
@@ -365,7 +370,7 @@ namespace {
         for (const auto& minions : world->controlled_minion_count) {
             if (minions.agent_id == agent_id) {
                 if (minions.minion_count > 0) {
-                    auras.boons.push_back({EffectIcon::MinionSkill, EffectIcon::Kind::Boon, 0.f, -1, static_cast<int>(minions.minion_count)});
+                    auras.lasting.push_back({EffectIcon::MinionSkill, EffectIcon::Kind::Boon, 0.f, -1, static_cast<int>(minions.minion_count)});
                 }
                 break;
             }
@@ -383,32 +388,20 @@ namespace {
         }
         for (const auto& effect : *effects) {
             const auto skill = GW::SkillbarMgr::GetSkillConstantData(effect.skill_id);
-            if (!skill) {
+            if (!skill || effect.skill_id == GW::Constants::SkillID::No_Skill) {
                 continue;
             }
             const float remaining = effect.duration > 0.f ? static_cast<float>(effect.GetTimeRemaining()) / 1000.f : 0.f;
-            switch (skill->type) {
-                case GW::Constants::SkillType::Condition:
-                    auras.harms.push_back({effect.skill_id, EffectIcon::Kind::Condition, remaining, static_cast<int>(effect.attribute_level)});
-                    break;
-                case GW::Constants::SkillType::Hex:
-                    hexes.push_back({effect.skill_id, EffectIcon::Kind::Hex, remaining, static_cast<int>(effect.attribute_level)});
-                    break;
-                case GW::Constants::SkillType::Enchantment:
-                case GW::Constants::SkillType::Stance:
-                case GW::Constants::SkillType::Shout:
-                case GW::Constants::SkillType::Chant:
-                case GW::Constants::SkillType::Preparation:
-                case GW::Constants::SkillType::Form:
-                case GW::Constants::SkillType::Glyph:
-                case GW::Constants::SkillType::WeaponSpell:
-                case GW::Constants::SkillType::EchoRefrain:
-                    if (settings.show_boons) {
-                        auras.boons.push_back({effect.skill_id, EffectIcon::KindOf(skill), remaining, static_cast<int>(effect.attribute_level)});
-                    }
-                    break;
-                default:
-                    break;
+            const auto rank = static_cast<int>(effect.attribute_level);
+            if (skill->type == GW::Constants::SkillType::Condition) {
+                auras.harms.push_back({effect.skill_id, EffectIcon::Kind::Condition, remaining, rank});
+            }
+            else if (skill->type == GW::Constants::SkillType::Hex) {
+                hexes.push_back({effect.skill_id, EffectIcon::Kind::Hex, remaining, rank});
+            }
+            else if (settings.show_boons) {
+                const bool temporary = effect.duration > 0.f && effect.duration <= TEMPORARY_SECONDS;
+                (temporary ? auras.temporary : auras.lasting).push_back({effect.skill_id, EffectIcon::KindOf(skill), remaining, rank});
             }
         }
         auras.harms.insert(auras.harms.end(), hexes.begin(), hexes.end());
@@ -442,27 +435,30 @@ namespace {
         EffectIcon::Draw(draw_list, {aura.skill_id, aura.kind, aura.remaining, 0.f, aura.count}, min, {min.x + size * 0.96f, min.y + size}, size / 20.f, false, AuraTint(aura), false);
     }
 
-    void DrawAuras(ImDrawList* draw_list, const ImVec2& origin, const float frame_height, const Auras& all_auras, const float scale)
+    // How many icons wide the three rows are, which is how much room the frame has to leave
+    size_t AuraColumns(const Auras& auras)
+    {
+        return std::min(MAX_PER_ROW, std::max({auras.temporary.size(), auras.lasting.size(), auras.harms.size()}));
+    }
+
+    float AuraWidth(const Auras& auras, const float gap, const float scale)
+    {
+        return static_cast<float>(AuraColumns(auras)) * (settings.aura_size * scale + gap);
+    }
+
+    void DrawAuraRows(ImDrawList* draw_list, const ImVec2& origin, const Auras& auras, const float gap, const float scale)
     {
         const auto size = settings.aura_size * scale;
-        const auto gap = ICON_GAP * scale;
-        const auto per_row = std::max(settings.icons_per_row, 1);
-        const auto rows = std::max(1, static_cast<int>((frame_height + gap) / (size + gap)));
-        const auto capacity = static_cast<size_t>(per_row * rows);
         const auto mouse = ImGui::GetMousePos();
-        std::vector<Aura> auras = all_auras.harms;
-        auras.insert(auras.end(), all_auras.boons.begin(), all_auras.boons.end());
-
-        for (size_t i = 0; i < auras.size() && i < capacity; i++) {
-            const auto& aura = auras[i];
-            const auto column = static_cast<float>(i % per_row);
-            const auto row = static_cast<float>(i / per_row);
-            const ImVec2 min{origin.x + column * (size + gap), origin.y + row * (size + gap)};
-            const ImVec2 max{min.x + size, min.y + size};
-
-            DrawAuraIcon(draw_list, min, size, aura);
-            if (mouse.x >= min.x && mouse.x <= max.x && mouse.y >= min.y && mouse.y <= max.y) {
-                AuraTooltip(aura);
+        const std::vector<Aura>* rows[3] = {&auras.temporary, &auras.lasting, &auras.harms};
+        for (size_t row = 0; row < 3; row++) {
+            for (size_t column = 0; column < rows[row]->size() && column < MAX_PER_ROW; column++) {
+                const auto& aura = (*rows[row])[column];
+                const ImVec2 min{origin.x + static_cast<float>(column) * (size + gap), origin.y + static_cast<float>(row) * (size + gap)};
+                DrawAuraIcon(draw_list, min, size, aura);
+                if (mouse.x >= min.x && mouse.x <= min.x + size && mouse.y >= min.y && mouse.y <= min.y + size) {
+                    AuraTooltip(aura);
+                }
             }
         }
     }
@@ -653,46 +649,6 @@ namespace {
         }
     }
 
-    void DrawGuildWars2Auras(ImDrawList* draw_list, const ImVec2& origin, const float frame_height, const Auras& auras, const float scale)
-    {
-        const auto size = settings.aura_size * scale;
-        const auto gap = 3.f * scale;
-        const auto per_row = std::max(settings.icons_per_row, 1);
-        const auto row_limit = std::max(1, static_cast<int>((frame_height + gap) / (size + gap)));
-        const auto mouse = ImGui::GetMousePos();
-        int row = 0;
-        int column = 0;
-        const auto place = [&](const std::vector<Aura>& list, const bool boon) {
-            if (list.empty()) {
-                if (boon && settings.show_boons) {
-                    row++;
-                }
-                return;
-            }
-            for (const auto& aura : list) {
-                if (column == per_row) {
-                    column = 0;
-                    row++;
-                }
-                if (row >= row_limit) {
-                    return;
-                }
-                const ImVec2 min{origin.x + static_cast<float>(column) * (size + gap), origin.y + 2.f * scale + static_cast<float>(row) * (size + gap)};
-                DrawAuraIcon(draw_list, min, size, aura);
-                if (mouse.x >= min.x && mouse.x <= min.x + size && mouse.y >= min.y && mouse.y <= min.y + size) {
-                    AuraTooltip(aura);
-                }
-                column++;
-            }
-            if (column > 0) {
-                column = 0;
-                row++;
-            }
-        };
-        place(auras.boons, true);
-        place(auras.harms, false);
-    }
-
     // Portraits are PNG cut-outs in the assets folder: assets/hero_portraits/NN.png (NN = hero id) and
     // assets/profession_portraits/NN.png for everyone else (your own character, mercenaries). The cloud textures for the
     // tile background are GW Companion's own art, in assets/ui. Without the files the tile falls back to the class emblem.
@@ -827,8 +783,8 @@ namespace {
         const bool hovered = ImGui::IsItemHovered();
         HandleInteraction(member.agent_id);
         ImGui::SameLine(0.f, 6.f * scale);
-        const auto aura_width = settings.show_debuffs ? static_cast<float>(std::max(settings.icons_per_row, 1)) * (settings.aura_size + 4.f) * scale : 0.f;
-        ImGui::Dummy({aura_width, height});
+        const auto auras = settings.show_debuffs ? CollectAuras(member.agent_id) : Auras{};
+        ImGui::Dummy({AuraWidth(auras, 3.f * scale, scale), height});
         ImGui::PopID();
 
         auto& shown = displayed_health.try_emplace(member.agent_id, agent->hp).first->second;
@@ -943,7 +899,7 @@ namespace {
         }
 
         if (settings.show_debuffs) {
-            DrawGuildWars2Auras(draw_list, {portrait_max.x + 6.f * scale, origin.y}, height, CollectAuras(member.agent_id), scale);
+            DrawAuraRows(draw_list, {portrait_max.x + 6.f * scale, origin.y + 2.f * scale}, auras, 3.f * scale, scale);
         }
     }
 
@@ -961,8 +917,8 @@ namespace {
         ImGui::InvisibleButton("##frame", {width, height});
         HandleInteraction(member.agent_id);
         ImGui::SameLine(0.f, DEBUFF_MARGIN * scale);
-        const auto debuff_width = settings.show_debuffs ? static_cast<float>(std::max(settings.icons_per_row, 1)) * (settings.aura_size + ICON_GAP) * scale : 0.f;
-        ImGui::Dummy({debuff_width, height});
+        const auto auras = settings.show_debuffs ? CollectAuras(member.agent_id) : Auras{};
+        ImGui::Dummy({AuraWidth(auras, ICON_GAP * scale, scale), height});
         ImGui::PopID();
 
         auto& shown = displayed_health.try_emplace(member.agent_id, agent->hp).first->second;
@@ -978,8 +934,7 @@ namespace {
         PaintClassic(view);
 
         if (settings.show_debuffs) {
-            const auto auras = CollectAuras(member.agent_id);
-            DrawAuras(view.draw_list, {view.max.x + DEBUFF_MARGIN * scale, origin.y}, height, auras, scale);
+            DrawAuraRows(view.draw_list, {view.max.x + DEBUFF_MARGIN * scale, origin.y}, auras, ICON_GAP * scale, scale);
         }
     }
 }
@@ -1111,9 +1066,8 @@ void UnitFrames::DrawPage()
 
     BeginCard("Buffs and debuffs", ICON_FA_MAGIC);
     Toggle("Show conditions and hexes", &settings.show_debuffs);
-    Toggle("Show enchantments, stances and other buffs", &settings.show_boons, "Buffs sit on the first row, conditions and hexes on the next.");
+    Toggle("Show enchantments, stances and other buffs", &settings.show_boons, "Three rows: buffs that run out within a minute, then buffs that last or have no timer, then conditions and hexes.");
     SliderFloat("Icon size", &settings.aura_size, 10.f, 48.f, "%.0f px");
-    SliderInt("Icons per row", &settings.icons_per_row, 1, 16);
     Toggle("Fade when about to expire", &settings.debuff_timers, "Icons with under 3 seconds left fade out and back in.");
     EndCard();
 
