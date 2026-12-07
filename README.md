@@ -9,6 +9,7 @@ runs on its own or side by side with GWToolbox++ (see [NOTICE.md](NOTICE.md) for
 - **Unit Frames**: party, heroes, henchmen and pets in separate, draggable groups, with portraits and a choice of
   classic or Guild Wars 2 style health bars.
 - **Experience Bar** with skill points earned.
+- **Action Bar**: the Guild Wars 2 bottom bar, with a health globe, your skills split to either side, energy and effects.
 - **Quest Tracker**: a compact panel for your active quest and its objectives.
 - **Damage Meter**: bars per player with per-second, percentage and compact number options, and sizes you can tune.
 - **Navigation**: place a marker (or follow your active quest) and a line leads you there on the minimap, the mission

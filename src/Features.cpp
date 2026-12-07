@@ -1,6 +1,7 @@
 #include "core/Common.h"
 
 #include "core/Feature.h"
+#include "features/ActionBar.h"
 #include "features/DamageMeter.h"
 #include "features/ExperienceBar.h"
 #include "features/ItemTools.h"
@@ -18,6 +19,7 @@ namespace {
         Registration()
         {
             Features::Add(&ExperienceBar::Instance());
+            Features::Add(&ActionBar::Instance());
             Features::Add(&QuestTracker::Instance());
             Features::Add(&UnitFrames::Instance());
             Features::Add(&DamageMeter::Instance());
