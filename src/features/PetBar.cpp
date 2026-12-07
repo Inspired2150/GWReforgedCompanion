@@ -215,9 +215,9 @@ void PetBar::Draw(IDirect3DDevice9*)
     const std::string name = pet_name ? pet_name->string() : std::string();
 
     const auto draw_list = ImGui::GetBackgroundDrawList();
-    // measured on Guild Wars 2's own panel, with a button as 1: the bar is 0.27 tall and sits 0.1 below the buttons,
-    // which almost touch (0.03 apart)
-    const auto button = std::round(40.f * scale);
+    // measured on Guild Wars 2's own panel, with a button as 1: the bar is 4.35 long and sits 0.1 below the buttons, which
+    // almost touch (0.03 apart). The bar here is about 130 long, which makes a button 30.
+    const auto button = std::round(30.f * scale);
     const auto gap = std::max(1.f, std::round(1.5f * scale));
     const auto bar_gap = std::round(4.f * scale);
     const auto bar_height = std::round(11.f * scale);
