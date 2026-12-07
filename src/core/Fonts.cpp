@@ -9,6 +9,7 @@ namespace {
     ImFont* main_font = nullptr;
     ImFont* quest_font = nullptr;
     ImFont* quest_italic_font = nullptr;
+    ImFont* quest_bold_font = nullptr;
 
     // A font that comes with Windows, or nothing
     ImFont* SystemFont(const wchar_t* file, const float size)
@@ -36,6 +37,7 @@ void Fonts::Build()
     io.Fonts->AddFontFromMemoryCompressedTTF(fontawesome5_compressed_data, static_cast<int>(fontawesome5_compressed_size), Px(Size::text) - 1.f, &icons, icon_ranges);
     quest_font = SystemFont(L"trebuc.ttf", Px(Size::text));
     quest_italic_font = SystemFont(L"trebucit.ttf", Px(Size::text));
+    quest_bold_font = SystemFont(L"trebucbd.ttf", Px(Size::text));
     io.FontDefault = main_font;
 }
 
@@ -53,6 +55,11 @@ ImFont* Fonts::Main()
 ImFont* Fonts::Quest()
 {
     return quest_font ? quest_font : main_font;
+}
+
+ImFont* Fonts::QuestBold()
+{
+    return quest_bold_font ? quest_bold_font : Quest();
 }
 
 ImFont* Fonts::QuestItalic()

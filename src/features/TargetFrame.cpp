@@ -20,6 +20,7 @@
 #include "../core/Fonts.h"
 #include "../core/GameData.h"
 #include "../core/Settings.h"
+#include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "TargetFrame.h"
@@ -29,7 +30,13 @@ namespace ValueID = GW::Packet::StoC::GenericValueID;
 namespace {
     TargetFrame::Options options;
 
-    constexpr float WIDTH = 214.f; // measured from Guild Wars 2 at 1080p
+    // measured from Guild Wars 2 at 1080p
+    constexpr float WIDTH = 252.f;
+    constexpr float BAR_TOP = 16.f;
+    constexpr float BAR_HEIGHT = 14.f;
+    constexpr float NAME_SIZE = 14.5f;
+    constexpr float LEVEL_SIZE = 12.5f;
+    constexpr float OVERHANG = 1.1f; // the painted track runs a little past the bar before it has faded out
 
     enum class Kind { Boon, Weapon, Hex, Condition };
 
@@ -250,18 +257,54 @@ namespace {
 
     // ---- drawing ----
 
-    void Text(ImDrawList* draw_list, const float size, const ImVec2& at, const ImU32 color, const char* text)
+    void Text(ImDrawList* draw_list, const float size, const ImVec2& at, const ImU32 color, const char* text, ImFont* font = nullptr)
     {
-        const auto font = Fonts::Quest();
-        for (const auto& offset : {ImVec2(-1.f, 0.f), ImVec2(1.f, 0.f), ImVec2(0.f, -1.f), ImVec2(0.f, 1.f), ImVec2(1.f, 1.f)}) {
-            draw_list->AddText(font, size, {at.x + offset.x, at.y + offset.y}, IM_COL32(0, 0, 0, 150), text);
+        font = font ? font : Fonts::Quest();
+        const ImVec2 pos{std::floor(at.x), std::floor(at.y)};
+        for (const auto& offset : {ImVec2(-1.f, 0.f), ImVec2(1.f, 0.f), ImVec2(0.f, -1.f), ImVec2(0.f, 1.f), ImVec2(1.f, 1.f), ImVec2(-1.f, -1.f), ImVec2(1.f, -1.f), ImVec2(-1.f, 1.f)}) {
+            draw_list->AddText(font, size, {pos.x + offset.x, pos.y + offset.y}, IM_COL32(16, 4, 2, 120), text);
         }
-        draw_list->AddText(font, size, at, color, text);
+        draw_list->AddText(font, size, {pos.x + 1.f, pos.y + 2.f}, IM_COL32(0, 0, 0, 130), text);
+        draw_list->AddText(font, size, pos, color, text);
     }
 
-    float TextWidth(const float size, const char* text)
+    float TextWidth(const float size, const char* text, ImFont* font = nullptr)
     {
-        return Fonts::Quest()->CalcTextSizeA(size, FLT_MAX, 0.f, text).x;
+        return (font ? font : Fonts::Quest())->CalcTextSizeA(size, FLT_MAX, 0.f, text).x;
+    }
+
+    // The health bar as Guild Wars 2 paints it: a grainy fill that stops like a brush stroke, over a track that fades out
+    void DrawBar(ImDrawList* draw_list, const ImVec2& min, const float width, const float height, const float health, const ImU32 color)
+    {
+        static IDirect3DTexture9** fill = nullptr;
+        static IDirect3DTexture9** fill_end = nullptr;
+        static IDirect3DTexture9** track = nullptr;
+        if (!fill) {
+            fill = Textures::FromAsset("gw2/target/fill.png");
+            fill_end = Textures::FromAsset("gw2/target/fill_end.png");
+            track = Textures::FromAsset("gw2/target/track.png");
+        }
+        const auto bottom = min.y + height;
+        constexpr ImU32 bed = IM_COL32(8, 6, 5, 165);
+        constexpr ImU32 clear = IM_COL32(8, 6, 5, 0);
+        draw_list->AddRectFilled(min, {min.x + width * 0.88f, bottom}, bed);
+        draw_list->AddRectFilledMultiColor({min.x + width * 0.88f, min.y}, {min.x + width * 1.04f, bottom}, bed, clear, clear, bed);
+        if (track && *track) {
+            draw_list->AddImage(*track, min, {min.x + width * OVERHANG, bottom});
+        }
+        if (health <= 0.f) {
+            return;
+        }
+        if (!(fill && *fill && fill_end && *fill_end)) {
+            draw_list->AddRectFilled(min, {min.x + width * health, bottom}, color);
+            return;
+        }
+        const auto end_width = height * 24.f / 30.f;
+        const auto solid_end = std::max(min.x, min.x + width * health - end_width * 0.6f);
+        if (solid_end > min.x) {
+            draw_list->AddImage(*fill, min, {solid_end, bottom}, {0.f, 0.f}, {(solid_end - min.x) / width, 1.f}, color);
+        }
+        draw_list->AddImage(*fill_end, {solid_end, min.y}, {solid_end + end_width, bottom}, {0.f, 0.f}, {1.f, 1.f}, color);
     }
 
     // One effect in Guild Wars 2's shapes: what helps points upwards like a pennant, what harms downwards like a shield
@@ -352,6 +395,9 @@ namespace {
             return; // wait until we have seen the screen without a target
         }
         probes_left--;
+        if (const auto window = GW::UI::GetWindowPosition(GW::UI::WindowID_TargetDisplay)) {
+            Log::Log("target probe: target display window state 0x%X p1=%.0f,%.0f p2=%.0f,%.0f", window->state, window->p1.x, window->p1.y, window->p2.x, window->p2.y);
+        }
         int lines = 0;
         for (const auto id : visible_now) {
             if (frames_without_target.contains(id) || lines >= 40) {
@@ -361,7 +407,14 @@ namespace {
             const auto top_left = frame->position.GetTopLeftOnScreen(root);
             const auto bottom_right = frame->position.GetBottomRightOnScreen(root);
             lines++;
-            Log::Log("target probe: frame %u offset=0x%X hash=%u template=%u rect=%.0f,%.0f-%.0f,%.0f", id, frame->child_offset_id, frame->relation.frame_hash_id, frame->template_type, top_left.x, top_left.y, bottom_right.x, bottom_right.y);
+            // with the frames it sits inside, since the named one is usually further up
+            std::string above;
+            auto parent = frame->relation.parent ? frame->relation.GetParent() : nullptr;
+            for (int depth = 0; parent && depth < 4; depth++) {
+                above += std::format(" <{} hash={}", parent->frame_id, parent->relation.frame_hash_id);
+                parent = parent->relation.parent ? parent->relation.GetParent() : nullptr;
+            }
+            Log::Log("target probe: frame %u offset=0x%X hash=%u template=%u rect=%.0f,%.0f-%.0f,%.0f%s", id, frame->child_offset_id, frame->relation.frame_hash_id, frame->template_type, top_left.x, top_left.y, bottom_right.x, bottom_right.y, above.c_str());
         }
         frames_without_target.clear();
     }
@@ -435,9 +488,9 @@ void TargetFrame::Draw(IDirect3DDevice9*)
         }
         std::ranges::stable_sort(effects, {}, &Shown::kind); // what helps first, then what harms
     }
-    const auto icon_width = 22.f * scale;
-    const auto icon_height = 24.f * scale;
-    const auto gap = 2.f * scale;
+    const auto icon_width = 20.f * scale;
+    const auto icon_height = 21.f * scale;
+    const auto gap = 1.5f * scale;
     const auto per_row = std::max(1, static_cast<int>((width + gap) / (icon_width + gap)));
     const auto rows = (static_cast<int>(effects.size()) + per_row - 1) / per_row;
     const auto height = 34.f * scale + (rows ? 4.f * scale + static_cast<float>(rows) * (icon_height + 3.f * scale) : 0.f);
@@ -459,60 +512,54 @@ void TargetFrame::Draw(IDirect3DDevice9*)
     }
     if (ImGui::Begin("Target Frame", nullptr, flags)) {
         const auto origin = ImGui::GetCursorScreenPos();
-        ImGui::Dummy({width, height});
+        ImGui::Dummy({width * OVERHANG, height});
         const auto draw_list = ImGui::GetWindowDrawList();
 
         const auto enemy = target->allegiance == GW::Constants::Allegiance::Enemy;
         const auto neutral = target->allegiance == GW::Constants::Allegiance::Neutral;
-        const auto name_color = enemy ? IM_COL32(236, 92, 80, 255) : neutral ? IM_COL32(236, 208, 90, 255) : IM_COL32(128, 210, 110, 255);
-        const auto fill = enemy ? IM_COL32(168, 38, 28, 255) : neutral ? IM_COL32(170, 138, 34, 255) : IM_COL32(56, 128, 44, 255);
-        const auto text = 15.f * scale;
+        const auto name_color = enemy ? IM_COL32(238, 112, 94, 255) : neutral ? IM_COL32(238, 210, 96, 255) : IM_COL32(136, 214, 118, 255);
+        const auto fill = enemy ? IM_COL32(204, 48, 34, 255) : neutral ? IM_COL32(210, 168, 40, 255) : IM_COL32(72, 166, 52, 255);
+        const auto name_size = NAME_SIZE * scale;
+        const auto level_size = LEVEL_SIZE * scale;
+        // both stand on the same line, a few pixels above the bar
+        const auto baseline = 11.7f * scale;
+        constexpr float ascent = 0.809f; // of Trebuchet's size
 
         char level[8];
         snprintf(level, sizeof(level), "%u", static_cast<unsigned>(target->level));
-        const auto level_width = TextWidth(text, level);
+        const auto level_width = TextWidth(level_size, level, Fonts::QuestBold());
         if (target_name) {
             const auto& name = target_name->string();
-            draw_list->PushClipRect(origin, {origin.x + width - level_width - 8.f * scale, origin.y + 20.f * scale}, true);
-            Text(draw_list, text, origin, name_color, name.c_str());
+            draw_list->PushClipRect({origin.x - 2.f, origin.y - 2.f}, {origin.x + width - level_width - 8.f * scale, origin.y + 20.f * scale}, true);
+            Text(draw_list, name_size, {origin.x, origin.y + baseline - ascent * name_size}, name_color, name.c_str());
             draw_list->PopClipRect();
         }
-        Text(draw_list, text, {origin.x + width - level_width, origin.y}, IM_COL32_WHITE, level);
+        Text(draw_list, level_size, {origin.x + width - level_width, origin.y + baseline - ascent * level_size}, IM_COL32_WHITE, level, Fonts::QuestBold());
 
-        const ImVec2 bar_min{origin.x, origin.y + std::floor(18.f * scale)};
-        const ImVec2 bar_max{origin.x + width, origin.y + std::floor(32.f * scale)};
+        const ImVec2 bar_min{origin.x, origin.y + std::floor(BAR_TOP * scale)};
+        const auto bar_height = std::floor(BAR_HEIGHT * scale);
         const auto health = std::clamp(target->hp, 0.f, 1.f);
-        draw_list->AddRectFilled(bar_min, bar_max, IM_COL32(8, 6, 5, 185));
-        const auto fill_end = bar_min.x + width * health;
-        if (health > 0.f) {
-            draw_list->AddRectFilled(bar_min, {fill_end, bar_max.y}, fill);
-            const auto middle = (bar_min.y + bar_max.y) / 2.f;
-            draw_list->AddRectFilledMultiColor(bar_min, {fill_end, middle}, IM_COL32(255, 255, 255, 34), IM_COL32(255, 255, 255, 34), IM_COL32(255, 255, 255, 4), IM_COL32(255, 255, 255, 4));
-        }
-        draw_list->AddRect({bar_min.x - 1.f, bar_min.y - 1.f}, {bar_max.x + 1.f, bar_max.y + 1.f}, IM_COL32(0, 0, 0, 190));
+        DrawBar(draw_list, bar_min, width, bar_height, health, fill);
 
-        // the share left, at the end of the fill the way Guild Wars 2 has it; the health itself on the left when known
-        const auto lettering = 13.5f * scale;
-        const auto text_y = bar_min.y + (bar_max.y - bar_min.y - lettering) / 2.f;
+        // the share left sits in the middle of the bar, the health itself on the left if asked for and known
+        const auto lettering = NAME_SIZE * scale;
+        const auto text_y = bar_min.y + (bar_height - lettering) / 2.f;
         char percent[8];
         snprintf(percent, sizeof(percent), "%.0f%%", std::ceil(health * 100.f));
-        const auto percent_width = TextWidth(lettering, percent);
-        const auto percent_x = std::max(fill_end - percent_width - 8.f * scale, bar_min.x + 5.f * scale);
-        Text(draw_list, lettering, {percent_x, text_y}, IM_COL32(255, 226, 218, 255), percent);
-        if (options.show_health_number) {
+        const auto percent_x = bar_min.x + (width - TextWidth(lettering, percent)) / 2.f;
+        Text(draw_list, lettering, {percent_x, text_y}, IM_COL32(244, 212, 204, 255), percent);
+        if (options.show_health_points) {
             if (const auto max_hp = GameData::MaxHp(target)) {
                 char points[16];
                 snprintf(points, sizeof(points), "%.0f", std::ceil(health * static_cast<float>(max_hp)));
-                if (percent_x > bar_min.x + TextWidth(lettering, points) + 14.f * scale) {
-                    Text(draw_list, lettering, {bar_min.x + 5.f * scale, text_y}, IM_COL32(240, 232, 225, 210), points);
-                }
+                Text(draw_list, lettering, {bar_min.x + 5.f * scale, text_y}, IM_COL32(244, 212, 204, 230), points);
             }
         }
 
         for (size_t i = 0; i < effects.size(); i++) {
             const auto column = static_cast<float>(static_cast<int>(i) % per_row);
             const auto row = static_cast<float>(static_cast<int>(i) / per_row);
-            const ImVec2 min{origin.x + column * (icon_width + gap), origin.y + 38.f * scale + row * (icon_height + 3.f * scale)};
+            const ImVec2 min{origin.x + column * (icon_width + gap), origin.y + 35.f * scale + row * (icon_height + 3.f * scale)};
             const ImVec2 max{min.x + icon_width, min.y + icon_height};
             DrawEffect(draw_list, effects[i], min, max, scale);
             if (ImGui::IsMouseHoveringRect(min, max, false)) {
@@ -544,7 +591,7 @@ void TargetFrame::DrawPage()
         Toggle("Lock position", &options.lock_move, "Drag the frame to move it.");
     }
     SliderFloat("Size", &options.size, 0.7f, 2.f, "%.2f");
-    Toggle("Health in numbers", &options.show_health_number, "Only where the game lets the companion know a maximum.");
+    Toggle("Health in numbers", &options.show_health_points, "Only where the game lets the companion know a maximum.");
     EndCard();
 
     BeginCard("Effects", ICON_FA_MAGIC);
