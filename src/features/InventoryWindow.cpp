@@ -523,6 +523,51 @@ namespace {
         }
     }
 
+    bool IsOffhand(const GW::Item* item)
+    {
+        return item->type == GW::Constants::ItemType::Offhand || item->type == GW::Constants::ItemType::Shield;
+    }
+
+    // Two-handed: a bow, hammer, scythe or staff leaves no hand for a shield or focus
+    bool IsTwoHanded(const GW::Item* item)
+    {
+        using GW::Constants::ItemType;
+        return item->type == ItemType::Bow || item->type == ItemType::Hammer || item->type == ItemType::Scythe || item->type == ItemType::Staff;
+    }
+
+    std::string toast;
+    ULONGLONG toast_until = 0;
+
+    void Toast(const std::string& text)
+    {
+        toast = text;
+        toast_until = GetTickCount64() + 3500;
+    }
+
+    // Why an item may not go into a weapon set, as the game itself would refuse it; empty when it may. `place` is 0 for
+    // the weapon place, 1 for the offhand place and -1 when the item takes whichever fits.
+    std::string WeaponSetProblem(const GW::Inventory* inventory, const int set, const GW::Item* item, const int place)
+    {
+        if (!inventory || set < 0 || set > 3) {
+            return {};
+        }
+        if (place == 1 && !IsOffhand(item)) {
+            return "Only a shield or a focus goes in the offhand place.";
+        }
+        if (place == 0 && IsOffhand(item)) {
+            return "A shield or a focus goes in the offhand place.";
+        }
+        const auto weapon = inventory->weapon_sets[set].weapon;
+        const auto offhand = inventory->weapon_sets[set].offhand;
+        if (IsOffhand(item) && weapon && IsTwoHanded(weapon)) {
+            return "That set holds a two-handed weapon, which takes both hands.";
+        }
+        if (IsTwoHanded(item) && offhand) {
+            return "A two-handed weapon takes both hands: take the offhand out of that set first.";
+        }
+        return {};
+    }
+
     void EquipLater(const uint32_t item_id, const uint32_t agent_id, const ULONGLONG milliseconds)
     {
         Later(milliseconds, [item_id, agent_id] {
@@ -533,7 +578,7 @@ namespace {
     }
 
     // Called once a frame, after the slots have been drawn: starts, carries and ends a drag
-    void FinishDrag(const uint32_t agent_id, GW::Inventory* player_inventory, const uint32_t active_set)
+    void FinishDrag(const uint32_t agent_id, GW::Inventory* player_inventory, GW::Inventory* worn_inventory, const uint32_t active_set)
     {
         const auto mouse = ImGui::GetMousePos();
         if (drag.pending && !drag.active && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
@@ -615,7 +660,14 @@ namespace {
                 }
                 break;
             case Spot::WeaponSet:
-                if (!from_worn && IsWeaponOrOffhand(item)) {
+                if (!from_worn && !IsWeaponOrOffhand(item)) {
+                    Toast("That is not a weapon, a shield or a focus.");
+                }
+                else if (!from_worn) {
+                    if (const auto problem = WeaponSetProblem(worn_inventory, to.a, item, to.b); !problem.empty()) {
+                        Toast(problem);
+                        break;
+                    }
                     // the game equips into the set in hand, so that set is taken first
                     if (static_cast<uint32_t>(to.a) != active_set) {
                         ActivateWeaponSet(to.a);
@@ -796,6 +848,12 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             const auto result = Slot(draw_list, view, -290.f + static_cast<float>(slot % 5) * 48.f, 44.f + static_cast<float>(slot / 5) * 48.f, 46.f, item, false, nullptr, Spot{Spot::BagSlot, std::clamp(selected_bag, 0, 4), slot});
             if (item && result.double_clicked) {
                 drag = {};
+                if (IsWeaponOrOffhand(item)) {
+                    if (const auto problem = WeaponSetProblem(inventory, static_cast<int>(inventory->active_weapon_set), item, -1); !problem.empty()) {
+                        Toast(problem);
+                        continue;
+                    }
+                }
                 UseOrEquip(item->item_id, agent_id);
             }
         }
@@ -840,6 +898,16 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         if (!active && ((weapon.clicked && !inventory->weapon_sets[set].weapon) || (offhand.clicked && !inventory->weapon_sets[set].offhand))) {
             ActivateWeaponSet(set);
         }
+    }
+
+    if (GetTickCount64() < toast_until) {
+        const auto size = 12.f * u;
+        const auto at = view.At(4.f, 468.f);
+        const auto width = std::min(TextWidth(font, size, toast.c_str()), 226.f * u);
+        draw_list->AddRectFilled({at.x - 4.f, at.y - 2.f}, {at.x + width + 4.f, at.y + size + 4.f}, IM_COL32(60, 20, 16, 235));
+        draw_list->PushClipRect({at.x - 4.f, at.y - 2.f}, {at.x + 228.f * u, at.y + size + 6.f}, true);
+        draw_list->AddText(font, size, at, IM_COL32(255, 196, 160, 255), toast.c_str());
+        draw_list->PopClipRect();
     }
 
     // ---- gold, and the identify button, which is the game's own ----
@@ -899,7 +967,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         Shadow(draw_list, font, 13.f * u, view.At(250.f, y), CREAM, energy);
     }
 
-    FinishDrag(agent_id, player_inventory, inventory->active_weapon_set);
+    FinishDrag(agent_id, player_inventory, inventory, inventory->active_weapon_set);
 }
 
 void InventoryWindow::DrawPage()
