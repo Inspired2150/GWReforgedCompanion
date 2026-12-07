@@ -636,21 +636,10 @@ namespace {
             float XTL, XTR, XBL, XBR, YB, YT;
         };
         std::vector<Trapezoid> trapezoids;
-        // only what you can get to, once that has been worked out
-        if (const auto grid = MapGrid::Current(); grid && grid->map_id == map_id && grid->mesh) {
-            for (size_t i = 0; i < grid->mesh->trapezoids.size(); i++) {
-                if (grid->reachable[i]) {
-                    const auto& t = grid->mesh->trapezoids[i];
-                    trapezoids.push_back({t.xtl, t.xtr, t.xbl, t.xbr, t.yb, t.yt});
-                }
-            }
-        }
-        else {
-            for (const auto& plane : *pathing) {
-                for (uint32_t i = 0; i < plane.trapezoid_count; i++) {
-                    const auto& t = plane.trapezoids[i];
-                    trapezoids.push_back({t.XTL, t.XTR, t.XBL, t.XBR, t.YB, t.YT});
-                }
+        for (const auto& plane : *pathing) {
+            for (uint32_t i = 0; i < plane.trapezoid_count; i++) {
+                const auto& t = plane.trapezoids[i];
+                trapezoids.push_back({t.XTL, t.XTR, t.XBL, t.XBR, t.YB, t.YT});
             }
         }
         if (trapezoids.empty()) {

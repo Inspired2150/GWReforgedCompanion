@@ -33,7 +33,8 @@ namespace {
         return all;
     }
 
-    std::shared_ptr<MapGrid::Grid> Build(const std::vector<MapGrid::Trapezoid>& all)
+    // all of the ground; where `reached` is given, what is not in it is marked as cut off
+    std::shared_ptr<MapGrid::Grid> Build(const std::vector<MapGrid::Trapezoid>& all, const std::vector<MapGrid::Trapezoid>* reached = nullptr)
     {
         float min_x = FLT_MAX, min_y = FLT_MAX, max_x = -FLT_MAX, max_y = -FLT_MAX;
         const size_t trapezoids = all.size();
@@ -56,8 +57,9 @@ namespace {
         grid->walkable.assign(static_cast<size_t>(grid->width) * grid->height, 0);
 
         const auto cell = grid->cell;
-        {
-            for (const auto& t : all) {
+        for (int pass = 0; pass < (reached ? 2 : 1); pass++) {
+            const auto value = static_cast<uint8_t>(reached && pass == 0 ? 2 : 1);
+            for (const auto& t : pass == 0 ? all : *reached) {
                 const auto height = t.YT - t.YB;
                 const auto first_row = std::clamp(static_cast<int>(std::floor((t.YB - min_y) / cell)), 0, grid->height - 1);
                 const auto last_row = std::clamp(static_cast<int>(std::floor((t.YT - min_y) / cell)), 0, grid->height - 1);
@@ -77,7 +79,7 @@ namespace {
                     const auto last_column = std::clamp(static_cast<int>(std::floor((std::max(r0, r1) - min_x) / cell)), 0, grid->width - 1);
                     auto* line = grid->walkable.data() + static_cast<size_t>(row) * grid->width;
                     for (int column = first_column; column <= last_column; column++) {
-                        line[column] = 1;
+                        line[column] = value;
                     }
                 }
             }
@@ -337,14 +339,15 @@ void MapGrid::Update()
     const auto start = NavMesh::Locate(*mesh, {player->pos.x, player->pos.y}, static_cast<int>(player->pos.zplane));
     auto reachable = NavMesh::Reachable(*mesh, start, closed);
 
-    std::vector<Trapezoid> shown;
+    std::vector<Trapezoid> every, shown;
     for (size_t i = 0; i < mesh->trapezoids.size(); i++) {
+        const auto& t = mesh->trapezoids[i];
+        every.push_back({t.xtl, t.xtr, t.yt, t.xbl, t.xbr, t.yb});
         if (reachable[i]) {
-            const auto& t = mesh->trapezoids[i];
-            shown.push_back({t.xtl, t.xtr, t.yt, t.xbl, t.xbr, t.yb});
+            shown.push_back(every.back());
         }
     }
-    auto grid = Build(shown);
+    auto grid = Build(every, &shown);
     if (!grid) {
         return;
     }
@@ -361,7 +364,8 @@ void MapGrid::Update()
     built_for = map_id;
     next_check = GetTickCount64() + 5000;
     version++;
-    Log::Log("map grid built for map %u: %zu of %zu pieces reachable", static_cast<unsigned>(map_id), shown.size(), total);
+    const auto shut = std::ranges::count(Current()->closed, uint8_t{1});
+    Log::Log("map grid built for map %u: %zu of %zu pieces reachable, %zu planes shut", static_cast<unsigned>(map_id), shown.size(), total, static_cast<size_t>(shut));
 }
 
 std::shared_ptr<const MapGrid::Grid> MapGrid::Current()
@@ -377,6 +381,12 @@ std::shared_ptr<MapGrid::Grid> MapGrid::BuildForMap(const GW::Constants::MapID m
         grid->map_id = map_id;
     }
     return grid;
+}
+
+size_t MapGrid::FileTrapezoidCount(const uint32_t file_id)
+{
+    std::vector<Trapezoid> all;
+    return file_id && ReadTrapezoids(file_id, all) ? all.size() : 0;
 }
 
 uint32_t MapGrid::Version()

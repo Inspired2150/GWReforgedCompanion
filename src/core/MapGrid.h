@@ -15,10 +15,10 @@ namespace MapGrid {
         float cell = 0.f;
         int width = 0;
         int height = 0;
-        std::vector<uint8_t> walkable; // width * height, row 0 is the lowest y
+        std::vector<uint8_t> walkable; // width * height, row 0 is the lowest y; 2 is ground you cannot get to from here
 
-        // For the map you are on: how its pieces connect, which planes are shut, and which pieces you can get to. Only
-        // those are in the cells above, so what is cut off shows as not walkable.
+        // For the map you are on: how its pieces connect, which planes are shut, and which pieces you can get to. Cells
+        // with only cut-off ground are marked 2, so that the maps can show it fainter.
         std::shared_ptr<const NavMesh::Mesh> mesh;
         std::vector<uint8_t> closed;
         std::vector<uint8_t> reachable;
@@ -46,6 +46,9 @@ namespace MapGrid {
     // The grid of any map, read from the game archive by its file id (see WorldMap::FileId). The first call starts the
     // read on a background thread and returns Pending; ask again until it is Ready or Failed.
     LoadState ForMap(GW::Constants::MapID map_id, uint32_t file_id, std::shared_ptr<const Grid>& grid);
+
+    // How many walkable pieces the map in an archive file has; 0 if it is not a map. Reads the archive.
+    size_t FileTrapezoidCount(uint32_t file_id);
 
     // Increases whenever a new grid is built, so callers can tell their cached results are stale.
     uint32_t Version();

@@ -18,6 +18,7 @@
 
 #include "Feature.h"
 #include "GameDat.h"
+#include "MapFiles.h"
 #include "GameData.h"
 #include "QuestGuard.h"
 #include "Fonts.h"
@@ -236,6 +237,7 @@ namespace {
             GameData::Init();
             QuestGuard::Init();
             WindowKeeper::Init();
+            MapFiles::Init();
             Settings::Load();
             last_save = clock();
         }
@@ -263,6 +265,7 @@ namespace {
         GameDat::Shutdown();
         GameData::Shutdown();
         QuestGuard::Shutdown();
+        MapFiles::Shutdown();
         Textures::Shutdown();
         state = State::Terminated;
     }

@@ -546,7 +546,7 @@ void Minimap::UpdateTerrain()
     terrain_grid = grid;
     std::vector<uint32_t> pixels(grid->walkable.size());
     for (size_t i = 0; i < pixels.size(); i++) {
-        pixels[i] = grid->walkable[i] ? 0xFFFFFFFFu : 0x00000000u;
+        pixels[i] = grid->walkable[i] == 2 ? 0x66FFFFFFu : grid->walkable[i] ? 0xFFFFFFFFu : 0x00000000u;
     }
     if (!terrain_texture) {
         terrain_texture = Textures::NewSlot();

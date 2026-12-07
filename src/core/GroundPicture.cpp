@@ -2,10 +2,10 @@
 
 #include "GameDat.h"
 #include "GroundPicture.h"
+#include "MapFiles.h"
 #include "TerrainBake.h"
 #include "Textures.h"
 #include "Worker.h"
-#include "WorldMap.h"
 
 namespace {
     struct Built {
@@ -36,8 +36,11 @@ namespace {
                 const auto column = (image.min_x + (static_cast<float>(x) + 0.5f) * step_x - grid.min_x) / grid.cell - 0.5f;
                 const auto column0 = static_cast<int>(std::floor(column));
                 const auto tx = column - static_cast<float>(column0);
-                const auto cover = (grid.Walkable(column0, row0) ? (1.f - tx) * (1.f - ty) : 0.f) + (grid.Walkable(column0 + 1, row0) ? tx * (1.f - ty) : 0.f) +
-                                   (grid.Walkable(column0, row0 + 1) ? (1.f - tx) * ty : 0.f) + (grid.Walkable(column0 + 1, row0 + 1) ? tx * ty : 0.f);
+                const auto share = [&grid](const int x, const int y) {
+                    // ground you cannot get to from here comes out fainter
+                    return !grid.Walkable(x, y) ? 0.f : grid.walkable[static_cast<size_t>(y) * grid.width + x] == 2 ? 0.4f : 1.f;
+                };
+                const auto cover = share(column0, row0) * (1.f - tx) * (1.f - ty) + share(column0 + 1, row0) * tx * (1.f - ty) + share(column0, row0 + 1) * (1.f - tx) * ty + share(column0 + 1, row0 + 1) * tx * ty;
                 const auto index = static_cast<size_t>(y) * image.width + x;
                 out[index] = (image.pixels[index] & 0x00FFFFFFu) | (static_cast<uint32_t>(std::clamp(cover, 0.f, 1.f) * 255.f) << 24);
             }
@@ -66,19 +69,17 @@ namespace {
 
     void Request(const std::shared_ptr<const MapGrid::Grid>& grid)
     {
-        const auto file_id = WorldMap::FileId(grid->map_id);
-        if (!file_id) {
-            return; // a map we do not know the file of
-        }
         wanted = grid;
+        const auto candidates = MapFiles::Candidates(grid->map_id);
         if (!whole) {
             whole = Textures::NewSlot();
             walkable = Textures::NewSlot();
         }
-        Worker::Enqueue([grid, file_id, all = whole, cut_slot = walkable] {
+        Worker::Enqueue([grid, candidates, all = whole, cut_slot = walkable] {
+            const auto file_id = grid->mesh ? MapFiles::Resolve(grid->map_id, candidates, grid->mesh->trapezoids.size()) : (candidates.empty() ? 0 : candidates.front());
             std::vector<uint8_t> file;
             TerrainBake::Image image;
-            if (!GameDat::ReadFile(file_id, file, 1) || !TerrainBake::Bake(file.data(), file.size(), GameDat::ReadImage, image)) {
+            if (!file_id || !GameDat::ReadFile(file_id, file, 1) || !TerrainBake::Bake(file.data(), file.size(), GameDat::ReadImage, image)) {
                 Log::Log("no ground picture for map %u (file %u)", static_cast<unsigned>(grid->map_id), file_id);
                 return;
             }
