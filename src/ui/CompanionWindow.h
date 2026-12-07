@@ -18,6 +18,8 @@ public:
     struct Options {
         bool open = true;
         bool show_button = true;
+        float button_size = 48.f; // px on a 1080p screen
+        bool lock_button = false;
         float ui_scale = 1.15f;
     };
 

@@ -37,7 +37,7 @@ does not automate gameplay, but it is not endorsed by ArenaNet and you are respo
 
 ### Art
 
-The Guild Wars 2 style bars, map icons and quest tracker icons come with the project, in `assets/gw2/`. They are ArenaNet's art; see
+The Guild Wars 2 style bars, map icons, quest tracker icons and the compass button come with the project, in `assets/gw2/`. They are ArenaNet's art; see
 [NOTICE.md](NOTICE.md).
 
 The interface works without any other game art. Portraits and profession icons show up when the files are present

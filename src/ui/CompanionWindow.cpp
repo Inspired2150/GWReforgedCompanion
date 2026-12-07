@@ -4,6 +4,7 @@
 #include "../core/Host.h"
 #include "../core/Paths.h"
 #include "../core/Settings.h"
+#include "../core/Textures.h"
 #include "CompanionWindow.h"
 #include "GwUi.h"
 
@@ -81,7 +82,11 @@ namespace {
         Stat("Version", GW_COMPANION_VERSION);
         Stat("Settings folder", "Documents\\GWReforgedCompanion");
         SliderFloat("Interface size", &settings.ui_scale, 0.8f, 1.8f, "%.2f", "How big text and panels are drawn, for the whole of GW Companion.");
-        Toggle("Show the floating button", &settings.show_button, "The small compass on the screen that opens this window. Bring it back from the launcher if you hide it.");
+        Toggle("Show the floating button", &settings.show_button, "The compass on the screen that opens this window. Bring it back from the launcher if you hide it.");
+        if (settings.show_button) {
+            SliderFloat("Button size", &settings.button_size, 28.f, 96.f, "%.0f px");
+            Toggle("Lock the button", &settings.lock_button, "Otherwise drag it wherever you like.");
+        }
         if (Button(ICON_FA_FOLDER_OPEN "  Open the settings folder")) {
             ShellExecuteW(nullptr, L"open", Paths::Data().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         }
@@ -149,31 +154,69 @@ void CompanionWindow::Draw(IDirect3DDevice9*)
 
 void CompanionWindow::DrawButton()
 {
+    // Guild Wars 2's compass rose, floating on its own: it swells and glows under the mouse, and can be dragged anywhere
+    static IDirect3DTexture9** emblem = nullptr;
+    static float lift = 0.f; // 0 at rest, 1 with the mouse on it
+    if (!emblem) {
+        emblem = Textures::FromAsset("gw2/companion.png");
+    }
     const auto display = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos({display.x - 64.f, display.y * 0.5f}, ImGuiCond_FirstUseEver);
+    const auto size = std::floor(std::clamp(settings.button_size, 28.f, 96.f) * display.y / 1080.f);
+    const auto room = std::floor(size * 1.5f); // space for the glow around it
+    ImGui::SetNextWindowPos({display.x - room - 12.f, display.y * 0.5f}, ImGuiCond_FirstUseEver);
     GwUi::PushTheme();
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {6.f, 6.f});
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 22.f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.f);
-    constexpr auto flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoCollapse;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, {1.f, 1.f});
+    constexpr auto flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
+                           ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove;
     if (ImGui::Begin("GW Companion##button", nullptr, flags)) {
         const auto draw_list = ImGui::GetWindowDrawList();
         const auto start = ImGui::GetCursorScreenPos();
-        constexpr float size = 34.f;
+        const ImVec2 centre{start.x + room / 2.f, start.y + room / 2.f};
+        ImGui::Dummy({room, room});
+        ImGui::SetCursorScreenPos({centre.x - size / 2.f, centre.y - size / 2.f});
         ImGui::InvisibleButton("##open", {size, size});
         const bool hovered = ImGui::IsItemHovered();
-        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && hovered && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 16.f) {
+        const bool held = ImGui::IsItemActive();
+        const bool dragged = ImGui::GetIO().MouseDragMaxDistanceSqr[0] >= 16.f;
+        if (held && dragged && !settings.lock_button) {
+            const auto delta = ImGui::GetIO().MouseDelta;
+            const auto window = ImGui::GetWindowPos();
+            ImGui::SetWindowPos({window.x + delta.x, window.y + delta.y});
+        }
+        if (hovered && !dragged && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
             settings.open = !settings.open;
         }
-        const ImVec2 centre{start.x + size / 2.f, start.y + size / 2.f};
-        draw_list->AddCircleFilled(centre, size / 2.f, settings.open ? IM_COL32(96, 78, 42, 255) : (hovered ? IM_COL32(60, 50, 32, 255) : IM_COL32(30, 27, 24, 255)));
-        draw_list->AddCircle(centre, size / 2.f, hovered || settings.open ? GwUi::kGold : GwUi::kGoldDim, 0, 1.6f);
-        const auto glyph = ImGui::CalcTextSize(ICON_FA_COMPASS);
-        draw_list->AddText({centre.x - glyph.x / 2.f, centre.y - glyph.y / 2.f}, hovered || settings.open ? GwUi::kGold : GwUi::kCream, ICON_FA_COMPASS);
-        if (hovered) {
-            ImGui::SetTooltip("GW Companion");
+        lift += ((hovered || held ? 1.f : 0.f) - lift) * std::min(1.f, ImGui::GetIO().DeltaTime * 14.f);
+
+        // a warm glow while pointed at, and a fainter one while the window is open
+        const auto glow = std::max(lift, settings.open ? 0.7f : 0.f);
+        if (glow > 0.01f) {
+            for (int ring = 0; ring < 7; ring++) {
+                draw_list->AddCircleFilled(centre, size * (0.34f + 0.055f * static_cast<float>(ring)), IM_COL32(255, 196, 92, static_cast<int>(17.f * glow)), 48);
+            }
         }
-        if (ImGui::BeginPopupContextWindow("##buttonmenu")) {
+        const auto half = size / 2.f * (1.f + 0.12f * lift - (held && !dragged ? 0.07f : 0.f));
+        const ImVec2 min{centre.x - half, centre.y - half};
+        const ImVec2 max{centre.x + half, centre.y + half};
+        if (emblem && *emblem) {
+            const auto drop = size * 0.05f;
+            draw_list->AddImage(*emblem, {min.x + drop, min.y + drop * 1.5f}, {max.x + drop, max.y + drop * 1.5f}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(0, 0, 0, 140));
+            const auto light = static_cast<int>(222.f + 33.f * glow);
+            draw_list->AddImage(*emblem, min, max, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(light, light, light, 255));
+        }
+        else {
+            draw_list->AddCircleFilled(centre, half * 0.75f, IM_COL32(30, 27, 24, 255));
+            draw_list->AddCircle(centre, half * 0.75f, hovered || settings.open ? GwUi::kGold : GwUi::kGoldDim, 0, 1.6f);
+            const auto glyph = ImGui::CalcTextSize(ICON_FA_COMPASS);
+            draw_list->AddText({centre.x - glyph.x / 2.f, centre.y - glyph.y / 2.f}, hovered || settings.open ? GwUi::kGold : GwUi::kCream, ICON_FA_COMPASS);
+        }
+        if (hovered && !held) {
+            ImGui::SetTooltip(settings.lock_button ? "GW Companion" : "GW Companion\nDrag to move");
+        }
+        if (ImGui::BeginPopupContextItem("##buttonmenu")) {
+            ImGui::MenuItem("Lock the button", nullptr, &settings.lock_button);
             if (ImGui::MenuItem("Hide this button")) {
                 settings.show_button = false;
             }
