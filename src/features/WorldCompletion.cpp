@@ -223,58 +223,80 @@ namespace {
         draw_list->AddText(font, size, pos, color, text);
     }
 
-    // One panel: a heading with a medal, a progress bar, and the five rows. Returns its height.
-    float DrawPanel(ImDrawList* draw_list, const ImVec2& min, const float scale, const char* title, const char* medal_asset, const Counts& counts, const char* where)
+    // One panel, laid out as in Guild Wars 2's: a heading, a flat progress bar with the medal over its end, and five rows
+    // of an icon and a number. Measured on the original, in units `u` of its pixels. Returns the panel's height.
+    float DrawPanel(ImDrawList* draw_list, const ImVec2& min, const float u, const char* title, const char* medal_asset, const Counts& counts, const char* where)
     {
-        const auto width = std::round(212.f * scale);
-        const auto pad = std::round(11.f * scale);
-        const auto title_size = 15.f * scale;
-        const auto text_size = 13.5f * scale;
-        const auto row = std::round(25.f * scale);
-        const auto bar_height = std::round(15.f * scale);
-        const auto height = pad + std::round(24.f * scale) + bar_height + std::round(9.f * scale) + row * static_cast<float>(CategoryCount) + std::round(4.f * scale);
+        static IDirect3DTexture9** backdrop = nullptr;
+        if (!backdrop) {
+            backdrop = Textures::FromAsset("gw2/completion/backdrop.png");
+        }
+        const auto width = std::round(158.f * u);
+        const auto height = std::round(158.f * u);
         const ImVec2 max{min.x + width, min.y + height};
         const auto font = Fonts::Quest();
-        const auto bold = Fonts::QuestBold();
 
-        draw_list->AddRectFilled(min, max, IM_COL32(12, 11, 10, 214));
-        GwUi::HudFrame(draw_list, min, max, scale);
-
-        Text(draw_list, bold, title_size, {min.x + pad, min.y + pad - 1.f * scale}, IM_COL32(238, 214, 150, 255), title);
-        if (const auto medal = Textures::FromAsset(medal_asset); medal && *medal) {
-            const auto size = std::round(30.f * scale);
-            draw_list->AddImage(*medal, {max.x - pad - size, min.y + pad - 5.f * scale}, {max.x - pad, min.y + pad - 5.f * scale + size});
+        // dark painted slate with a ragged edge; the map still shows through a little
+        if (backdrop && *backdrop) {
+            const auto bleed = std::round(5.f * u);
+            draw_list->AddImage(*backdrop, {min.x - bleed, min.y - bleed}, {max.x + bleed, max.y + bleed}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 222));
+        }
+        else {
+            draw_list->AddRectFilled(min, max, IM_COL32(24, 32, 38, 220));
         }
 
-        // overall progress
+        const auto left = min.x + std::round(19.f * u);
+        const auto title_size = 9.2f * u;
+        Text(draw_list, font, title_size, {left, min.y + std::round(18.f * u)}, IM_COL32(232, 218, 178, 255), title);
+
+        // the bar: dark, with an orange fill that ends in a pale tip, and a pale tick at the start when it is empty
+        const auto bar_width = std::round(102.f * u);
+        const auto bar_height = std::round(18.f * u);
+        const ImVec2 bar_min{left, min.y + std::round(31.f * u)};
+        const ImVec2 bar_max{bar_min.x + bar_width, bar_min.y + bar_height};
+        draw_list->AddRectFilled(bar_min, bar_max, IM_COL32(24, 30, 36, 238));
         const auto fraction = std::clamp(counts.Fraction(), 0.f, 1.f);
-        const ImVec2 bar_min{min.x + pad, min.y + pad + std::round(24.f * scale)};
-        const ImVec2 bar_max{max.x - pad, bar_min.y + bar_height};
-        draw_list->AddRectFilled(bar_min, bar_max, IM_COL32(8, 7, 6, 230));
+        const auto fill = std::max(std::round(2.f * u), bar_width * fraction);
+        const ImU32 start = IM_COL32(230, 144, 24, 255);
+        const ImU32 tip = IM_COL32(252, 218, 156, 255);
         if (fraction > 0.f) {
-            const ImVec2 fill_max{bar_min.x + (bar_max.x - bar_min.x) * fraction, bar_max.y};
-            draw_list->AddRectFilledMultiColor(bar_min, fill_max, IM_COL32(236, 168, 52, 255), IM_COL32(236, 168, 52, 255), IM_COL32(176, 104, 22, 255), IM_COL32(176, 104, 22, 255));
+            draw_list->AddRectFilledMultiColor(bar_min, {bar_min.x + fill, bar_max.y}, start, tip, tip, start);
         }
-        draw_list->AddRect(bar_min, bar_max, IM_COL32(200, 190, 168, 140));
+        else {
+            draw_list->AddRectFilled(bar_min, {bar_min.x + fill, bar_max.y}, IM_COL32(236, 226, 200, 255));
+        }
+        draw_list->AddRect(bar_min, bar_max, IM_COL32(8, 10, 12, 255));
         char percent[16];
         snprintf(percent, sizeof(percent), "%.0f%%", std::floor(fraction * 100.f));
-        const auto percent_width = font->CalcTextSizeA(text_size, FLT_MAX, 0.f, percent).x;
-        Text(draw_list, font, text_size * 0.92f, {bar_min.x + (bar_max.x - bar_min.x - percent_width) / 2.f, bar_min.y + (bar_height - text_size * 0.92f) / 2.f - 1.f * scale}, IM_COL32(244, 236, 222, 255), percent);
+        const auto percent_size = 7.2f * u;
+        const auto percent_width = font->CalcTextSizeA(percent_size, FLT_MAX, 0.f, percent).x;
+        Text(draw_list, font, percent_size, {bar_min.x + (bar_width - percent_width) / 2.f, bar_min.y + (bar_height - percent_size) / 2.f - 0.5f * u}, IM_COL32(240, 236, 226, 255), percent);
+
+        // the medal sits over the end of the bar and reaches above it
+        if (medal_asset) {
+            if (const auto medal = Textures::FromAsset(medal_asset); medal && *medal) {
+                const auto size = std::round(42.f * u);
+                const ImVec2 at{min.x + std::round(100.f * u), min.y + std::round(15.f * u)};
+                draw_list->AddImage(*medal, at, {at.x + size, at.y + size});
+            }
+        }
 
         // the rows
+        const auto row = std::round(19.f * u);
+        const auto first = min.y + std::round(50.f * u);
         for (size_t i = 0; i < CategoryCount; i++) {
-            const ImVec2 row_min{min.x + pad, bar_max.y + std::round(9.f * scale) + row * static_cast<float>(i)};
-            const ImVec2 row_max{max.x - pad, row_min.y + row};
-            const auto icon_size = std::round(20.f * scale);
+            const ImVec2 row_min{left - std::round(4.f * u), first + row * static_cast<float>(i)};
+            const ImVec2 row_max{max.x - std::round(10.f * u), row_min.y + row};
+            const auto icon_size = std::round(16.f * u);
             if (const auto icon = Textures::FromAsset(descriptions[i].asset); icon && *icon) {
-                draw_list->AddImage(*icon, {row_min.x + 1.f, row_min.y + (row - icon_size) / 2.f}, {row_min.x + 1.f + icon_size, row_min.y + (row - icon_size) / 2.f + icon_size});
+                const ImVec2 at{left, row_min.y + (row - icon_size) / 2.f};
+                draw_list->AddImage(*icon, at, {at.x + icon_size, at.y + icon_size});
             }
             const bool finished = counts.total[i] > 0 && counts.done[i] >= counts.total[i];
             char numbers[32];
             snprintf(numbers, sizeof(numbers), "%u/%u", counts.done[i], counts.total[i]);
-            Text(draw_list, font, text_size, {row_min.x + icon_size + std::round(9.f * scale), row_min.y + (row - text_size) / 2.f - 1.f * scale}, finished ? IM_COL32(246, 212, 110, 255) : IM_COL32(236, 227, 208, 255), numbers);
-            const auto label_width = font->CalcTextSizeA(text_size * 0.88f, FLT_MAX, 0.f, descriptions[i].label).x;
-            Text(draw_list, font, text_size * 0.88f, {row_max.x - label_width, row_min.y + (row - text_size * 0.88f) / 2.f - 1.f * scale}, IM_COL32(170, 160, 140, 255), descriptions[i].label);
+            const auto text_size = 8.7f * u;
+            Text(draw_list, font, text_size, {min.x + std::round(48.f * u), row_min.y + (row - text_size) / 2.f - 0.5f * u}, finished ? IM_COL32(246, 212, 110, 255) : IM_COL32(240, 236, 226, 255), numbers);
             if (ImGui::IsMouseHoveringRect(row_min, row_max, false)) {
                 ImGui::SetNextFrameWantCaptureMouse(true);
                 ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(0, 0, 0, 224));
@@ -319,16 +341,18 @@ void WorldCompletion::Draw(IDirect3DDevice9*)
         return;
     }
     const auto top_left = frame->position.GetContentTopLeft(root);
-    const auto scale = ImGui::GetIO().DisplaySize.y / 1080.f * options.size;
+    // the reference is measured in its own pixels; this is how many of ours one of them is
+    const auto u = ImGui::GetIO().DisplaySize.y / 1080.f * options.size * 1.25f;
+    const auto scale = u / 1.25f;
     const auto draw_list = ImGui::GetBackgroundDrawList();
     ImVec2 at{top_left.x + options.offset_x * scale, top_left.y + options.offset_y * scale};
-    const auto height = DrawPanel(draw_list, at, scale, "World Completion", "gw2/completion/medal.png", world, "the world");
+    const auto height = DrawPanel(draw_list, at, u, "World Completion", "gw2/completion/medal.png", world, "the world");
     if (options.show_continent) {
         const auto found = by_continent.find(static_cast<uint32_t>(context->continent));
         if (found != by_continent.end()) {
-            at.y += height + std::round(10.f * scale);
+            at.y += height + std::round(30.f * u);
             const auto name = std::format("{} Completion", ContinentName(context->continent));
-            DrawPanel(draw_list, at, scale, name.c_str(), "gw2/completion/chest.png", found->second, ContinentName(context->continent));
+            DrawPanel(draw_list, at, u, name.c_str(), nullptr, found->second, ContinentName(context->continent));
         }
     }
 }
