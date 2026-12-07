@@ -10,7 +10,6 @@
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/SkillbarMgr.h>
 #include <GWCA/Managers/UIMgr.h>
-#include <GWCA/Utilities/Hook.h>
 
 #include "../core/GameData.h"
 #include "../core/Settings.h"
@@ -46,77 +45,50 @@ namespace {
     }
 
     // ---- the game's health and energy bars ----
-    // These are switched with the game's own setting, the same one as in Options > Interface. The companion remembers
-    // which ones it switched off, and only switches those back on.
+    // Their frames have no name that can be looked up, but each carries the hash of one, which stays the same from game to
+    // game. They are hidden the way the skill bar is: only on screen, your interface settings are not touched.
 
-    void SetGameWindow(const GW::UI::WindowID id, const bool hide, bool& hid_it)
+    struct HashedFrame {
+        uint32_t hash;
+        uint32_t frame_id = 0;
+        bool hidden_by_us = false;
+        clock_t last_search = 0;
+    };
+    HashedFrame health_frame{3110391581u};
+    HashedFrame energy_frame{514055242u};
+
+    GW::UI::Frame* Find(HashedFrame& wanted)
     {
-        const auto position = GW::UI::GetWindowPosition(id);
-        if (!position) {
-            return;
+        const auto matches = [&wanted](const GW::UI::Frame* frame) { return frame && frame->IsCreated() && frame->relation.frame_hash_id == wanted.hash; };
+        if (const auto known = wanted.frame_id ? GW::UI::GetFrameById(wanted.frame_id) : nullptr; matches(known)) {
+            return known;
         }
-        if (hide) {
-            if (position->visible()) {
-                GW::UI::SetWindowVisible(id, false);
-                hid_it = true;
+        if (clock() - wanted.last_search < CLOCKS_PER_SEC / 2) {
+            return nullptr;
+        }
+        wanted.last_search = clock();
+        for (uint32_t id = 1; id < 4096; id++) {
+            if (const auto frame = GW::UI::GetFrameById(id); matches(frame)) {
+                wanted.frame_id = id;
+                return frame;
             }
         }
-        else if (hid_it) {
-            if (!position->visible()) {
-                GW::UI::SetWindowVisible(id, true);
-            }
-            hid_it = false;
-        }
+        return nullptr;
     }
 
-    // ---- finding the health and energy bars ----
-    // Written to the log so the right switch can be found: how the interface windows are set, the bar-shaped frames on
-    // screen, and what the game sends when a setting is changed in its options.
-
-    GW::HookEntry diagnostic_entry;
-    int diagnostic_lines = 0;
-
-    void OnSettingMessage(GW::HookStatus*, const GW::UI::UIMessage message, void* wparam, void*)
+    void SetHashedFrameHidden(HashedFrame& wanted, const bool hidden)
     {
-        if (!wparam || diagnostic_lines > 120) {
+        const auto frame = Find(wanted);
+        if (!frame) {
             return;
         }
-        diagnostic_lines++;
-        const auto words = static_cast<const uint32_t*>(wparam);
-        if (message == GW::UI::UIMessage::kUIPositionChanged) {
-            const auto position = reinterpret_cast<const GW::UI::WindowPosition*>(words[1]);
-            Log::Log("bars probe: window %u changed, state 0x%X", words[0], position ? position->state : 0u);
+        if (hidden && frame->IsVisible()) {
+            GW::UI::SetFrameVisible(frame, false);
+            wanted.hidden_by_us = true;
         }
-        else {
-            Log::Log("bars probe: setting message 0x%X (%u, %u)", static_cast<unsigned>(message), words[0], words[1]);
-        }
-    }
-
-    void DumpBars()
-    {
-        for (const auto id : {GW::UI::WindowID_HealthBar, GW::UI::WindowID_EnergyBar, GW::UI::WindowID_Skillbar, GW::UI::WindowID_ExperienceBar, GW::UI::WindowID_TargetDisplay}) {
-            const auto position = GW::UI::GetWindowPosition(id);
-            if (position) {
-                Log::Log("bars probe: window %u state 0x%X p1=%.1f,%.1f p2=%.1f,%.1f", static_cast<unsigned>(id), position->state, position->p1.x, position->p1.y, position->p2.x, position->p2.y);
-            }
-        }
-        const auto root = GW::UI::GetRootFrame();
-        int shown = 0;
-        for (uint32_t id = 1; id < 4096 && shown < 90; id++) {
-            const auto frame = GW::UI::GetFrameById(id);
-            if (!frame || !frame->IsCreated() || !frame->IsVisible()) {
-                continue;
-            }
-            const auto top_left = frame->position.GetTopLeftOnScreen(root);
-            const auto bottom_right = frame->position.GetBottomRightOnScreen(root);
-            const auto width = bottom_right.x - top_left.x;
-            const auto height = bottom_right.y - top_left.y;
-            if (width < 150.f || width > 900.f || height < 12.f || height > 120.f) {
-                continue;
-            }
-            shown++;
-            const auto* parent = frame->relation.parent ? frame->relation.GetParent() : nullptr;
-            Log::Log("bars probe: frame %u parent=%u offset=0x%X hash=%u template=%u rect=%.0f,%.0f-%.0f,%.0f", id, parent ? parent->frame_id : 0u, frame->child_offset_id, frame->relation.frame_hash_id, frame->template_type, top_left.x, top_left.y, bottom_right.x, bottom_right.y);
+        else if (!hidden && wanted.hidden_by_us) {
+            GW::UI::SetFrameVisible(frame, true);
+            wanted.hidden_by_us = false;
         }
     }
 
@@ -486,9 +458,6 @@ void ActionBar::Init()
 {
     Settings::Register("Action Bar", &options);
     CompanionWindow::RegisterPage("Action Bar", ICON_FA_FIST_RAISED, "The Guild Wars 2 bottom bar: health globe, skills, energy and effects", [this] { DrawPage(); }, 14.f);
-    for (const auto message : {GW::UI::UIMessage::kUIPositionChanged, GW::UI::UIMessage::kPreferenceFlagChanged, GW::UI::UIMessage::kPreferenceEnumChanged, GW::UI::UIMessage::kPreferenceValueChanged, GW::UI::UIMessage::kUIFeatureChanged}) {
-        GW::UI::RegisterUIMessageCallback(&diagnostic_entry, message, OnSettingMessage);
-    }
 }
 
 void ActionBar::Update(float)
@@ -497,28 +466,16 @@ void ActionBar::Update(float)
         return;
     }
     const bool showing = Showing();
-    static clock_t dump_at = 0;
-    static bool dumped = false;
-    if (showing && !dumped) {
-        if (!dump_at) {
-            dump_at = clock() + 4 * CLOCKS_PER_SEC;
-        }
-        else if (clock() > dump_at) {
-            dumped = true;
-            DumpBars();
-        }
-    }
     SetGameBarsHidden(options.hide_game_bars && showing);
-    SetGameWindow(GW::UI::WindowID_HealthBar, options.hide_health_bar && showing, options.hid_health_bar);
-    SetGameWindow(GW::UI::WindowID_EnergyBar, options.hide_energy_bar && showing, options.hid_energy_bar);
+    SetHashedFrameHidden(health_frame, options.hide_health_bar && showing);
+    SetHashedFrameHidden(energy_frame, options.hide_energy_bar && showing);
 }
 
 void ActionBar::Shutdown()
 {
-    GW::UI::RemoveUIMessageCallback(&diagnostic_entry);
     SetGameBarsHidden(false);
-    SetGameWindow(GW::UI::WindowID_HealthBar, false, options.hid_health_bar);
-    SetGameWindow(GW::UI::WindowID_EnergyBar, false, options.hid_energy_bar);
+    SetHashedFrameHidden(health_frame, false);
+    SetHashedFrameHidden(energy_frame, false);
 }
 
 void ActionBar::Draw(IDirect3DDevice9*)
@@ -574,6 +531,6 @@ void ActionBar::DrawPage()
     Toggle("Hide the game's health bar", &options.hide_health_bar);
     Toggle("Hide the game's energy bar", &options.hide_energy_bar);
     Toggle("Hide the game's skill bar and effects", &options.hide_game_bars, "Switch this off if your number keys stop using skills, or you want both.");
-    Note("Health and energy use the same switches as the game's Options > Interface. They are off only while the action bar shows, and unloading the companion switches them back on.");
+    Note("Hidden on screen only, while the action bar shows. Your interface settings are not changed, and unloading the companion brings the bars back.");
     EndCard();
 }

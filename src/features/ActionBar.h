@@ -26,8 +26,6 @@ public:
         bool hide_game_bars = true;  // the game's skill bar and effect icons
         bool hide_health_bar = true;
         bool hide_energy_bar = true;
-        bool hid_health_bar = false; // switched off by the companion, so it is the companion that switches it back on
-        bool hid_energy_bar = false;
     };
 
     void Init() override;
