@@ -80,6 +80,9 @@ public:
     void Draw(IDirect3DDevice9*) override;
     void Shutdown() override;
 
+    // The portrait for a pet by the name the game gives it, or null when there is none for that kind
+    static IDirect3DTexture9** PetPortrait(const std::string& agent_name);
+
 private:
     void DrawPage();
 };

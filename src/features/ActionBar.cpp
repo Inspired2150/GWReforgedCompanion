@@ -489,6 +489,20 @@ void ActionBar::Draw(IDirect3DDevice9*)
     }
 }
 
+bool ActionBar::LeftHalfAnchor(ImVec2& bottom_left, float& width, float& scale)
+{
+    const auto display = ImGui::GetIO().DisplaySize;
+    scale = display.y / 1080.f * options.size;
+    const auto slot = 52.f * scale;
+    const auto gap = 3.f * scale;
+    const auto globe = 106.f * scale;
+    const auto side = 9.f * scale;
+    width = 4.f * slot + 3.f * gap;
+    const auto slot_top = std::round(display.y - options.raise * scale) - slot;
+    bottom_left = {std::round(std::round(display.x / 2.f) - globe / 2.f - side - width), slot_top - (options.show_energy ? 34.f : 8.f) * scale};
+    return true;
+}
+
 void ActionBar::DrawPage()
 {
     using namespace GwUi;

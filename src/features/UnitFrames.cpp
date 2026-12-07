@@ -29,6 +29,7 @@
 #include "../ui/CompanionWindow.h"
 #include "../ui/EffectIcon.h"
 #include "../ui/GwUi.h"
+#include "PetBar.h"
 #include "UnitFrames.h"
 
 // Toolbox keeps its unit frame settings in this shape; every key is optional so a file that changes still loads.
@@ -330,9 +331,13 @@ namespace {
 
         if (settings.show_pets) {
             if (const auto world = GW::GetWorldContext()) {
+                const auto own_id = GW::Agents::GetControlledCharacterId();
                 for (const auto& pet : world->pets) {
                     if (pet.agent_id == 0 || !GW::Agents::GetAgentByID(pet.agent_id)) {
                         continue;
+                    }
+                    if (pet.owner_agent_id == own_id && PetBar::ReplacesUnitFrame()) {
+                        continue; // the pet bar has it
                     }
                     static std::set<uint32_t> reported_pets;
                     if (reported_pets.insert(pet.agent_id).second) {
@@ -951,6 +956,12 @@ namespace {
             DrawAuraRows(view.draw_list, {view.max.x + DEBUFF_MARGIN * scale, origin.y}, auras, ICON_GAP * scale, scale);
         }
     }
+}
+
+IDirect3DTexture9** UnitFrames::PetPortrait(const std::string& agent_name)
+{
+    const auto resource = PetPortraitResource(agent_name);
+    return resource ? Textures::FromAsset(std::format("pet_portraits/{:02}.png", resource - 300)) : nullptr;
 }
 
 void UnitFrames::Init()
