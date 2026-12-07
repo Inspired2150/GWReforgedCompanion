@@ -16,5 +16,6 @@ public:
     [[nodiscard]] const char* Name() const override { return "Frame Probe"; }
 
     void Init() override;
+    void Draw(IDirect3DDevice9*) override;
     void Shutdown() override;
 };

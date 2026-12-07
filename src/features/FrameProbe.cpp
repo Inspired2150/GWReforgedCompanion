@@ -119,6 +119,42 @@ namespace {
         Log::Log("probe: %zu frames in the tree", count);
     }
 
+    // ---- an experiment for the inventory window ----
+    // The window's frame and the frame of the character model in it have hashes that stay the same; their ids do not.
+    constexpr uint32_t INVENTORY_HASH = 2874675009u;
+    constexpr uint32_t MODEL_HASH = 1747576232u;
+    bool cover = false;
+
+    GW::UI::Frame* FindVisible(const uint32_t hash, const GW::UI::Frame* inside = nullptr)
+    {
+        for (uint32_t id = 1; id < 4096; id++) {
+            const auto frame = GW::UI::GetFrameById(id);
+            if (frame && frame->IsCreated() && !frame->IsBeingDestroyed() && frame->IsVisible() && frame->relation.frame_hash_id == hash && (!inside || Within(frame, inside))) {
+                return frame;
+            }
+        }
+        return nullptr;
+    }
+
+    // Moves or resizes the model's frame to see whether the game follows
+    void Nudge(const float dx, const float dy, const float dw, const float dh)
+    {
+        const auto window = FindVisible(INVENTORY_HASH);
+        const auto model = window ? FindVisible(MODEL_HASH, window) : nullptr;
+        if (!model) {
+            Log::Log("probe: the inventory is not open");
+            return;
+        }
+        auto& position = model->position;
+        Log::Log("probe: model frame before: left %.1f bottom %.1f right %.1f top %.1f flags 0x%X scale %.2f", position.left, position.bottom, position.right, position.top, position.flags, position.scale_factor);
+        position.left += dx;
+        position.right += dx + dw;
+        position.top += dy;
+        position.bottom += dy - dh;
+        Log::Log("probe: model frame after:  left %.1f bottom %.1f right %.1f top %.1f", position.left, position.bottom, position.right, position.top);
+        GW::UI::TriggerFrameRedraw(model);
+    }
+
     void __cdecl OnProbeCommand(GW::HookStatus*, const wchar_t*, const int argc, const LPWSTR* argv)
     {
         const std::wstring what = argc > 1 ? argv[1] : L"";
@@ -127,6 +163,14 @@ namespace {
         }
         else if (what == L"diff") {
             Diff();
+        }
+        else if (what == L"cover") {
+            cover = !cover;
+            Log::Log("probe: cover %s", cover ? "on" : "off");
+        }
+        else if (what == L"nudge" && argc > 2) {
+            const auto number = [argc, argv](const int index) { return index < argc ? std::wcstof(argv[index], nullptr) : 0.f; };
+            Nudge(number(2), number(3), number(4), number(5));
         }
         else if (what == L"tree" && argc > 2) {
             Tree(static_cast<uint32_t>(std::wcstoul(argv[2], nullptr, 10)), argc > 3 ? static_cast<int>(std::wcstol(argv[3], nullptr, 10)) : 0);
@@ -140,6 +184,30 @@ namespace {
 void FrameProbe::Init()
 {
     GW::Chat::CreateCommand(&command_entry, L"probe", OnProbeCommand);
+}
+
+void FrameProbe::Draw(IDirect3DDevice9*)
+{
+    if (!cover) {
+        return;
+    }
+    const auto window = FindVisible(INVENTORY_HASH);
+    const auto model = window ? FindVisible(MODEL_HASH, window) : nullptr;
+    if (!window || !model) {
+        return;
+    }
+    // everything of the game's window is painted over except the model: if it still moves and lights, the idea holds
+    const auto outer_min = window->position.GetTopLeftOnScreen(window);
+    const auto outer_max = window->position.GetBottomRightOnScreen(window);
+    const auto hole_min = model->position.GetTopLeftOnScreen(model);
+    const auto hole_max = model->position.GetBottomRightOnScreen(model);
+    const auto draw_list = ImGui::GetBackgroundDrawList();
+    constexpr ImU32 color = IM_COL32(26, 30, 36, 255);
+    draw_list->AddRectFilled({outer_min.x, outer_min.y}, {outer_max.x, hole_min.y}, color);
+    draw_list->AddRectFilled({outer_min.x, hole_max.y}, {outer_max.x, outer_max.y}, color);
+    draw_list->AddRectFilled({outer_min.x, hole_min.y}, {hole_min.x, hole_max.y}, color);
+    draw_list->AddRectFilled({hole_max.x, hole_min.y}, {outer_max.x, hole_max.y}, color);
+    draw_list->AddRect({hole_min.x, hole_min.y}, {hole_max.x, hole_max.y}, IM_COL32(255, 200, 80, 255));
 }
 
 void FrameProbe::Shutdown()
