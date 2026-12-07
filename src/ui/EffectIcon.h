@@ -39,6 +39,10 @@ namespace EffectIcon {
         }
     }
 
+    // The picture for the minions someone controls: the game's own, which is not a skill, is not known, so this NPC skill
+    // stands in. It is a minion's portrait.
+    inline constexpr auto MinionSkill = GW::Constants::SkillID::Summon_Minions;
+
     inline bool Helps(const Kind kind) { return kind == Kind::Boon || kind == Kind::Weapon; }
 
     inline ImU32 EdgeColor(const Kind kind)
@@ -69,9 +73,9 @@ namespace EffectIcon {
         draw_list->AddText(font, size, at, IM_COL32_WHITE, text);
     }
 
-    // `show_time` lets the outline run out; without it the outline stays whole. `tint` fades the picture, for effects
-    // about to end.
-    inline void Draw(ImDrawList* draw_list, const Icon& effect, const ImVec2& min, const ImVec2& max, const float scale, const bool show_time, const ImU32 tint = IM_COL32_WHITE)
+    // `show_time` lets the outline run out; without it the outline stays whole, and `outline` off leaves only the shape.
+    // `tint` fades the picture, for effects about to end.
+    inline void Draw(ImDrawList* draw_list, const Icon& effect, const ImVec2& min, const ImVec2& max, const float scale, const bool show_time, const ImU32 tint = IM_COL32_WHITE, const bool outline = true)
     {
         const auto w = max.x - min.x;
         const auto h = max.y - min.y;
@@ -111,7 +115,10 @@ namespace EffectIcon {
         }
 
         const auto left = show_time && effect.total > 0.f ? std::clamp(effect.remaining / effect.total, 0.f, 1.f) : 1.f;
-        if (left >= 0.995f) {
+        if (!outline) {
+            // just the shape
+        }
+        else if (left >= 0.995f) {
             draw_list->AddPolyline(path, corners, edge, ImDrawFlags_Closed, line);
         }
         else {

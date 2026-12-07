@@ -361,9 +361,13 @@ namespace {
         if (!settings.show_boons || !world) {
             return;
         }
+        // the first entry is the one that counts; the list can hold the same owner more than once
         for (const auto& minions : world->controlled_minion_count) {
-            if (minions.agent_id == agent_id && minions.minion_count > 0) {
-                auras.boons.push_back({GW::Constants::SkillID::Animate_Bone_Minions, EffectIcon::Kind::Boon, 0.f, -1, static_cast<int>(minions.minion_count)});
+            if (minions.agent_id == agent_id) {
+                if (minions.minion_count > 0) {
+                    auras.boons.push_back({EffectIcon::MinionSkill, EffectIcon::Kind::Boon, 0.f, -1, static_cast<int>(minions.minion_count)});
+                }
+                break;
             }
         }
     }
@@ -435,7 +439,7 @@ namespace {
 
     void DrawAuraIcon(ImDrawList* draw_list, const ImVec2& min, const float size, const Aura& aura)
     {
-        EffectIcon::Draw(draw_list, {aura.skill_id, aura.kind, aura.remaining, 0.f, aura.count}, min, {min.x + size * 0.96f, min.y + size}, size / 20.f, false, AuraTint(aura));
+        EffectIcon::Draw(draw_list, {aura.skill_id, aura.kind, aura.remaining, 0.f, aura.count}, min, {min.x + size * 0.96f, min.y + size}, size / 20.f, false, AuraTint(aura), false);
     }
 
     void DrawAuras(ImDrawList* draw_list, const ImVec2& origin, const float frame_height, const Auras& all_auras, const float scale)

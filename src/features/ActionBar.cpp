@@ -369,12 +369,16 @@ namespace {
         }
         if (const auto world = GW::GetWorldContext()) {
             const auto self = GW::Agents::GetControlledCharacterId();
+            // the first entry is the one that counts; the list can hold the same owner more than once
             for (const auto& minions : world->controlled_minion_count) {
-                if (minions.agent_id == self && minions.minion_count > 0) {
-                    Shown entry;
-                    entry.skill_id = GW::Constants::SkillID::Animate_Bone_Minions;
-                    entry.count = static_cast<int>(minions.minion_count);
-                    shown.push_back(entry);
+                if (minions.agent_id == self) {
+                    if (minions.minion_count > 0) {
+                        Shown entry;
+                        entry.skill_id = EffectIcon::MinionSkill;
+                        entry.count = static_cast<int>(minions.minion_count);
+                        shown.push_back(entry);
+                    }
+                    break;
                 }
             }
         }
