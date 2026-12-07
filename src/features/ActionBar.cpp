@@ -10,7 +10,6 @@
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/SkillbarMgr.h>
 #include <GWCA/Managers/UIMgr.h>
-#include <GWCA/Utilities/Hook.h>
 
 #include "../core/GameData.h"
 #include "../core/Settings.h"
@@ -46,69 +45,26 @@ namespace {
     }
 
     // ---- the game's health and energy bars ----
-    // These two cannot be found by name, so they are switched through the message the interface uses when a window's
-    // settings change: it is sent with the window marked as hidden, and the saved setting is put straight back.
+    // These are switched with the game's own setting, the same one as in Options > Interface. The companion remembers
+    // which ones it switched off, and only switches those back on.
 
-    struct GameWindow {
-        GW::UI::WindowID id;
-        bool hidden = false;
-        int applied = 0;       // how many times it has been hidden since arriving here
-        clock_t next_apply = 0;
-    };
-    GameWindow health_window{GW::UI::WindowID_HealthBar};
-    GameWindow energy_window{GW::UI::WindowID_EnergyBar};
-    GW::HookEntry position_entry;
-    bool sending_position = false;
-
-    void SendWindowShown(const GW::UI::WindowID id, const bool shown)
+    void SetGameWindow(const GW::UI::WindowID id, const bool hide, bool& hid_it)
     {
         const auto position = GW::UI::GetWindowPosition(id);
         if (!position) {
             return;
         }
-        const auto saved = *position;
-        GW::UI::UIPacket::kUIPositionChanged packet = {static_cast<uint32_t>(id), position};
-        if (!shown) {
-            position->state &= ~1u;
-        }
-        sending_position = true;
-        GW::UI::SendUIMessage(GW::UI::UIMessage::kUIPositionChanged, &packet);
-        sending_position = false;
-        *position = saved;
-    }
-
-    void SetGameWindowHidden(GameWindow& window, const bool hidden)
-    {
-        if (!hidden) {
-            if (window.hidden) {
-                SendWindowShown(window.id, true); // as your own interface settings have it
-                window.hidden = false;
-                window.applied = 0;
+        if (hide) {
+            if (position->visible()) {
+                GW::UI::SetWindowVisible(id, false);
+                hid_it = true;
             }
-            return;
         }
-        // a few times after arriving, because the bars can be created a moment late
-        if (window.hidden && (window.applied >= 4 || clock() < window.next_apply)) {
-            return;
-        }
-        SendWindowShown(window.id, false);
-        window.hidden = true;
-        window.applied++;
-        window.next_apply = clock() + window.applied * CLOCKS_PER_SEC;
-    }
-
-    // The game moved or re-showed one of them (a change in the interface settings): hide it again
-    void OnPositionChanged(GW::HookStatus*, GW::UI::UIMessage, void* wparam, void*)
-    {
-        if (sending_position || !wparam) {
-            return;
-        }
-        const auto packet = static_cast<const GW::UI::UIPacket::kUIPositionChanged*>(wparam);
-        for (auto* window : {&health_window, &energy_window}) {
-            if (packet->window_id == static_cast<uint32_t>(window->id)) {
-                window->hidden = false;
-                window->applied = 0;
+        else if (hid_it) {
+            if (!position->visible()) {
+                GW::UI::SetWindowVisible(id, true);
             }
+            hid_it = false;
         }
     }
 
@@ -478,31 +434,24 @@ void ActionBar::Init()
 {
     Settings::Register("Action Bar", &options);
     CompanionWindow::RegisterPage("Action Bar", ICON_FA_FIST_RAISED, "The Guild Wars 2 bottom bar: health globe, skills, energy and effects", [this] { DrawPage(); }, 14.f);
-    GW::UI::RegisterUIMessageCallback(&position_entry, GW::UI::UIMessage::kUIPositionChanged, OnPositionChanged, 0x8000);
 }
 
 void ActionBar::Update(float)
 {
     if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
-        // the bars are made again in the next area, as your interface settings have them
-        for (auto* window : {&health_window, &energy_window}) {
-            window->hidden = false;
-            window->applied = 0;
-        }
         return;
     }
     const bool showing = Showing();
     SetGameBarsHidden(options.hide_game_bars && showing);
-    SetGameWindowHidden(health_window, options.hide_health_bar && showing);
-    SetGameWindowHidden(energy_window, options.hide_energy_bar && showing);
+    SetGameWindow(GW::UI::WindowID_HealthBar, options.hide_health_bar && showing, options.hid_health_bar);
+    SetGameWindow(GW::UI::WindowID_EnergyBar, options.hide_energy_bar && showing, options.hid_energy_bar);
 }
 
 void ActionBar::Shutdown()
 {
-    GW::UI::RemoveUIMessageCallback(&position_entry);
     SetGameBarsHidden(false);
-    SetGameWindowHidden(health_window, false);
-    SetGameWindowHidden(energy_window, false);
+    SetGameWindow(GW::UI::WindowID_HealthBar, false, options.hid_health_bar);
+    SetGameWindow(GW::UI::WindowID_EnergyBar, false, options.hid_energy_bar);
 }
 
 void ActionBar::Draw(IDirect3DDevice9*)
@@ -558,6 +507,6 @@ void ActionBar::DrawPage()
     Toggle("Hide the game's health bar", &options.hide_health_bar);
     Toggle("Hide the game's energy bar", &options.hide_energy_bar);
     Toggle("Hide the game's skill bar and effects", &options.hide_game_bars, "Switch this off if your number keys stop using skills, or you want both.");
-    Note("Hidden only while the action bar shows. Your saved interface settings are not changed, and unloading the companion brings the bars back.");
+    Note("Health and energy use the same switches as the game's Options > Interface. They are off only while the action bar shows, and unloading the companion switches them back on.");
     EndCard();
 }
