@@ -12,6 +12,7 @@
 #include <GWCA/Managers/UIMgr.h>
 
 #include "../core/GameData.h"
+#include "../core/GameFrame.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
@@ -49,49 +50,8 @@ namespace {
     // Their frames have no name that can be looked up, but each carries the hash of one, which stays the same from game to
     // game. They are hidden the way the skill bar is: only on screen, your interface settings are not touched.
 
-    struct HashedFrame {
-        uint32_t hash;
-        uint32_t frame_id = 0;
-        bool hidden_by_us = false;
-        clock_t last_search = 0;
-    };
-    HashedFrame health_frame{3110391581u};
-    HashedFrame energy_frame{514055242u};
-
-    GW::UI::Frame* Find(HashedFrame& wanted)
-    {
-        const auto matches = [&wanted](const GW::UI::Frame* frame) { return frame && frame->IsCreated() && frame->relation.frame_hash_id == wanted.hash; };
-        if (const auto known = wanted.frame_id ? GW::UI::GetFrameById(wanted.frame_id) : nullptr; matches(known)) {
-            return known;
-        }
-        if (clock() - wanted.last_search < CLOCKS_PER_SEC / 2) {
-            return nullptr;
-        }
-        wanted.last_search = clock();
-        for (uint32_t id = 1; id < 4096; id++) {
-            if (const auto frame = GW::UI::GetFrameById(id); matches(frame)) {
-                wanted.frame_id = id;
-                return frame;
-            }
-        }
-        return nullptr;
-    }
-
-    void SetHashedFrameHidden(HashedFrame& wanted, const bool hidden)
-    {
-        const auto frame = Find(wanted);
-        if (!frame) {
-            return;
-        }
-        if (hidden && frame->IsVisible()) {
-            GW::UI::SetFrameVisible(frame, false);
-            wanted.hidden_by_us = true;
-        }
-        else if (!hidden && wanted.hidden_by_us) {
-            GW::UI::SetFrameVisible(frame, true);
-            wanted.hidden_by_us = false;
-        }
-    }
+    GameFrame health_frame{3110391581u};
+    GameFrame energy_frame{514055242u};
 
     // ---- drawing helpers ----
 
@@ -483,15 +443,15 @@ void ActionBar::Update(float)
     }
     const bool showing = Showing();
     SetGameBarsHidden(options.hide_game_bars && showing);
-    SetHashedFrameHidden(health_frame, options.hide_health_bar && showing);
-    SetHashedFrameHidden(energy_frame, options.hide_energy_bar && showing);
+    health_frame.SetHidden(options.hide_health_bar && showing);
+    energy_frame.SetHidden(options.hide_energy_bar && showing);
 }
 
 void ActionBar::Shutdown()
 {
     SetGameBarsHidden(false);
-    SetHashedFrameHidden(health_frame, false);
-    SetHashedFrameHidden(energy_frame, false);
+    health_frame.SetHidden(false);
+    energy_frame.SetHidden(false);
 }
 
 void ActionBar::Draw(IDirect3DDevice9*)

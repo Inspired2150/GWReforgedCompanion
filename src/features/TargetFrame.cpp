@@ -18,6 +18,7 @@
 
 #include "../core/EncString.h"
 #include "../core/Fonts.h"
+#include "../core/GameFrame.h"
 #include "../core/GameData.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
@@ -339,65 +340,7 @@ namespace {
     std::unique_ptr<EncString> target_name;
     std::wstring target_encoded;
 
-    // ---- finding the game's own target display, so that it can be put away ----
-    // Writes to the log which frames appear when something is first targeted.
-
-    std::set<uint32_t> frames_without_target;
-    clock_t next_look = 0;
-    clock_t target_since = 0;
-    int probes_left = 2;
-
-    void ProbeGameTargetDisplay()
-    {
-        if (probes_left <= 0 || clock() < next_look) {
-            return;
-        }
-        next_look = clock() + CLOCKS_PER_SEC / 2;
-        const bool targeting = GW::Agents::GetTargetId() != 0;
-        if (targeting && !target_since) {
-            target_since = clock();
-            return;
-        }
-        std::set<uint32_t> visible_now;
-        const auto root = GW::UI::GetRootFrame();
-        for (uint32_t id = 1; id < 4096; id++) {
-            const auto frame = GW::UI::GetFrameById(id);
-            if (frame && frame->IsCreated() && frame->IsVisible()) {
-                visible_now.insert(id);
-            }
-        }
-        if (!targeting) {
-            target_since = 0;
-            frames_without_target = std::move(visible_now);
-            return;
-        }
-        if (frames_without_target.empty()) {
-            return; // wait until we have seen the screen without a target
-        }
-        probes_left--;
-        if (const auto window = GW::UI::GetWindowPosition(GW::UI::WindowID_TargetDisplay)) {
-            Log::Log("target probe: target display window state 0x%X p1=%.0f,%.0f p2=%.0f,%.0f", window->state, window->p1.x, window->p1.y, window->p2.x, window->p2.y);
-        }
-        int lines = 0;
-        for (const auto id : visible_now) {
-            if (frames_without_target.contains(id) || lines >= 40) {
-                continue;
-            }
-            const auto frame = GW::UI::GetFrameById(id);
-            const auto top_left = frame->position.GetTopLeftOnScreen(root);
-            const auto bottom_right = frame->position.GetBottomRightOnScreen(root);
-            lines++;
-            // with the frames it sits inside, since the named one is usually further up
-            std::string above;
-            auto parent = frame->relation.parent ? frame->relation.GetParent() : nullptr;
-            for (int depth = 0; parent && depth < 4; depth++) {
-                above += std::format(" <{} hash={}", parent->frame_id, parent->relation.frame_hash_id);
-                parent = parent->relation.parent ? parent->relation.GetParent() : nullptr;
-            }
-            Log::Log("target probe: frame %u offset=0x%X hash=%u template=%u rect=%.0f,%.0f-%.0f,%.0f%s", id, frame->child_offset_id, frame->relation.frame_hash_id, frame->template_type, top_left.x, top_left.y, bottom_right.x, bottom_right.y, above.c_str());
-        }
-        frames_without_target.clear();
-    }
+    GameFrame game_display{2044388929u};
 } // namespace
 
 void TargetFrame::Init()
@@ -410,6 +353,9 @@ void TargetFrame::Init()
 
 void TargetFrame::Shutdown()
 {
+    if (GW::Agents::GetTargetId()) {
+        game_display.SetHidden(false);
+    }
     GW::StoC::RemoveCallbacks(&hook_entry);
     std::scoped_lock lock(mutex);
     casting.clear();
@@ -429,7 +375,10 @@ void TargetFrame::Update(float)
         landed.clear();
     }
     if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Loading) {
-        ProbeGameTargetDisplay();
+        // without a target the game has nothing to show, so there is nothing to bring back either
+        if (GW::Agents::GetTargetId()) {
+            game_display.SetHidden(options.visible && options.hide_game_display);
+        }
     }
 }
 
@@ -571,6 +520,7 @@ void TargetFrame::DrawPage()
         Toggle("Lock position", &options.lock_move, "Drag the frame to move it.");
     }
     SliderFloat("Size", &options.size, 0.7f, 2.f, "%.2f");
+    Toggle("Hide the game's own target bar", &options.hide_game_display, "Takes the original off the screen while this frame is switched on.");
     Toggle("Health in numbers", &options.show_health_points, "Only where the game lets the companion know a maximum.");
     EndCard();
 
