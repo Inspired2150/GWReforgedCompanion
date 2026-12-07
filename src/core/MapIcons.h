@@ -34,6 +34,7 @@ namespace MapIcons {
         StairsUp,       // stairs_up.png 222195
         StairsDown,     // stairs_down.png 222193
         Key,            // ui/map_key.png, drawn for this project
+        Lock,           // ui/map_lock.png, the same
         Count
     };
 

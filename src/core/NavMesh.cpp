@@ -179,7 +179,7 @@ namespace {
         }
     }
 
-    bool Search(const Mesh& mesh, const int start, const Point from, const int target, const Point to, const std::vector<uint8_t>& closed, std::vector<std::pair<Point, Point>>& edges)
+    bool Search(const Mesh& mesh, const int start, const Point from, const int target, const Point to, const std::vector<uint8_t>& closed, std::vector<std::pair<Point, Point>>& edges, std::vector<int>& went)
     {
         const auto count = mesh.trapezoids.size();
         std::vector<float> cost(count, FLT_MAX);
@@ -224,11 +224,15 @@ namespace {
         }
         edges.clear();
         edges.push_back({to, to});
+        went.clear();
         for (int at = target; at != start; at = parent[at]) {
             edges.push_back({through[at]->left, through[at]->right});
+            went.push_back(at);
         }
         edges.push_back({from, from});
+        went.push_back(start);
         std::ranges::reverse(edges);
+        std::ranges::reverse(went);
         return true;
     }
 } // namespace
@@ -313,8 +317,23 @@ bool NavMesh::FindRoute(const Mesh& mesh, const Point from, const int from_plane
             continue;
         }
         std::vector<std::pair<Point, Point>> edges;
-        if (!Search(mesh, start, from, target, Nearest(mesh.trapezoids[target], to), *doors, edges)) {
+        std::vector<int> went;
+        if (!Search(mesh, start, from, target, Nearest(mesh.trapezoids[target], to), *doors, edges, went)) {
             return false;
+        }
+        if (doors == &none) {
+            // this way goes through something shut: stop there, at the door, rather than draw the line through it
+            for (size_t i = 0; i + 1 < went.size(); i++) {
+                const auto& here = mesh.trapezoids[went[i]];
+                const auto& next = mesh.trapezoids[went[i + 1]];
+                const auto plane = static_cast<size_t>(next.plane);
+                if (next.plane != here.plane && plane < closed.size() && closed[plane]) {
+                    const auto door = Between(edges[i + 1].first, edges[i + 1].second, 0.5f);
+                    edges.resize(i + 1);
+                    edges.push_back({door, door});
+                    break;
+                }
+            }
         }
         PullTight(edges, route);
         return route.size() >= 1;

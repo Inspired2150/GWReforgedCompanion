@@ -106,7 +106,7 @@ namespace {
     constexpr ImU32 UPPER_LEVEL_FILL = IM_COL32(235, 200, 140, 28);
     constexpr ImU32 STAIR_COLOR = IM_COL32(240, 225, 195, 200);
 
-    enum class PointKind : uint8_t { Chest, Shrine, Npc };
+    enum class PointKind : uint8_t { Chest, Shrine, Npc, Lock };
 
     struct Point {
         GW::Vec2f game{};
@@ -521,7 +521,7 @@ namespace {
             return;
         }
         for (const auto& record : entry->second) {
-            points.push_back({{record.x, record.y}, {}, record.name, static_cast<PointKind>(std::clamp(record.kind, 0, 2)), false});
+            points.push_back({{record.x, record.y}, {}, record.name, static_cast<PointKind>(std::clamp(record.kind, 0, 3)), false});
         }
     }
 
@@ -597,10 +597,12 @@ namespace {
             }
             const bool chest = ContainsWord(decoded, "chest");
             const bool shrine = ContainsWord(decoded, "shrine");
-            if ((gadget && !chest && !shrine) || ContainsWord(decoded, "invisible")) {
+            // "Dungeon Lock", "Boss Lock": where a dungeon's key goes
+            const bool lock = gadget && !chest && ContainsWord(decoded, "lock");
+            if ((gadget && !chest && !shrine && !lock) || ContainsWord(decoded, "invisible")) {
                 continue;
             }
-            const auto kind = chest ? PointKind::Chest : shrine ? PointKind::Shrine : PointKind::Npc;
+            const auto kind = chest ? PointKind::Chest : lock ? PointKind::Lock : shrine ? PointKind::Shrine : PointKind::Npc;
             // a chest that has been used is no longer something you can interact with
             const bool opened = chest && gadget && !GW::Agents::GetAgentMatchesFlags(agent, GW::TargetFilter::Gadgets);
             const GW::Vec2f position{agent->pos.x, agent->pos.y};
@@ -1086,7 +1088,7 @@ namespace {
             }
             else {
                 const bool chest = point.kind == PointKind::Chest;
-                const auto icon = !chest ? MapIcons::Icon::Shrine : point.opened ? MapIcons::Icon::ChestOpened : MapIcons::Icon::Chest;
+                const auto icon = point.kind == PointKind::Lock ? MapIcons::Icon::Lock : !chest ? MapIcons::Icon::Shrine : point.opened ? MapIcons::Icon::ChestOpened : MapIcons::Icon::Chest;
                 if (!MapIcons::Draw(draw_list, icon, pos, radius * 2.4f, IM_COL32(255, 255, 255, static_cast<int>(shade)))) {
                     Badge(draw_list, pos, radius, chest ? ICON_FA_BOX : ICON_FA_PRAYING_HANDS, tint(chest ? CHEST_COLOR : SHRINE_COLOR), scale);
                 }
@@ -1363,7 +1365,7 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
                 continue;
             }
             const bool chest = point.kind == PointKind::Chest;
-            const auto icon = !chest ? MapIcons::Icon::Shrine : point.opened ? MapIcons::Icon::ChestOpened : MapIcons::Icon::Chest;
+            const auto icon = point.kind == PointKind::Lock ? MapIcons::Icon::Lock : !chest ? MapIcons::Icon::Shrine : point.opened ? MapIcons::Icon::ChestOpened : MapIcons::Icon::Chest;
             if (!MapIcons::Draw(draw_list, icon, at, radius * 2.3f, IM_COL32(255, 255, 255, point.seen ? 255 : 150))) {
                 Badge(draw_list, at, radius, chest ? ICON_FA_BOX : ICON_FA_PRAYING_HANDS, chest ? CHEST_COLOR : SHRINE_COLOR, scale);
             }

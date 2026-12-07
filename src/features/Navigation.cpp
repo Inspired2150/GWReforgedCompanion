@@ -15,6 +15,7 @@
 #include "../core/GameData.h"
 #include "../core/Input.h"
 #include "../core/MapGrid.h"
+#include "../core/Paths.h"
 #include "../core/Settings.h"
 #include "../core/Worker.h"
 #include "../core/WorldMap.h"
@@ -185,6 +186,69 @@ namespace {
             destination.world = custom_world;
         }
         return destination;
+    }
+
+    constexpr float OFF_ROUTE = 120.f; // farther from the line than this and it is worked out again
+
+    // The stretch of the route you are on, and how far off it you are: following from the start, the first stretch you
+    // are close to and the ones after it for as long as they only get closer
+    std::pair<size_t, float> StretchAt(const std::vector<ImVec2>& points, const ImVec2& here)
+    {
+        const auto away = [&](const size_t i) {
+            const auto a = points[i];
+            const auto b = points[i + 1];
+            const auto dx = b.x - a.x, dy = b.y - a.y;
+            const auto length_squared = dx * dx + dy * dy;
+            const auto t = length_squared > 0.f ? std::clamp(((here.x - a.x) * dx + (here.y - a.y) * dy) / length_squared, 0.f, 1.f) : 0.f;
+            return std::hypot(here.x - (a.x + dx * t), here.y - (a.y + dy * t));
+        };
+        std::pair<size_t, float> nearest{0, FLT_MAX};
+        for (size_t i = 0; i + 1 < points.size(); i++) {
+            auto distance = away(i);
+            if (distance < nearest.second) {
+                nearest = {i, distance};
+            }
+            if (distance <= OFF_ROUTE) {
+                while (i + 2 < points.size() && away(i + 1) <= distance) {
+                    distance = away(++i);
+                }
+                return {i, distance};
+            }
+        }
+        // off the line altogether: keep to its start until it has been worked out again
+        return {0, nearest.second};
+    }
+
+    // What the last route was worked out from, written out so that a wrong one can be looked at
+    void KeepForLooking(const MapGrid::Grid& grid, const ImVec2& from, const int plane, const ImVec2& to, const std::vector<ImVec2>& found)
+    {
+        static ImVec2 last_to{};
+        if (!grid.mesh || std::hypot(to.x - last_to.x, to.y - last_to.y) < 10.f) {
+            return;
+        }
+        last_to = to;
+        FILE* file = nullptr;
+        if (_wfopen_s(&file, (Paths::Data() / L"nav_debug.txt").c_str(), L"w") != 0 || !file) {
+            return;
+        }
+        fprintf(file, "m %u\n", static_cast<unsigned>(grid.map_id));
+        for (size_t i = 0; i < grid.mesh->trapezoids.size(); i++) {
+            const auto& t = grid.mesh->trapezoids[i];
+            fprintf(file, "t %.1f %.1f %.1f %.1f %.1f %.1f %d %d\n", t.xtl, t.xtr, t.yt, t.xbl, t.xbr, t.yb, t.plane, static_cast<int>(grid.reachable[i]));
+            for (const auto& link : grid.mesh->links[i]) {
+                fprintf(file, "l %zu %d\n", i, link.to);
+            }
+        }
+        for (size_t i = 0; i < grid.closed.size(); i++) {
+            if (grid.closed[i]) {
+                fprintf(file, "c %zu\n", i);
+            }
+        }
+        fprintf(file, "p %.1f %.1f %d\ng %.1f %.1f\n", from.x, from.y, plane, to.x, to.y);
+        for (const auto& point : found) {
+            fprintf(file, "r %.1f %.1f\n", point.x, point.y);
+        }
+        fclose(file);
     }
 
     float Length(const std::vector<ImVec2>& points, const ImVec2& from)
@@ -598,22 +662,9 @@ Navigation::State Navigation::Snapshot()
     const auto player = GW::Agents::GetControlledCharacter();
     if (player && route.size() >= 2) {
         const ImVec2 here{player->pos.x, player->pos.y};
-        // drop the part of the route already walked: start from the closest point on it
-        size_t first = 0;
-        float best = FLT_MAX;
-        for (size_t i = 0; i + 1 < route.size(); i++) {
-            const auto a = route[i];
-            const auto b = route[i + 1];
-            const auto dx = b.x - a.x, dy = b.y - a.y;
-            const auto length_squared = dx * dx + dy * dy;
-            const auto t = length_squared > 0.f ? std::clamp(((here.x - a.x) * dx + (here.y - a.y) * dy) / length_squared, 0.f, 1.f) : 0.f;
-            const auto px = a.x + dx * t, py = a.y + dy * t;
-            const auto distance = (here.x - px) * (here.x - px) + (here.y - py) * (here.y - py);
-            if (distance < best) {
-                best = distance;
-                first = i;
-            }
-        }
+        // drop the part of the route already walked: the stretch you are on is the first one you are still close to,
+        // not the closest of all, which may lie across a wall where the way doubles back
+        const auto first = StretchAt(route, here).first;
         state.route.push_back(here);
         for (size_t i = first + 1; i < route.size(); i++) {
             state.route.push_back(route[i]);
@@ -771,7 +822,8 @@ void Navigation::Update(float)
         const bool goal_changed = std::hypot(goal.x - route_goal.x, goal.y - route_goal.y) > 10.f || route_goal_map != goal_map;
         const auto quest_id = destination.is_quest ? GW::QuestMgr::GetActiveQuestId() : GW::Constants::QuestID::None;
         const bool quest_changed = route_quest_id != quest_id;
-        const bool moved = std::hypot(here.x - route_origin.x, here.y - route_origin.y) > options.recalculate_distance;
+        // after the set distance, or at once if you have left the line
+        const bool moved = std::hypot(here.x - route_origin.x, here.y - route_origin.y) > options.recalculate_distance || (route.size() >= 2 && StretchAt(route, here).second > OFF_ROUTE);
         const bool grid_changed = route_grid_version != MapGrid::Version();
         const bool never = route.empty() && !route_failed;
         const bool retry_failed = route_failed && clock() - last_request > 4 * CLOCKS_PER_SEC && moved;
@@ -797,6 +849,7 @@ void Navigation::Update(float)
     Worker::Enqueue([grid, here, goal, id, plane] {
         std::vector<ImVec2> found;
         const bool ok = MapGrid::FindRoute(*grid, here, goal, found, plane);
+        KeepForLooking(*grid, here, plane, goal, found);
         std::scoped_lock lock(mutex);
         if (id != job_id) {
             return;
