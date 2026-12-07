@@ -4,6 +4,7 @@
 #include "features/ActionBar.h"
 #include "features/DamageMeter.h"
 #include "features/ExperienceBar.h"
+#include "features/FrameProbe.h"
 #include "features/ItemTools.h"
 #include "features/LootBeams.h"
 #include "features/Minimap.h"
@@ -23,6 +24,7 @@ namespace {
     struct Registration {
         Registration()
         {
+            Features::Add(&FrameProbe::Instance());
             Features::Add(&Navigation::Instance());
             Features::Add(&NavigationTrail::Instance());
             Features::Add(&WorldCompletion::Instance());
