@@ -17,6 +17,7 @@ public:
 
     struct Options {
         bool visible = true;
+        bool on_maps = true;        // a marker on the minimap and mission map
         bool gold = true;
         bool green = true;
         bool purple = true;
@@ -41,6 +42,10 @@ public:
     void Init() override;
     void Update(float delta) override;
     void Shutdown() override;
+
+    // The same drops as markers on a map laid over the ground, size pixels across. Returns the name of the one the mouse
+    // is over, or nothing. Render thread.
+    static std::string DrawOnMap(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max, float size);
 
 private:
     void DrawPage();

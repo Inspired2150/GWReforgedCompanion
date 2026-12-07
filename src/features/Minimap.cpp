@@ -31,6 +31,7 @@
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
+#include "LootBeams.h"
 #include "Minimap.h"
 #include "MissionMap.h"
 #include "Navigation.h"
@@ -732,6 +733,9 @@ void Minimap::Draw(IDirect3DDevice9*)
             GameMapIcons::Draw(draw_list, to_screen, origin, max, 22.f * scale);
         }
         DrawHeroFlags(draw_list, to_screen, origin, max);
+        if (const auto drop = LootBeams::DrawOnMap(draw_list, to_screen, origin, max, 15.f * scale); hovered && !drop.empty()) {
+            ImGui::SetTooltip("%s", drop.c_str());
+        }
 
         // you, pointing the way you face
         DrawQuestMarker(draw_list, view, origin, max);

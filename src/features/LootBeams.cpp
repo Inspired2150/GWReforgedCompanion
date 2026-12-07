@@ -11,6 +11,7 @@
 #include <GWCA/Managers/MapMgr.h>
 
 #include "../core/DeviceStateGuard.h"
+#include "../core/EncString.h"
 #include "../core/GameWorldCompositor.h"
 #include "../core/Prices.h"
 #include "../core/Settings.h"
@@ -34,6 +35,7 @@ namespace {
         bool dimmed = false;
         ULONGLONG born = 0;
         uint32_t seen = 0;
+        std::wstring name; // as the game encodes it
     };
 
     struct Vertex {
@@ -105,6 +107,9 @@ namespace {
                         const auto height = GW::Map::QueryAltitude(&at);
                         beam.ground[i] = std::isfinite(height) && height != 0.f && std::abs(height - beam.z) < 80.f ? height : beam.z;
                     }
+                }
+                if (const auto name = item->single_item_name && *item->single_item_name ? item->single_item_name : item->name_enc) {
+                    beam.name = name;
                 }
                 beam.color = color;
                 beam.dimmed = !mine;
@@ -303,6 +308,54 @@ namespace {
     }
 } // namespace
 
+std::string LootBeams::DrawOnMap(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max, const float size)
+{
+    static uint32_t named = 0; // the drop whose name has been asked for
+    static std::unique_ptr<EncString> name;
+    std::string under_mouse;
+    if (!options.on_maps) {
+        return under_mouse;
+    }
+    const auto mouse = ImGui::GetMousePos();
+    const auto now = GetTickCount64();
+    const auto half = size / 2.f;
+    std::scoped_lock lock(mutex);
+    for (const auto& [id, beam] : beams) {
+        const auto at = to_screen(beam.x, beam.y);
+        if (at.x < min.x || at.x > max.x || at.y < min.y || at.y > max.y) {
+            continue;
+        }
+        const auto strength = beam.dimmed ? 0.45f : 1.f;
+        const auto tint = [&](const float alpha, const float whiten = 0.f) {
+            const auto channel = [&](const int shift) {
+                const auto value = static_cast<float>((beam.color >> shift) & 0xFF);
+                return static_cast<int>(value + (255.f - value) * whiten);
+            };
+            return IM_COL32(channel(IM_COL32_R_SHIFT), channel(IM_COL32_G_SHIFT), channel(IM_COL32_B_SHIFT), static_cast<int>(alpha * strength * 255.f));
+        };
+        const auto pulse = 0.5f + 0.5f * std::sin(static_cast<float>(now % 100000) / 1000.f * 4.f + beam.x);
+        draw_list->AddCircleFilled(at, half * (1.1f + 0.2f * pulse), tint(0.2f));
+        draw_list->AddCircleFilled(at, half * 0.75f, tint(0.28f));
+        // a gem: dark edge, the colour, and a bright facet
+        const auto diamond = [&](const float radius, const ImU32 color) { draw_list->AddQuadFilled({at.x, at.y - radius}, {at.x + radius * 0.78f, at.y}, {at.x, at.y + radius}, {at.x - radius * 0.78f, at.y}, color); };
+        diamond(half * 0.82f, IM_COL32(8, 6, 4, static_cast<int>(230.f * strength)));
+        diamond(half * 0.64f, tint(1.f));
+        diamond(half * 0.28f, tint(1.f, 0.7f));
+        // a fresh drop calls attention to itself
+        if (const auto age = static_cast<float>(now - beam.born) / 1000.f; age < 1.2f) {
+            draw_list->AddCircle(at, half * (1.f + age * 1.8f), tint(1.f - age / 1.2f, 0.3f), 0, 2.f);
+        }
+        if ((mouse.x - at.x) * (mouse.x - at.x) + (mouse.y - at.y) * (mouse.y - at.y) <= half * half && !beam.name.empty()) {
+            if (named != id || !name) {
+                named = id;
+                name = std::make_unique<EncString>(beam.name.c_str());
+            }
+            under_mouse = name->string();
+        }
+    }
+    return under_mouse;
+}
+
 void LootBeams::Init()
 {
     Settings::Register("Loot Beams", &options);
@@ -312,7 +365,7 @@ void LootBeams::Init()
 
 void LootBeams::Update(float)
 {
-    const bool wanted = options.visible && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable;
+    const bool wanted = (options.visible || options.on_maps) && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable;
     if (!wanted) {
         std::scoped_lock lock(mutex);
         beams.clear();
@@ -325,7 +378,7 @@ void LootBeams::Update(float)
         Scan();
     }
     std::scoped_lock lock(mutex);
-    GameWorldCompositor::SetActive(token, wanted && !beams.empty());
+    GameWorldCompositor::SetActive(token, wanted && options.visible && !beams.empty());
 }
 
 void LootBeams::Shutdown()
@@ -345,6 +398,7 @@ void LootBeams::DrawPage()
     using namespace GwUi;
     BeginCard("Loot beams", ICON_FA_STAR);
     Toggle("Show loot beams", &options.visible, "Over drops in explorable areas that are yours or anyone's to take.");
+    Toggle("On the minimap and mission map", &options.on_maps, "A glowing diamond in the same colour. Point at it for the name.");
     Toggle("Drops reserved for others", &options.others, "Drawn faint.");
     EndCard();
 

@@ -33,6 +33,7 @@
 #include "../core/MapIcons.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
+#include "LootBeams.h"
 #include "Minimap.h"
 #include "MissionMap.h"
 #include "Navigation.h"
@@ -1486,6 +1487,9 @@ void MissionMap::Draw(IDirect3DDevice9*)
             GameMapIcons::Draw(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, view.top_left, view.bottom_right, 30.f * GwUi::Scale());
         }
         Minimap::DrawParty(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, view.top_left, view.bottom_right);
+    }
+    if (const auto drop = LootBeams::DrawOnMap(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, view.top_left, view.bottom_right, 19.f * GwUi::Scale()); !drop.empty()) {
+        tooltip = drop;
     }
     // the game's tooltips lie under what we paint, so leave their place open
     if (ImVec2 tip_min, tip_max; GameTooltip::Rect(tip_min, tip_max)) {
