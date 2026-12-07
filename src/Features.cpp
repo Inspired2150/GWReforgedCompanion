@@ -12,6 +12,7 @@
 #include "features/NavigationTrail.h"
 #include "features/QuestTracker.h"
 #include "features/TargetFrame.h"
+#include "features/TravelWheel.h"
 #include "features/UnitFrames.h"
 #include "ui/CompanionWindow.h"
 
@@ -32,6 +33,7 @@ namespace {
             Features::Add(&DamageMeter::Instance());
             Features::Add(&Minimap::Instance());
             Features::Add(&ItemTools::Instance());
+            Features::Add(&TravelWheel::Instance());
             Features::Add(&CompanionWindow::Instance());
         }
     } registration;
