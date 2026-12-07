@@ -415,6 +415,22 @@ void QuestTracker::Draw(IDirect3DDevice9*)
         return;
     }
     const auto map_id = GW::Map::GetMapID();
+    static int listing_tries = 0;
+    if (listing_tries >= 0 && listing_tries++ < 900) {
+        if (const auto log = GW::QuestMgr::GetQuestLog()) {
+            bool ready = log->size() > 0;
+            for (auto& quest : *log) {
+                ready = ready && quest.name && !QuestName(quest).empty();
+            }
+            if (ready) {
+                listing_tries = -1;
+                for (auto& quest : *log) {
+                    Log::Log("quest log: id %u state 0x%X primary %d regional %d done %d from %u to %u: %s", static_cast<unsigned>(quest.quest_id), quest.log_state, quest.IsPrimary(), quest.IsAreaPrimary(), quest.IsCompleted(),
+                             static_cast<unsigned>(quest.map_from), static_cast<unsigned>(quest.map_to), QuestName(quest).c_str());
+                }
+            }
+        }
+    }
     const bool has_quest = active_quest_id != GW::Constants::QuestID::None;
     const auto active = has_quest ? GW::QuestMgr::GetQuest(active_quest_id) : nullptr;
     const auto distance_to = [player](const GW::Quest& quest) {
@@ -632,7 +648,7 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             }
             const auto place = GameData::MapName(map_id)->string();
             const auto heading = paint.Fit(font, TITLE, place.empty() ? std::string("Quests here") : "Quests: " + place, wrap);
-            paint.Icon("guide", ICON_MIDDLE - 14.8f, y + 3.f, 30.f, 30.f);
+            paint.Icon("guide", ICON_MIDDLE - 12.f, y + 6.f, 24.f, 24.f); // the gold heart: what can be done around here
             paint.Text(font, TITLE, TEXT_LEFT, y + 11.f, TEXT_COLOR, heading);
             y += 34.f;
 
