@@ -13,7 +13,8 @@ runs on its own or side by side with GWToolbox++ (see [NOTICE.md](NOTICE.md) for
 - **Action Bar**: the Guild Wars 2 bottom bar, with a health globe, your skills split to either side, energy and effects.
 - **Pet Bar**: for your own pet, above the left half of the action bar: fight, guard and avoid combat buttons, its health,
   and the Guild Wars 2 pet portrait that looks most like it.
-- **Quest Tracker**: your active quest, story quest and the other quests on the map, laid out like Guild Wars 2's.
+- **Quest Tracker**: your active quest, the closest story quest with what is left to do on it, and the other quests on
+  the map, laid out like Guild Wars 2's.
 - **Damage Meter**: bars per player in the style of the minimap and target frame, with per-second, percentage and
   compact number options, a breakdown per skill and target, and sizes you can tune.
 - **Loot Beams**: pillars of light over drops worth picking up, coloured by quality, with a price filter for valuables.
@@ -29,6 +30,9 @@ runs on its own or side by side with GWToolbox++ (see [NOTICE.md](NOTICE.md) for
   it, identify or salvage everything of a quality from a kit), and tooltip extras: salvage materials, trader prices for
   runes, insignias, dyes and materials, and the quest a quest item belongs to, inside square-cornered tooltips.
 - **World map**: quest exclamation points you can hover and right-click (make a quest active), and routes across zones.
+- **World Completion**: in the top left corner of the world map, as in Guild Wars 2: your progress overall and on the
+  continent shown, from what the game reports (missions, unlocked cities and outposts, vanquishes, elite skills, mission
+  bonus objectives). The rest of the interface steps aside while the map is open.
 
 Everything is configured from the GW Companion window (its own floating button, or the launcher).
 
