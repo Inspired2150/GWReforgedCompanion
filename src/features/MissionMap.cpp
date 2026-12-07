@@ -16,6 +16,8 @@
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/QuestMgr.h>
 #include <GWCA/Managers/UIMgr.h>
+#include <GWCA/Packets/StoC.h>
+#include <GWCA/Managers/StoCMgr.h>
 
 #include <glaze/glaze.hpp>
 
@@ -566,8 +568,58 @@ namespace {
         return name->string();
     }
 
+    // ---- looking at objects, to learn how a lit torch differs from an unlit one ----
+    // Notes in the log every object in range, and again whenever anything about it changes.
+
+    std::map<uint32_t, std::string> object_seen;
+    int object_lines = 0;
+    GW::HookEntry probe_entry;
+
+    void ProbeObjects()
+    {
+        const auto agents = GW::Agents::GetAgentArray();
+        if (!agents) {
+            return;
+        }
+        for (const auto agent : *agents) {
+            const auto object = agent ? agent->GetAsAgentGadget() : nullptr;
+            if (!object || object_lines > 600) {
+                continue;
+            }
+            const auto encoded = GW::Agents::GetAgentEncName(agent->agent_id);
+            const auto name = encoded ? DecodedName(encoded) : std::string("(no name)");
+            if (name.empty()) {
+                continue;
+            }
+            const auto state = std::format("'{}' usable={} gadget={} extra=0x{:X} c4=0x{:X} c8=0x{:X} d4=0x{:X},0x{:X},0x{:X},0x{:X} props=0x{:X} at {:.0f},{:.0f}", name,
+                                           GW::Agents::GetAgentMatchesFlags(agent, GW::TargetFilter::Gadgets) ? 1 : 0, object->gadget_id, object->extra_type, object->h00C4, object->h00C8, object->h00D4[0], object->h00D4[1], object->h00D4[2],
+                                           object->h00D4[3], static_cast<uint32_t>(agent->name_properties), agent->pos.x, agent->pos.y);
+            auto& last = object_seen[agent->agent_id];
+            if (last != state) {
+                last = state;
+                object_lines++;
+                Log::Log("object %u: %s", agent->agent_id, state.c_str());
+            }
+        }
+    }
+
+    // flames and the like are put on an object as numbered effects
+    void OnObjectEffect(GW::HookStatus*, const GW::Packet::StoC::GenericValue* packet)
+    {
+        if (packet->value_id != GW::Packet::StoC::GenericValueID::add_effect && packet->value_id != GW::Packet::StoC::GenericValueID::remove_effect) {
+            return;
+        }
+        const auto agent = GW::Agents::GetAgentByID(packet->agent_id);
+        if (!agent || !agent->GetIsGadgetType() || object_lines > 600) {
+            return;
+        }
+        object_lines++;
+        Log::Log("object %u: effect %u %s", packet->agent_id, packet->value, packet->value_id == GW::Packet::StoC::GenericValueID::add_effect ? "on" : "off");
+    }
+
     void ScanAgents()
     {
+        ProbeObjects();
         const auto agents = GW::Agents::GetAgentArray();
         if (!agents) {
             return;
@@ -1411,6 +1463,7 @@ bool MissionMap::HasServiceAt(const float x, const float y)
 
 void MissionMap::Init()
 {
+    GW::StoC::RegisterPacketCallback<GW::Packet::StoC::GenericValue>(&probe_entry, OnObjectEffect, 0x8000);
     Settings::Register("Mission Map", &options);
     CompanionWindow::RegisterPage("Map Extras", ICON_FA_MAP_MARKED_ALT, "Extra information on the mission map", [this] { DrawPage(); }, 30.f);
     LoadPortals();
@@ -1536,6 +1589,7 @@ void MissionMap::Draw(IDirect3DDevice9*)
 
 void MissionMap::Shutdown()
 {
+    GW::StoC::RemoveCallbacks(&probe_entry);
     if (points_changed) {
         StorePoints();
     }
