@@ -6,6 +6,7 @@
 
 #include "GameDat.h"
 #include "GameMapIcons.h"
+#include "Paths.h"
 #include "Textures.h"
 #include "Worker.h"
 
@@ -31,6 +32,19 @@ namespace {
         }
     }
 
+    // A copy of each picture the game uses, so that it can be matched to one of ours
+    void Keep(const uint32_t file_id, const uint32_t option, const std::vector<uint32_t>& pixels, const int width, const int height)
+    {
+        const auto folder = Paths::Data() / L"map_icons";
+        std::error_code ec;
+        std::filesystem::create_directories(folder, ec);
+        FILE* file = nullptr;
+        if (_wfopen_s(&file, (folder / std::format(L"{}_{}_{}x{}.bgra", file_id, option, width, height)).c_str(), L"wb") == 0 && file) {
+            fwrite(pixels.data(), 4, pixels.size(), file);
+            fclose(file);
+        }
+    }
+
     IDirect3DTexture9** Picture(const uint32_t file_id, const uint32_t option)
     {
         const auto colour = option < std::size(kColours) ? kColours[option] : 0u;
@@ -40,13 +54,14 @@ namespace {
         }
         slot = Textures::NewSlot();
         Log::Log("map icon: file %u, colour %u", file_id, option);
-        Worker::Enqueue([file_id, colour, target = slot] {
+        Worker::Enqueue([file_id, colour, option, target = slot] {
             std::vector<uint32_t> pixels;
             int width = 0, height = 0;
             if (!GameDat::ReadImage(file_id, pixels, width, height)) {
                 Log::Log("map icon: file %u could not be read", file_id);
                 return;
             }
+            Keep(file_id, option, pixels, width, height);
             if (colour) {
                 Recolour(pixels, colour);
             }
@@ -67,11 +82,11 @@ void GameMapIcons::Draw(ImDrawList* draw_list, const ToScreen& to_screen, const 
         if (!icon.model_id || !std::isfinite(icon.X) || !std::isfinite(icon.Y)) {
             continue;
         }
+        const auto picture = Picture(icon.model_id, icon.option); // asked for even when off the map, so all get kept
         const auto at = to_screen(icon.X, icon.Y);
         if (at.x < min.x || at.x > max.x || at.y < min.y || at.y > max.y) {
             continue;
         }
-        const auto picture = Picture(icon.model_id, icon.option);
         if (picture && *picture) {
             draw_list->AddImage(*picture, {at.x - half, at.y - half}, {at.x + half, at.y + half});
         }
