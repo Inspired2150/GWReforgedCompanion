@@ -28,6 +28,7 @@
 #include "../core/Textures.h"
 #include "../core/GroundPicture.h"
 #include "../core/MapGrid.h"
+#include "../core/MapIcons.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "Minimap.h"
@@ -875,6 +876,9 @@ namespace {
                 continue;
             }
             drawn.push_back(pos);
+            if (MapIcons::Draw(draw_list, MapIcons::Icon::Stairs, pos, 15.f * scale)) {
+                continue;
+            }
             const ImVec2 stair_points[] = {
                 {pos.x - 1.5f * step, pos.y + step},
                 {pos.x - 0.5f * step, pos.y + step},
@@ -941,7 +945,9 @@ namespace {
             }
             const auto color = marker.dungeon ? DUNGEON_COLOR : EXIT_COLOR;
             const auto name = GameData::MapName(marker.destination)->string();
-            Badge(draw_list, pos, radius, marker.dungeon ? ICON_FA_DUNGEON : ICON_FA_SIGN_OUT_ALT, color, scale);
+            if (!MapIcons::Draw(draw_list, marker.dungeon ? MapIcons::Icon::Dungeon : MapIcons::Icon::Exit, pos, radius * 2.5f)) {
+                Badge(draw_list, pos, radius, marker.dungeon ? ICON_FA_DUNGEON : ICON_FA_SIGN_OUT_ALT, color, scale);
+            }
             Label(draw_list, {pos.x, pos.y + radius}, name, color);
             Hover(pos, radius, std::format("{}{}{}", name, marker.via_npc ? "\nTravel by talking to an NPC" : "", marker.dungeon ? "\nDungeon entrance" : ""));
         }
@@ -977,29 +983,30 @@ namespace {
     struct Service {
         const char* keyword;
         const char* glyph;
+        MapIcons::Icon icon;
     };
 
     constexpr Service services[] = {
-        {"weapon custom", ICON_FA_HAMMER},
-        {"weapon", nullptr},
-        {"armor", ICON_FA_TSHIRT},
-        {"fashion", ICON_FA_TSHIRT},
-        {"rare material", ICON_FA_GEM},
-        {"material", ICON_FA_CUBES},
-        {"rare scroll", ICON_FA_SCROLL},
-        {"scroll", ICON_FA_SCROLL},
-        {"rune", ICON_FA_CERTIFICATE},
-        {"dye", ICON_FA_TINT},
-        {"merchant", ICON_FA_SHOPPING_BAG},
-        {"collector", ICON_FA_EXCHANGE_ALT},
-        {"requisition", ICON_FA_EXCHANGE_ALT},
-        {"skill", ICON_FA_BOOK},
-        {"guild", ICON_FA_FLAG},
-        {"storage", ICON_FA_ARCHIVE},
-        {"priest", ICON_FA_PRAYING_HANDS},
+        {"weapon custom", ICON_FA_HAMMER, MapIcons::Icon::WeaponCrafter},
+        {"weapon", nullptr, MapIcons::Icon::Weapons},
+        {"armor", ICON_FA_TSHIRT, MapIcons::Icon::Armor},
+        {"fashion", ICON_FA_TSHIRT, MapIcons::Icon::Fashion},
+        {"rare material", ICON_FA_GEM, MapIcons::Icon::RareMaterial},
+        {"material", ICON_FA_CUBES, MapIcons::Icon::Material},
+        {"rare scroll", ICON_FA_SCROLL, MapIcons::Icon::Scroll},
+        {"scroll", ICON_FA_SCROLL, MapIcons::Icon::Scroll},
+        {"rune", ICON_FA_CERTIFICATE, MapIcons::Icon::Rune},
+        {"dye", ICON_FA_TINT, MapIcons::Icon::Dye},
+        {"merchant", ICON_FA_SHOPPING_BAG, MapIcons::Icon::Merchant},
+        {"collector", ICON_FA_EXCHANGE_ALT, MapIcons::Icon::Trader},
+        {"requisition", ICON_FA_EXCHANGE_ALT, MapIcons::Icon::Trader},
+        {"skill", ICON_FA_BOOK, MapIcons::Icon::SkillTrainer},
+        {"guild", ICON_FA_FLAG, MapIcons::Icon::Guild},
+        {"storage", ICON_FA_ARCHIVE, MapIcons::Icon::ChestOpened},
+        {"priest", ICON_FA_PRAYING_HANDS, MapIcons::Icon::Priest},
     };
 
-    const char* ServiceTag(const std::string& name, const char*& glyph)
+    const char* ServiceTag(const std::string& name, const char*& glyph, MapIcons::Icon& icon)
     {
         const auto open = name.find('[');
         if (open == std::string::npos) {
@@ -1009,10 +1016,12 @@ namespace {
         for (const auto& service : services) {
             if (ContainsWord(tag, service.keyword)) {
                 glyph = service.glyph;
+                icon = service.icon;
                 return service.keyword;
             }
         }
         glyph = ICON_FA_COMMENT_DOTS;
+        icon = MapIcons::Icon::Npc;
         return "other";
     }
 
@@ -1046,10 +1055,15 @@ namespace {
             const auto hover_text = std::format("{}{}", point.name, point.seen ? "" : "\nRemembered from an earlier visit");
             if (point.kind == PointKind::Npc) {
                 const char* glyph = nullptr;
-                const bool usable = ServiceTag(point.name, glyph) != nullptr;
+                auto icon = MapIcons::Icon::Npc;
+                const bool usable = ServiceTag(point.name, glyph, icon) != nullptr;
+                const auto faded = IM_COL32(255, 255, 255, static_cast<int>(shade));
                 if (!usable) {
                     draw_list->AddCircleFilled(pos, 3.f * scale, tint(NPC_COLOR));
                     draw_list->AddCircle(pos, 3.f * scale, IM_COL32(0, 0, 0, 200));
+                }
+                else if (MapIcons::Draw(draw_list, icon, pos, radius * 2.4f, faded)) {
+                    // drawn
                 }
                 else if (glyph) {
                     Badge(draw_list, pos, radius, glyph, tint(NPC_COLOR), scale);
@@ -1060,7 +1074,9 @@ namespace {
             }
             else {
                 const bool chest = point.kind == PointKind::Chest;
-                Badge(draw_list, pos, radius, chest ? ICON_FA_BOX : ICON_FA_PRAYING_HANDS, tint(chest ? CHEST_COLOR : SHRINE_COLOR), scale);
+                if (!MapIcons::Draw(draw_list, chest ? MapIcons::Icon::Chest : MapIcons::Icon::Shrine, pos, radius * 2.4f, IM_COL32(255, 255, 255, static_cast<int>(shade)))) {
+                    Badge(draw_list, pos, radius, chest ? ICON_FA_BOX : ICON_FA_PRAYING_HANDS, tint(chest ? CHEST_COLOR : SHRINE_COLOR), scale);
+                }
             }
             Hover(pos, radius, hover_text);
         }
@@ -1146,13 +1162,16 @@ namespace {
             if (!view.Contains(at)) {
                 return;
             }
+            Hover(at, radius, is_active ? "Your active quest" : "A quest in your log");
+            if (MapIcons::Draw(draw_list, is_active ? MapIcons::Icon::Quest : MapIcons::Icon::QuestOther, at, radius * (is_active ? 3.f : 2.3f))) {
+                return;
+            }
             const auto color = is_active ? IM_COL32(255, 215, 90, 255) : IM_COL32(90, 230, 120, 235);
             draw_list->AddCircleFilled(at, radius, IM_COL32(12, 18, 12, 210));
             draw_list->AddCircle(at, radius, color, 0, 1.2f * scale);
             const auto bar = std::max(1.4f, radius * 0.22f);
             draw_list->AddRectFilled({at.x - bar / 2.f, at.y - radius * 0.55f}, {at.x + bar / 2.f, at.y + radius * 0.12f}, color);
             draw_list->AddCircleFilled({at.x, at.y + radius * 0.45f}, bar * 0.62f, color);
-            Hover(at, radius, is_active ? "Your active quest" : "A quest in your log");
         };
         const auto active = GW::QuestMgr::GetActiveQuest();
         if (active) {
@@ -1221,7 +1240,9 @@ namespace {
             return;
         }
         const auto radius = 9.f * scale;
-        Badge(draw_list, destination, radius, ICON_FA_MAP_MARKER_ALT, state.is_quest ? IM_COL32(255, 235, 120, 255) : PIN_COLOR, scale);
+        if (!MapIcons::Draw(draw_list, state.is_quest ? MapIcons::Icon::Quest : MapIcons::Icon::Marker, destination, radius * 2.8f, state.is_quest ? IM_COL32_WHITE : IM_COL32(255, 215, 90, 255))) {
+            Badge(draw_list, destination, radius, ICON_FA_MAP_MARKER_ALT, state.is_quest ? IM_COL32(255, 235, 120, 255) : PIN_COLOR, scale);
+        }
         Hover(destination, radius, state.is_quest ? "Your quest marker" : "Your marker");
     }
 

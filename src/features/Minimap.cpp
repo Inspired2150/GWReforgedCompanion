@@ -23,6 +23,7 @@
 #include "../core/GameData.h"
 #include "../core/GroundPicture.h"
 #include "../core/Input.h"
+#include "../core/MapIcons.h"
 #include "../core/MapGrid.h"
 #include "../core/MarkerLibrary.h"
 #include "../core/Settings.h"
@@ -349,6 +350,10 @@ namespace {
             if (at.x < min.x || at.x > max.x || at.y < min.y || at.y > max.y) {
                 continue;
             }
+            // the flag's foot is where the hero was sent
+            if (MapIcons::Draw(draw_list, MapIcons::Icon::Flag, {at.x + 5.f * scale, at.y - 8.f * scale}, 18.f * scale, IM_COL32(170, 255, 180, 255))) {
+                continue;
+            }
             const auto height = 9.f * scale;
             draw_list->AddLine({at.x, at.y}, {at.x, at.y - height}, IM_COL32(225, 238, 210, 230), 1.4f);
             draw_list->AddTriangleFilled({at.x, at.y - height}, {at.x + 7.f * scale, at.y - height + 3.f * scale}, {at.x, at.y - height + 6.f * scale}, IM_COL32(120, 220, 140, 235));
@@ -402,6 +407,9 @@ namespace {
             drawn.push_back(at);
             const auto color = is_active ? IM_COL32(255, 215, 90, 255) : IM_COL32(90, 230, 120, 235);
             const auto radius = (is_active ? 9.f * pulse : 6.5f) * scale;
+            if (MapIcons::Draw(draw_list, is_active ? MapIcons::Icon::Quest : MapIcons::Icon::QuestOther, at, radius * (is_active ? 2.8f : 2.5f))) {
+                return;
+            }
             draw_list->AddCircleFilled(at, radius, IM_COL32(12, 18, 12, 210));
             draw_list->AddCircle(at, radius, color, 0, 1.2f);
             const auto bar = std::max(1.4f, radius * 0.22f);
@@ -653,9 +661,11 @@ void Minimap::Draw(IDirect3DDevice9*)
             }
             if (!navigation.on_other_map) {
                 const auto pin = view.ToScreen(navigation.destination.x, navigation.destination.y);
-                draw_list->AddCircleFilled(pin, 7.f, IM_COL32(0, 0, 0, 200));
-                draw_list->AddCircleFilled(pin, 5.5f, GwUi::kGold);
-                draw_list->AddCircleFilled(pin, 2.2f, IM_COL32(60, 40, 8, 255));
+                if (!MapIcons::Draw(draw_list, navigation.is_quest ? MapIcons::Icon::Quest : MapIcons::Icon::Marker, pin, 22.f * scale, navigation.is_quest ? IM_COL32_WHITE : IM_COL32(255, 215, 90, 255))) {
+                    draw_list->AddCircleFilled(pin, 7.f, IM_COL32(0, 0, 0, 200));
+                    draw_list->AddCircleFilled(pin, 5.5f, GwUi::kGold);
+                    draw_list->AddCircleFilled(pin, 2.2f, IM_COL32(60, 40, 8, 255));
+                }
             }
         }
 

@@ -1,0 +1,32 @@
+#include "Common.h"
+
+#include "MapIcons.h"
+#include "Textures.h"
+
+namespace {
+    constexpr const char* names[] = {
+        "exit", "dungeon", "stairs", "chest", "chest_opened", "shrine", "weapon_crafter", "weapons", "armor", "fashion", "rare_material", "material", "scroll",
+        "rune", "dye", "merchant", "trader", "skill_trainer", "guild", "priest", "npc", "quest", "quest_other", "marker", "flag"};
+    static_assert(std::size(names) == static_cast<size_t>(MapIcons::Icon::Count));
+
+    IDirect3DTexture9** textures[std::size(names)] = {};
+} // namespace
+
+bool MapIcons::Draw(ImDrawList* draw_list, const Icon icon, const ImVec2& centre, const float size, const ImU32 tint)
+{
+    const auto index = static_cast<size_t>(icon);
+    if (index >= std::size(names)) {
+        return false;
+    }
+    if (!textures[index]) {
+        textures[index] = Textures::FromAsset(std::format("gw2/map/{}.png", names[index]));
+    }
+    if (!textures[index] || !*textures[index]) {
+        return false;
+    }
+    // the painted ones have thin shapes with room around them, and read as smaller than the rest
+    const bool painted = icon == Icon::WeaponCrafter || icon == Icon::Weapons || icon == Icon::Armor || icon == Icon::Material || icon == Icon::Trader;
+    const auto half = size * (painted ? 0.62f : 0.5f);
+    draw_list->AddImage(*textures[index], {centre.x - half, centre.y - half}, {centre.x + half, centre.y + half}, {0.f, 0.f}, {1.f, 1.f}, tint);
+    return true;
+}

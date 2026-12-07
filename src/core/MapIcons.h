@@ -1,0 +1,38 @@
+#pragma once
+
+// Guild Wars 2's map icons, for the minimap and mission map. The art is not part of this project: each icon is a PNG in
+// assets/gw2/map/ (the number after each name below is the texture it comes from). Without the file, the caller draws
+// its own plain marker.
+namespace MapIcons {
+    enum class Icon {
+        Exit,           // exit.png 222201
+        Dungeon,        // dungeon.png 222267
+        Stairs,         // stairs.png 222205
+        Chest,          // chest.png 155066
+        ChestOpened,    // chest_opened.png 1534919
+        Shrine,         // shrine.png 157354
+        WeaponCrafter,  // weapon_crafter.png 1318654
+        Weapons,        // weapons.png 1318657
+        Armor,          // armor.png 1318660
+        Fashion,        // fashion.png 1424221
+        RareMaterial,   // rare_material.png 1313344
+        Material,       // material.png 1318659
+        Scroll,         // scroll.png 222595
+        Rune,           // rune.png 1313342
+        Dye,            // dye.png 223133
+        Merchant,       // merchant.png 1318644
+        Trader,         // trader.png 1318656
+        SkillTrainer,   // skill_trainer.png 154695
+        Guild,          // guild.png 1318664
+        Priest,         // priest.png 154705
+        Npc,            // npc.png 154689
+        Quest,          // quest.png 102601
+        QuestOther,     // quest_other.png 222183
+        Marker,         // marker.png 154701
+        Flag,           // flag.png 1635145
+        Count
+    };
+
+    // Draws the icon centred on a point, size pixels across. False (and nothing drawn) if the art is not there.
+    bool Draw(ImDrawList* draw_list, Icon icon, const ImVec2& centre, float size, ImU32 tint = IM_COL32_WHITE);
+} // namespace MapIcons
