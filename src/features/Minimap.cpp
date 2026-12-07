@@ -21,6 +21,7 @@
 #include <GWCA/Utilities/Hooker.h>
 
 #include "../core/GameData.h"
+#include "../core/GameMapIcons.h"
 #include "../core/GroundPicture.h"
 #include "../core/Input.h"
 #include "../core/MapIcons.h"
@@ -727,6 +728,9 @@ void Minimap::Draw(IDirect3DDevice9*)
         if (hovered && !place.empty()) {
             ImGui::SetTooltip("%s", place.c_str());
         }
+        if (options.show_game_icons) {
+            GameMapIcons::Draw(draw_list, to_screen, origin, max, 22.f * scale);
+        }
         DrawHeroFlags(draw_list, to_screen, origin, max);
 
         // you, pointing the way you face
@@ -860,6 +864,7 @@ void Minimap::DrawPage()
     Toggle("Exits and dungeon entrances", &options.show_exits, "Point at one to see where it leads.");
     Toggle("Chests and shrines you've seen", &options.show_chests_and_shrines);
     Toggle("Merchants and other services", &options.show_townspeople, "An icon in place of their dot.");
+    Toggle("The game's own map icons", &options.show_game_icons, "Shrines, keys, locked doors, level changes and the like.");
     Toggle("Range rings", &options.show_ranges, "Earshot, spirit range and compass range around you.");
     Toggle("The line to your destination", &options.show_route);
     Toggle("Click to target", &options.click_to_target, "Left-click a dot on the minimap to target them. Right-click for the navigate menu.");

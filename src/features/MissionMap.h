@@ -30,6 +30,7 @@ public:
         bool click_to_target = true;
         bool show_walkable_terrain = false;
         bool show_navigation = true;
+        bool show_game_icons = true;       // the game's own shrines, keys, doors... drawn again over the paint
         bool terrain_texture = true;       // the zone's own ground painted over the game's map
         float inside_texture = 1.f;        // where you can walk: how much of it, and how bright
         float inside_brightness = 0.95f;

@@ -26,6 +26,7 @@
 #include "../core/Paths.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
+#include "../core/GameMapIcons.h"
 #include "../core/GroundPicture.h"
 #include "../core/MapGrid.h"
 #include "../core/MapIcons.h"
@@ -1466,7 +1467,10 @@ void MissionMap::Draw(IDirect3DDevice9*)
         DrawQuestMarkers(draw_list, view);
     }
     if (ground_painted) {
-        // the painted ground covers the game's own markers for you and your party, so draw them again on top
+        // the painted ground covers the game's own markers, so draw them again on top
+        if (options.show_game_icons) {
+            GameMapIcons::Draw(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, view.top_left, view.bottom_right, 30.f * GwUi::Scale());
+        }
         Minimap::DrawParty(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, view.top_left, view.bottom_right);
     }
     draw_list->PopClipRect();
@@ -1608,6 +1612,7 @@ void MissionMap::DrawPage()
     BeginCard("Terrain", ICON_FA_MOUNTAIN);
     Toggle("Terrain texture", &options.terrain_texture, "The zone's own grass, dirt, rock and roads, shaded so that hills and cliffs show.");
     if (options.terrain_texture) {
+        Toggle("The game's own map icons", &options.show_game_icons, "Shrines, keys, locked doors, level changes and the like, which the paint would otherwise cover.");
         SliderFloat("Walkable area: texture", &options.inside_texture, 0.f, 1.f, "%.2f", "Lower it to see more of the game's own map and markers.");
         SliderFloat("Walkable area: brightness", &options.inside_brightness, 0.1f, 1.f, "%.2f");
         SliderFloat("Outside: texture", &options.outside_texture, 0.f, 1.f, "%.2f", "0 leaves the game's own map, shaded.");
