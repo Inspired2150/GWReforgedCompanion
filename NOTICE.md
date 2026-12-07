@@ -3,8 +3,12 @@
 GW Companion is its own project, but it stands on other people's work. This file lists what it uses and under which
 license. If you think something is missing or wrong, please open an issue.
 
-GW Companion is not made by, affiliated with or endorsed by ArenaNet or NCSOFT. Guild Wars is a trademark of NCSOFT.
-No Guild Wars game assets are included in this repository.
+GW Companion is an unofficial, free fan project. It is not made by, affiliated with or endorsed by ArenaNet or NCSOFT.
+
+© ArenaNet LLC. All rights reserved. NCSOFT, ArenaNet, Guild Wars, Guild Wars 2, GW2, Heart of Thorns, Path of Fire,
+End of Dragons, Secrets of the Obscure, Janthir Wilds, Visions of Eternity, and all associated logos, designs, and
+composite marks are trademarks or registered trademarks of NCSOFT Corporation. All other trademarks are the property of
+their respective owners.
 
 ## GWToolbox++ (Guild Wars Dev Hub)
 
@@ -150,6 +154,11 @@ These are not stored in this repository; CMake / vcpkg download them when you bu
 
 ## Art
 
-`resources/ui/` is original artwork for this project. Portraits, profession icons and other game art are **not**
-included; they are Guild Wars (ArenaNet / NCSOFT) assets and, where the companion shows them, it reads them from your
-own game installation or from an `assets` folder you fill yourself (see the README).
+`resources/ui/` is original artwork for this project.
+
+`assets/gw2/` holds user interface textures and map icons from Guild Wars 2, some of them cropped, resized or shaded.
+They belong to ArenaNet / NCSOFT. The MIT license of this project does **not** cover them, and they will be removed if
+ArenaNet asks.
+
+Portraits, profession icons and other game art are **not** included; where the companion shows them, it reads them from
+your own game installation or from an `assets` folder you fill yourself (see the README).

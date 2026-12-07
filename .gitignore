@@ -2,6 +2,8 @@ build/
 bin/
 .vs/
 *.user
-# Game art is fetched on your own machine and never committed
+# Game art is fetched on your own machine and not committed, apart from the Guild Wars 2 pieces the interface is built
+# around (see NOTICE.md)
 assets/*
 !assets/.gitkeep
+!assets/gw2/

@@ -35,14 +35,17 @@ Guild Wars is a 32-bit game, so GW Companion is a 32-bit (x86) build.
 **Use at your own risk.** GW Companion reads and draws over a running game client, like other community tools do. It
 does not automate gameplay, but it is not endorsed by ArenaNet and you are responsible for following the game's rules.
 
-### Optional art
+### Art
 
-The interface works without any game art. Portraits and icons show up when the files are present under
-`assets/` next to the DLL:
+The Guild Wars 2 style bars and map icons come with the project, in `assets/gw2/`. They are ArenaNet's art; see
+[NOTICE.md](NOTICE.md).
+
+The interface works without any other game art. Portraits and profession icons show up when the files are present
+under `assets/` next to the DLL:
 
 ```
 assets/
-  hero_portraits/  profession_portraits/  pet_portraits/  professions/  gw2/
+  hero_portraits/  profession_portraits/  pet_portraits/  professions/
 ```
 
 These are not distributed here. Scripts to fetch them are planned; until then the features simply show a plain
