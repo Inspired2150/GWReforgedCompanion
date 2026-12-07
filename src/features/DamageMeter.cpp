@@ -20,6 +20,7 @@
 #include "../core/Fonts.h"
 #include "../core/GameData.h"
 #include "../core/Settings.h"
+#include "../core/Textures.h"
 #include "../core/Timer.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
@@ -831,81 +832,131 @@ namespace {
         else if (icon.texture && *icon.texture) {
             const auto uv1 = GwUi::UvCrop(*icon.texture, {size, size});
             draw_list->AddImage(*icon.texture, pos, at(1.f, 1.f), {0.f, 0.f}, uv1);
+            draw_list->AddRect(pos, at(1.f, 1.f), IM_COL32(0, 0, 0, 210));
         }
     }
 
     struct Bar {
+        std::string rank;
         std::string label;
-        std::string values;
+        std::string value;
+        std::string extra;
         float fraction = 0.f;
         ImU32 color = 0;
         std::vector<RowIcon> icons;
     };
 
-    // Text with a hard dark outline, the way damage meters keep numbers readable on any background
-    void OutlinedText(ImDrawList* draw_list, const ImVec2& pos, const ImU32 color, const char* text)
+    constexpr ImU32 TEXT_CREAM = IM_COL32(236, 227, 208, 255);
+    constexpr ImU32 TEXT_MUTED = IM_COL32(176, 166, 146, 255);
+
+    // Guild Wars 2's lettering: Trebuchet with a soft dark shadow, so the numbers read over any bar
+    void ShadowText(ImDrawList* draw_list, ImFont* font, const float size, const ImVec2& at, const ImU32 color, const char* text)
     {
-        constexpr ImU32 outline = IM_COL32(0, 0, 0, 235);
-        if (!options.text_outline) {
-            draw_list->AddText({pos.x + 1.f, pos.y + 1.f}, IM_COL32(0, 0, 0, 200), text);
-            draw_list->AddText(pos, color, text);
-            return;
+        const ImVec2 pos{std::floor(at.x), std::floor(at.y)};
+        if (options.text_outline) {
+            for (const auto& offset : {ImVec2(-1.f, 0.f), ImVec2(1.f, 0.f), ImVec2(0.f, -1.f), ImVec2(0.f, 1.f), ImVec2(1.f, 1.f), ImVec2(-1.f, -1.f), ImVec2(1.f, -1.f), ImVec2(-1.f, 1.f)}) {
+                draw_list->AddText(font, size, {pos.x + offset.x, pos.y + offset.y}, IM_COL32(16, 4, 2, 120), text);
+            }
         }
-        for (const auto offset : {ImVec2{-1.f, 0.f}, ImVec2{1.f, 0.f}, ImVec2{0.f, -1.f}, ImVec2{0.f, 1.f}, ImVec2{-1.f, -1.f}, ImVec2{1.f, 1.f}, ImVec2{-1.f, 1.f}, ImVec2{1.f, -1.f}}) {
-            draw_list->AddText({pos.x + offset.x, pos.y + offset.y}, outline, text);
-        }
-        draw_list->AddText(pos, color, text);
+        draw_list->AddText(font, size, {pos.x + 1.f, pos.y + 2.f}, IM_COL32(0, 0, 0, 130), text);
+        draw_list->AddText(font, size, pos, color, text);
     }
 
-    ImU32 Shade(const ImU32 color, const float factor)
+    float TextWidth(ImFont* font, const float size, const char* text)
     {
-        const auto channel = [color, factor](const int shift) {
-            return static_cast<ImU32>(std::clamp(static_cast<float>((color >> shift) & 0xFF) * factor, 0.f, 255.f));
-        };
-        return (color & IM_COL32_A_MASK) | (channel(IM_COL32_R_SHIFT) << IM_COL32_R_SHIFT) | (channel(IM_COL32_G_SHIFT) << IM_COL32_G_SHIFT) | (channel(IM_COL32_B_SHIFT) << IM_COL32_B_SHIFT);
+        return font->CalcTextSizeA(size, FLT_MAX, 0.f, text).x;
+    }
+
+    // Guild Wars 2's bars are rich, not neon: the class colours are pulled a little towards grey
+    ImU32 BarTint(const ImU32 color)
+    {
+        const auto c = ImGui::ColorConvertU32ToFloat4(color);
+        const auto grey = (c.x + c.y + c.z) / 3.f;
+        const auto soften = [grey](const float v) { return std::clamp((v + (grey - v) * 0.18f) * 0.92f, 0.f, 1.f); };
+        return ImGui::ColorConvertFloat4ToU32({soften(c.x), soften(c.y), soften(c.z), std::clamp(options.bar_opacity, 0.f, 1.f)});
     }
 
     float RowHeight()
     {
-        return std::round(std::max(options.bar_height, ImGui::GetTextLineHeight() + 2.f));
+        return std::round(std::max(options.bar_height, ImGui::GetTextLineHeight() + 4.f));
     }
 
-    // One bar: a class-colored fill on a dark track, rank and class icons on the left, the numbers on the right
+    // One bar, painted like the target frame's health bar: a dark bed, the faded track, then a grainy class-coloured
+    // fill that ends like a brush stroke. Rank, class icons and name on the left, the numbers on the right.
     void DrawBar(const Bar& bar, const ImVec2& min, const float width, const bool highlighted)
     {
+        static IDirect3DTexture9** fill = nullptr;
+        static IDirect3DTexture9** fill_end = nullptr;
+        static IDirect3DTexture9** track = nullptr;
+        if (!fill) {
+            fill = Textures::FromAsset("gw2/target/fill.png");
+            fill_end = Textures::FromAsset("gw2/target/fill_end.png");
+            track = Textures::FromAsset("gw2/target/track.png");
+        }
         const auto draw_list = ImGui::GetWindowDrawList();
         const auto height = RowHeight();
-        const ImVec2 max = {min.x + width, min.y + height};
-        const auto padding = 6.f;
+        const ImVec2 max{min.x + width, min.y + height};
+        const auto size = ImGui::GetFontSize();
+        const auto gap = std::floor(size * 0.6f);
+        const auto tint = BarTint(bar.color);
 
-        // dark track, then the fill with a soft top-to-bottom gradient
-        draw_list->AddRectFilled(min, max, IM_COL32(0, 0, 0, 120));
-        const auto fill_right = min.x + std::max(2.f, width * bar.fraction);
-        const auto fill_alpha = static_cast<ImU32>(std::clamp(options.bar_opacity, 0.f, 1.f) * 255.f) << IM_COL32_A_SHIFT;
-        const auto bright = (Shade(bar.color | IM_COL32_A_MASK, options.bar_gradient ? 1.18f : 1.f) & ~IM_COL32_A_MASK) | fill_alpha;
-        const auto dark = (Shade(bar.color | IM_COL32_A_MASK, options.bar_gradient ? 0.78f : 1.f) & ~IM_COL32_A_MASK) | fill_alpha;
-        draw_list->AddRectFilledMultiColor(min, {fill_right, max.y}, bright, bright, dark, dark);
-        draw_list->AddRectFilled(min, {fill_right, min.y + 1.f}, IM_COL32(255, 255, 255, 55));
-        // a thin bright edge where the bar ends
-        draw_list->AddRectFilled({fill_right - 1.f, min.y}, {fill_right, max.y}, IM_COL32(255, 255, 255, 70));
+        draw_list->AddRectFilled(min, max, IM_COL32(8, 6, 5, 165));
+        const bool painted = options.bar_gradient && track && *track && fill && *fill && fill_end && *fill_end;
+        if (painted) {
+            draw_list->AddImage(*track, min, max);
+        }
+        const auto fraction = std::clamp(bar.fraction, 0.f, 1.f);
+        if (painted) {
+            const auto end_width = std::min(width, height * 24.f / 30.f);
+            const auto reach = min.x + std::max(end_width, width * fraction);
+            const auto solid_end = std::max(min.x, reach - end_width * 0.6f);
+            if (solid_end > min.x) {
+                draw_list->AddImage(*fill, min, {solid_end, max.y}, {0.f, 0.f}, {(solid_end - min.x) / width, 1.f}, tint);
+            }
+            draw_list->AddImage(*fill_end, {solid_end, min.y}, {solid_end + end_width, max.y}, {0.f, 0.f}, {1.f, 1.f}, tint);
+        }
+        else {
+            draw_list->AddRectFilled(min, {min.x + std::max(2.f, width * fraction), max.y}, tint);
+        }
         if (highlighted) {
-            draw_list->AddRectFilled(min, max, IM_COL32(255, 255, 255, 38));
+            draw_list->AddRectFilled(min, max, IM_COL32(255, 245, 220, 26));
+            draw_list->AddRect(min, max, IM_COL32(236, 227, 208, 90));
         }
-        draw_list->AddRect(min, max, IM_COL32(0, 0, 0, 170));
 
-        const auto text_y = min.y + (height - ImGui::GetTextLineHeight()) / 2.f;
-        const auto values_x = max.x - padding - ImGui::CalcTextSize(bar.values.c_str()).x;
-        const auto icon_size = height - 4.f;
-        auto label_x = min.x + padding;
-        draw_list->PushClipRect(min, {values_x - padding, max.y}, true);
-        for (const auto& icon : bar.icons) {
-            DrawIcon(draw_list, icon, {label_x, min.y + 2.f}, icon_size);
-            label_x += icon_size + 2.f;
+        const auto text_y = min.y + std::floor((height - size) / 2.f) - 1.f;
+        const auto font = Fonts::Quest();
+        const auto bold = Fonts::QuestBold();
+
+        // right side: the amount, then what goes with it. The extras give way when the name needs the room.
+        const auto value_width = TextWidth(bold, size, bar.value.c_str());
+        const auto extra_width = bar.extra.empty() ? 0.f : TextWidth(font, size, bar.extra.c_str());
+        auto right = max.x - gap;
+
+        // left side: rank, class icons, name
+        auto left = min.x + gap;
+        if (!bar.rank.empty()) {
+            const auto gutter = TextWidth(font, size, "00");
+            ShadowText(draw_list, font, size, {left + gutter - TextWidth(font, size, bar.rank.c_str()), text_y}, TEXT_MUTED, bar.rank.c_str());
+            left += gutter + gap * 0.5f;
         }
-        OutlinedText(draw_list, {label_x + 2.f, text_y}, IM_COL32_WHITE, bar.label.c_str());
+        const auto icon_size = height - 4.f;
+        for (const auto& icon : bar.icons) {
+            DrawIcon(draw_list, icon, {left, min.y + 2.f}, icon_size);
+            left += icon_size + 2.f;
+        }
+        left += gap * 0.4f;
+
+        const auto name_width = TextWidth(font, size, bar.label.c_str());
+        const bool show_extra = !bar.extra.empty() && left + name_width + gap + value_width + gap + extra_width <= right;
+        const auto value_x = right - (show_extra ? extra_width + gap : 0.f) - value_width;
+        if (show_extra) {
+            ShadowText(draw_list, font, size, {right - extra_width, text_y}, TEXT_MUTED, bar.extra.c_str());
+        }
+        draw_list->PushClipRect({min.x, min.y}, {max.x, max.y}, true);
+        ShadowText(draw_list, bold, size, {value_x, text_y}, TEXT_CREAM, bar.value.c_str());
         draw_list->PopClipRect();
-        draw_list->PushClipRect(min, max, true);
-        OutlinedText(draw_list, {values_x, text_y}, IM_COL32_WHITE, bar.values.c_str());
+        draw_list->PushClipRect({left, min.y}, {std::max(left, value_x - gap * 0.5f), max.y}, true);
+        ShadowText(draw_list, font, size, {left, text_y}, TEXT_CREAM, bar.label.c_str());
         draw_list->PopClipRect();
     }
 
@@ -923,12 +974,13 @@ namespace {
         }
         std::ranges::stable_sort(entries, std::ranges::greater{}, &Entry::amount);
         ImGui::TextDisabled("%s", title);
-        const auto width = 340.f * GwUi::Scale();
+        const auto width = ImGui::GetFontSize() * 21.f;
         for (size_t i = 0; i < entries.size() && i < limit; i++) {
             const auto& entry = entries[i];
             Bar bar;
             bar.label = entry.name;
-            bar.values = std::format("{} ({:.1f}%)", Short(static_cast<float>(entry.amount)), Percent(entry.amount, total));
+            bar.value = Short(static_cast<float>(entry.amount));
+            bar.extra = std::format("{:.1f}%", Percent(entry.amount, total));
             bar.fraction = static_cast<float>(entry.amount) / static_cast<float>(std::max<uint64_t>(entries.front().amount, 1));
             bar.color = entry.color;
             bar.icons = {entry.icon};
@@ -1102,6 +1154,9 @@ namespace {
 
     void DrawRowTooltip(const Segment& segment, const int mode, const std::wstring& key, const uint64_t amount)
     {
+        const auto size = ImGui::GetFontSize();
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {std::floor(size * 0.6f), std::floor(size * 0.45f)});
         ImGui::BeginTooltip();
         ImGui::TextUnformatted(AgentName(key));
         const auto found = segment.players.find(key);
@@ -1136,6 +1191,7 @@ namespace {
         }
         ImGui::TextDisabled("Click for the full breakdown");
         ImGui::EndTooltip();
+        ImGui::PopStyleVar(2);
     }
 }
 
@@ -1202,6 +1258,7 @@ void DamageMeter::DrawPage()
     Toggle("Show damage meter", &options.visible);
     Toggle("Lock position", &options.lock_move, "Stops the meter from being dragged.");
     Toggle("Lock size", &options.lock_size, "Stops the meter from being resized.");
+    Toggle("Painted panel", &options.painted_background, "A faint brushed texture over the dark panel, as on Guild Wars 2 windows.");
     Toggle("Custom background", &options.use_own_background, "Use a background just for this window instead of the shared theme color.");
     if (options.use_own_background) {
         ColorRow("Background color", &options.background_color.value);
@@ -1215,14 +1272,14 @@ void DamageMeter::DrawPage()
     SliderFloat("Bar height", &options.bar_height, 14.f, 60.f, "%.0f px", "How tall each bar is. It never goes below the height of the text.");
     SliderFloat("Space between bars", &options.bar_spacing, 0.f, 12.f, "%.0f px");
     SliderFloat("Bar opacity", &options.bar_opacity, 0.2f, 1.f, "%.2f");
-    Toggle("Shaded bars", &options.bar_gradient, "A soft light-to-dark shading on each bar instead of a flat color.");
+    Toggle("Painted bars", &options.bar_gradient, "The grainy brush-stroke bars of the Guild Wars 2 target frame. Off gives flat colour.");
     Toggle("Rank numbers", &options.show_rank);
     Toggle("Class icons", &options.show_icons);
     EndCard();
 
     BeginCard("Text", ICON_FA_FONT);
     SliderFloat("Font size", &options.text_scale, 0.7f, 2.2f, "%.2f", "Scales all the text in the meter.");
-    Toggle("Dark outline on text", &options.text_outline, "Keeps the numbers readable on any bar color.");
+    Toggle("Shadow on text", &options.text_outline, "A dark halo around the letters, as Guild Wars 2 draws them. Keeps the numbers readable on any bar color.");
     Toggle("Compact numbers", &options.compact_numbers, "12.3 k instead of 12345.");
     Toggle("Per second", &options.show_per_second);
     Toggle("Percent of total", &options.show_percent);
@@ -1264,6 +1321,30 @@ void DamageMeter::Update(float)
     }
 }
 
+namespace {
+    // The panel behind everything: dark, a little painted, in the same square frame as the minimap
+    void DrawPanel(ImDrawList* draw_list, const ImVec2& min, const ImVec2& max, const float screen)
+    {
+        static IDirect3DTexture9** painted = nullptr;
+        if (!painted) {
+            painted = Textures::FromAsset("gw2/panel.png");
+        }
+        const auto opacity = std::clamp(options.background_opacity, 0.f, 1.f);
+        const ImU32 base = options.use_own_background ? options.background_color.value : IM_COL32(12, 11, 10, static_cast<int>(opacity * 255.f));
+        draw_list->AddRectFilled(min, max, base);
+        if (options.painted_background && painted && *painted) {
+            const auto alpha = static_cast<float>(base >> IM_COL32_A_SHIFT) / 255.f * 0.5f;
+            draw_list->AddImage(*painted, min, max, {0.f, 0.f}, GwUi::UvCrop(*painted, {max.x - min.x, max.y - min.y}), IM_COL32(255, 255, 255, static_cast<int>(alpha * 255.f)));
+        }
+        GwUi::HudFrame(draw_list, min, max, screen);
+    }
+
+    void Chevron(ImDrawList* draw_list, const ImVec2& centre, const float half, const ImU32 color)
+    {
+        draw_list->AddTriangleFilled({centre.x - half, centre.y - half * 0.55f}, {centre.x + half, centre.y - half * 0.55f}, {centre.x, centre.y + half * 0.65f}, color);
+    }
+}
+
 void DamageMeter::Draw(IDirect3DDevice9*)
 {
     visible = options.visible;
@@ -1272,14 +1353,33 @@ void DamageMeter::Draw(IDirect3DDevice9*)
         return;
     }
     const auto display = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos({display.x * 0.5f, display.y * 0.5f}, ImGuiCond_FirstUseEver, {0.5f, 0.5f});
-    ImGui::SetNextWindowSize({420.f, 280.f}, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints({250.f, 120.f}, {FLT_MAX, FLT_MAX});
+    // like the rest of the Guild Wars 2 interface, it follows the height of the screen. It starts just above the minimap.
+    const auto screen = display.y / 1080.f;
+    ImGui::SetNextWindowPos({display.x - std::floor(12.f * screen), display.y - std::floor(230.f * screen)}, ImGuiCond_FirstUseEver, {1.f, 1.f});
+    ImGui::SetNextWindowSize({std::floor(400.f * screen), std::floor(250.f * screen)}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints({std::floor(260.f * screen), std::floor(110.f * screen)}, {FLT_MAX, FLT_MAX});
     GwUi::PushTheme();
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, options.use_own_background ? options.background_color.value : IM_COL32(14, 13, 12, static_cast<int>(options.background_opacity * 255.f)));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {4.f, 4.f});
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, 0);
+    ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(110, 102, 88, 180));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(14, 13, 12, 248));
+    ImGui::PushStyleColor(ImGuiCol_ResizeGrip, 0);
+    ImGui::PushStyleColor(ImGuiCol_ResizeGripHovered, GwUi::WithAlpha(GwUi::kGoldDim, 0.6f));
+    ImGui::PushStyleColor(ImGuiCol_ResizeGripActive, GwUi::kGold);
+    ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, IM_COL32(8, 7, 6, 160));
+    ImGui::PushStyleColor(ImGuiCol_TableBorderLight, IM_COL32(190, 180, 160, 28));
+    ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, IM_COL32(190, 180, 160, 50));
+    ImGui::PushStyleColor(ImGuiCol_TableRowBg, 0);
+    ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt, IM_COL32(255, 245, 220, 9));
+    ImGui::PushStyleColor(ImGuiCol_Tab, IM_COL32(8, 7, 6, 150));
+    ImGui::PushStyleColor(ImGuiCol_TabHovered, IM_COL32(74, 61, 36, 255));
+    ImGui::PushStyleColor(ImGuiCol_TabSelected, IM_COL32(52, 44, 30, 255));
+    ImGui::PushStyleColor(ImGuiCol_TabSelectedOverline, GwUi::kGold);
+    constexpr int pushed_colors = 15;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {std::floor(9.f * screen), std::floor(8.f * screen)});
+    constexpr int pushed_vars = 4;
     auto flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar;
     if (options.lock_move) {
         flags |= ImGuiWindowFlags_NoMove;
@@ -1288,9 +1388,16 @@ void DamageMeter::Draw(IDirect3DDevice9*)
         flags |= ImGuiWindowFlags_NoResize;
     }
     if (ImGui::Begin("Damage Meter", nullptr, flags)) {
+        const auto draw_list = ImGui::GetWindowDrawList();
+        const auto min = ImGui::GetWindowPos();
+        const ImVec2 max{min.x + ImGui::GetWindowWidth(), min.y + ImGui::GetWindowHeight()};
+        draw_list->PushClipRect(min, max, false);
+        DrawPanel(draw_list, min, max, screen);
+        draw_list->PopClipRect();
+
         auto& mode = options.mode;
         auto& segment_mode = options.segment_mode;
-        ImGui::PushFont(Fonts::Main(), Fonts::Px(Fonts::Size::text) * options.text_scale);
+        ImGui::PushFont(Fonts::Quest(), std::floor(12.5f * screen * options.text_scale));
         mode = std::clamp(mode, 0, ModeCount - 1);
         DrawToolbar();
 
@@ -1306,8 +1413,8 @@ void DamageMeter::Draw(IDirect3DDevice9*)
         ImGui::PopFont();
     }
     ImGui::End();
-    ImGui::PopStyleVar(3);
-    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(pushed_vars);
+    ImGui::PopStyleColor(pushed_colors);
     GwUi::PopTheme();
 }
 
@@ -1315,36 +1422,42 @@ void DamageMeter::DrawToolbar()
 {
     auto& mode = options.mode;
     auto& segment_mode = options.segment_mode;
+    const auto screen = ImGui::GetIO().DisplaySize.y / 1080.f;
     const auto draw_list = ImGui::GetWindowDrawList();
     const auto origin = ImGui::GetCursorScreenPos();
     const auto width = ImGui::GetContentRegionAvail().x;
-    const auto height = std::round(ImGui::GetTextLineHeight() + 10.f);
+    const auto size = ImGui::GetFontSize();
+    const auto gap = std::floor(size * 0.6f);
+    const auto height = std::round(size + 8.f * screen);
+    const auto font = Fonts::Quest();
+    const auto bold = Fonts::QuestBold();
+    const auto icon_font = Fonts::Main();
+    const auto icon_size = std::floor(size * 0.85f);
+    const auto chevron_half = std::max(2.5f, size * 0.26f);
 
     if (history_id != 0 && ViewedSegment(segment_mode, history_id).id != history_id) {
         history_id = 0;
     }
     const auto& viewed = ViewedSegment(segment_mode, history_id);
     const auto segment_name = history_id != 0 ? FightName(viewed) : std::string(segment_mode == 0 ? "Overall" : "Current fight");
+    const auto text_y = origin.y + std::floor((height - size) / 2.f) - 1.f;
+    const auto middle_y = origin.y + height / 2.f;
 
-    // header strip
-    draw_list->AddRectFilledMultiColor(origin, {origin.x + width, origin.y + height}, IM_COL32(52, 46, 38, 235), IM_COL32(52, 46, 38, 235), IM_COL32(26, 23, 19, 235), IM_COL32(26, 23, 19, 235));
-    draw_list->AddRect(origin, {origin.x + width, origin.y + height}, GwUi::kEdgeSoft);
-    const auto text_y = origin.y + (height - ImGui::GetTextLineHeight()) / 2.f;
-
-    // right side: the fight clock, report and reset
+    // right side: report and reset, with the fight clock before them
     const auto clock = Clock(viewed.Duration());
-    const auto clock_size = ImGui::CalcTextSize(clock.c_str());
-    const auto button = height;
+    const auto clock_width = TextWidth(font, size, clock.c_str());
     auto x = origin.x + width;
     const auto icon_button = [&](const char* id, const char* glyph, const char* tip) {
-        x -= button;
+        x -= height;
         ImGui::SetCursorScreenPos({x, origin.y});
-        const bool clicked = ImGui::InvisibleButton(id, {button, height});
+        const bool clicked = ImGui::InvisibleButton(id, {height, height});
         const bool hovered = ImGui::IsItemHovered();
-        const auto size = ImGui::CalcTextSize(glyph);
-        draw_list->AddText({x + (button - size.x) / 2.f, text_y}, hovered ? GwUi::kGold : GwUi::kMuted, glyph);
+        const auto extent = icon_font->CalcTextSizeA(icon_size, FLT_MAX, 0.f, glyph);
+        draw_list->AddText(icon_font, icon_size, {std::floor(x + (height - extent.x) / 2.f), std::floor(origin.y + (height - extent.y) / 2.f)}, hovered ? GwUi::kGold : TEXT_MUTED, glyph);
         if (hovered) {
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.f);
             ImGui::SetTooltip("%s", tip);
+            ImGui::PopStyleVar();
         }
         return clicked;
     };
@@ -1355,28 +1468,37 @@ void DamageMeter::DrawToolbar()
     if (icon_button("##report", ICON_FA_COMMENT_ALT, report_tip.c_str())) {
         Report();
     }
-    draw_list->AddText({x - clock_size.x - 6.f, text_y}, GwUi::kMuted, clock.c_str());
-    const auto left_limit = x - clock_size.x - 14.f;
+    ShadowText(draw_list, font, size, {x - clock_width - gap * 0.5f, text_y}, TEXT_MUTED, clock.c_str());
+    const auto left_limit = x - clock_width - gap * 1.5f;
 
     // left side: what is measured, then which fight
-    const auto mode_label = std::format("{} {}", mode_names[mode], ICON_FA_CHEVRON_DOWN);
-    const auto mode_size = ImGui::CalcTextSize(mode_label.c_str());
-    ImGui::SetCursorScreenPos({origin.x, origin.y});
-    if (ImGui::InvisibleButton("##mode", {mode_size.x + 14.f, height})) {
+    const auto mode_text = mode_names[mode];
+    const auto mode_width = TextWidth(bold, size, mode_text);
+    const auto mode_button = mode_width + chevron_half * 2.f + gap * 1.5f;
+    ImGui::SetCursorScreenPos(origin);
+    if (ImGui::InvisibleButton("##mode", {mode_button, height})) {
         ImGui::OpenPopup("##modes");
     }
     const bool mode_hovered = ImGui::IsItemHovered();
-    OutlinedText(draw_list, {origin.x + 7.f, text_y}, mode_hovered ? GwUi::kGold : GwUi::kCream, mode_label.c_str());
-    const auto segment_x = origin.x + mode_size.x + 24.f;
-    const auto segment_label = std::format("{} {}", segment_name, ICON_FA_CHEVRON_DOWN);
-    ImGui::SetCursorScreenPos({segment_x - 6.f, origin.y});
-    if (ImGui::InvisibleButton("##segment", {std::max(20.f, std::min(ImGui::CalcTextSize(segment_label.c_str()).x + 12.f, left_limit - segment_x)), height})) {
-        ImGui::OpenPopup("##segments");
+    ShadowText(draw_list, bold, size, {origin.x + 2.f, text_y}, mode_hovered ? GwUi::kGold : TEXT_CREAM, mode_text);
+    Chevron(draw_list, {origin.x + 2.f + mode_width + gap * 0.7f + chevron_half, middle_y}, chevron_half, mode_hovered ? GwUi::kGold : TEXT_MUTED);
+
+    const auto segment_x = origin.x + mode_button + gap;
+    const auto segment_room = left_limit - segment_x - chevron_half * 2.f - gap;
+    if (segment_room > size * 2.f) {
+        GwUi::Diamond(draw_list, {segment_x - gap, middle_y}, std::max(1.5f, 2.f * screen), GwUi::WithAlpha(GwUi::kMuted, 0.7f));
+        const auto segment_width = std::min(TextWidth(font, size, segment_name.c_str()), segment_room);
+        ImGui::SetCursorScreenPos({segment_x - gap * 0.5f, origin.y});
+        if (ImGui::InvisibleButton("##segment", {segment_width + chevron_half * 2.f + gap * 1.5f, height})) {
+            ImGui::OpenPopup("##segments");
+        }
+        const bool segment_hovered = ImGui::IsItemHovered();
+        const auto color = segment_hovered ? GwUi::kGold : TEXT_MUTED;
+        draw_list->PushClipRect({segment_x, origin.y}, {segment_x + segment_width, origin.y + height}, true);
+        ShadowText(draw_list, font, size, {segment_x, text_y}, color, segment_name.c_str());
+        draw_list->PopClipRect();
+        Chevron(draw_list, {segment_x + segment_width + gap * 0.6f + chevron_half, middle_y}, chevron_half, color);
     }
-    const bool segment_hovered = ImGui::IsItemHovered();
-    draw_list->PushClipRect({segment_x - 6.f, origin.y}, {left_limit, origin.y + height}, true);
-    draw_list->AddText({segment_x, text_y}, segment_hovered ? GwUi::kGold : GwUi::kMuted, segment_label.c_str());
-    draw_list->PopClipRect();
 
     if (ImGui::BeginPopup("##modes")) {
         for (int i = 0; i < ModeCount; i++) {
@@ -1402,7 +1524,15 @@ void DamageMeter::DrawToolbar()
         }
         ImGui::EndPopup();
     }
-    ImGui::SetCursorScreenPos({origin.x, origin.y + height + 3.f});
+
+    // a thin light rule under the header that fades out at both ends
+    const auto rule_y = std::floor(origin.y + height);
+    const auto middle_x = origin.x + width / 2.f;
+    constexpr ImU32 rule = IM_COL32(236, 227, 208, 80);
+    constexpr ImU32 none = IM_COL32(236, 227, 208, 0);
+    draw_list->AddRectFilledMultiColor({origin.x, rule_y}, {middle_x, rule_y + 1.f}, none, rule, rule, none);
+    draw_list->AddRectFilledMultiColor({middle_x, rule_y}, {origin.x + width, rule_y + 1.f}, rule, none, none, rule);
+    ImGui::SetCursorScreenPos({origin.x, rule_y + 1.f + std::floor(4.f * screen)});
     ImGui::Dummy({1.f, 1.f});
 }
 
@@ -1415,6 +1545,10 @@ void DamageMeter::DrawBars()
     uint64_t sum = 0;
     for (const auto& [key, amount] : rows) {
         sum += amount;
+    }
+    if (rows.empty()) {
+        ImGui::TextDisabled("Nothing recorded yet");
+        return;
     }
 
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0.f, options.bar_spacing});
@@ -1431,21 +1565,20 @@ void DamageMeter::DrawBars()
 
         Bar bar;
         ++rank;
-        bar.label = options.show_rank ? std::format("{}. {}", rank, AgentName(key)) : std::string(AgentName(key));
+        if (options.show_rank) {
+            bar.rank = std::to_string(rank);
+        }
+        bar.label = AgentName(key);
         if (mode == Deaths) {
-            bar.values = std::to_string(amount);
+            bar.value = std::to_string(amount);
         }
         else {
-            bar.values = options.compact_numbers ? Short(static_cast<float>(amount)) : std::to_string(amount);
-            std::string extra;
+            bar.value = options.compact_numbers ? Short(static_cast<float>(amount)) : std::to_string(amount);
             if (options.show_per_second) {
-                extra = std::format("{}/s", Short(PerSecond(amount, segment.Duration())));
+                bar.extra = std::format("{}/s", Short(PerSecond(amount, segment.Duration())));
             }
             if (options.show_percent) {
-                extra += std::format("{}{:.1f}%", extra.empty() ? "" : ", ", Percent(amount, sum));
-            }
-            if (!extra.empty()) {
-                bar.values += std::format(" ({})", extra);
+                bar.extra += std::format("{}{:.0f}%", bar.extra.empty() ? "" : "  ", Percent(amount, sum));
             }
         }
         bar.fraction = static_cast<float>(amount) / static_cast<float>(rows.front().second);

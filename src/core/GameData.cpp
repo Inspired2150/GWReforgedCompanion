@@ -193,7 +193,12 @@ EncString* GameData::MapName(const GW::Constants::MapID map_id)
 Color GameData::ProfessionColor(const GW::Constants::Profession profession)
 {
     const auto index = static_cast<size_t>(profession);
-    return index < profession_colors.size() ? profession_colors[index] : 0;
+    if (index >= profession_colors.size()) {
+        return 0;
+    }
+    // the table is written as 0xAARRGGBB, ImGui wants 0xAABBGGRR
+    const auto argb = profession_colors[index];
+    return (argb & 0xFF00FF00u) | ((argb & 0xFFu) << 16) | ((argb >> 16) & 0xFFu);
 }
 
 IDirect3DTexture9** GameData::ProfessionIcon(const GW::Constants::Profession profession)

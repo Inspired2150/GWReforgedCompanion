@@ -19,17 +19,18 @@ public:
         bool lock_move = false;
         bool lock_size = false;
         bool use_own_background = false;
+        bool painted_background = true;
         Colors::SettingColor background_color = IM_COL32(14, 13, 12, 235);
-        float background_opacity = 0.9f;
+        float background_opacity = 0.86f;
         // bars
-        float bar_height = 24.f;       // px
+        float bar_height = 22.f;       // px
         float bar_spacing = 2.f;       // px between bars
         float bar_opacity = 0.9f;
         bool bar_gradient = true;
         bool show_rank = true;
         bool show_icons = true;
         // text
-        float text_scale = 1.1f;
+        float text_scale = 1.f;
         bool text_outline = true;
         bool show_per_second = true;
         bool show_percent = true;

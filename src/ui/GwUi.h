@@ -110,6 +110,22 @@ namespace GwUi {
         ImGui::PopStyleColor(kThemeColors);
     }
 
+    // Guild Wars 2's frame for a panel on the screen: square corners, a hard dark edge, a faint light line just inside it
+    // and the contents fading into shadow towards the edge. `screen` is the display height over 1080.
+    inline void HudFrame(ImDrawList* draw_list, const ImVec2& min, const ImVec2& max, const float screen)
+    {
+        const auto fade = std::floor(12.f * screen);
+        constexpr ImU32 dark = IM_COL32(0, 0, 0, 110);
+        constexpr ImU32 clear = IM_COL32(0, 0, 0, 0);
+        draw_list->AddRectFilledMultiColor(min, {max.x, min.y + fade}, dark, dark, clear, clear);
+        draw_list->AddRectFilledMultiColor({min.x, max.y - fade}, max, clear, clear, dark, dark);
+        draw_list->AddRectFilledMultiColor(min, {min.x + fade, max.y}, dark, clear, clear, dark);
+        draw_list->AddRectFilledMultiColor({max.x - fade, min.y}, max, clear, dark, dark, clear);
+        const auto edge = std::max(2.f, std::floor(2.f * screen));
+        draw_list->AddRect({min.x + edge / 2.f, min.y + edge / 2.f}, {max.x - edge / 2.f, max.y - edge / 2.f}, IM_COL32(8, 7, 6, 255), 0.f, 0, edge);
+        draw_list->AddRect({min.x + edge, min.y + edge}, {max.x - edge, max.y - edge}, IM_COL32(190, 180, 160, 55));
+    }
+
     inline void Diamond(ImDrawList* draw_list, const ImVec2& centre, const float radius, const ImU32 color)
     {
         draw_list->AddQuadFilled({centre.x, centre.y - radius}, {centre.x + radius, centre.y}, {centre.x, centre.y + radius}, {centre.x - radius, centre.y}, color);
