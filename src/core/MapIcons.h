@@ -26,7 +26,7 @@ namespace MapIcons {
         Guild,          // guild.png 1318664
         Priest,         // priest.png 154705
         Npc,            // npc.png 154689
-        Quest,          // quest.png 102601
+        Quest,          // quest.png 102449, the green swirl
         QuestOther,     // quest_other.png 222183
         Marker,         // marker.png 154701
         Flag,           // flag.png 1635145
