@@ -1253,7 +1253,7 @@ namespace {
                 return;
             }
             Hover(at, radius, is_active ? "Your active quest" : "A quest in your log");
-            if (MapIcons::Draw(draw_list, is_active ? MapIcons::Icon::Quest : MapIcons::Icon::QuestOther, at, radius * (is_active ? 3.f : 2.3f))) {
+            if (MapIcons::Draw(draw_list, MapIcons::Icon::Quest, at, radius * (is_active ? 3.f : 2.3f), IM_COL32(255, 255, 255, is_active ? 255 : 205))) {
                 return;
             }
             const auto color = is_active ? IM_COL32(255, 215, 90, 255) : IM_COL32(90, 230, 120, 235);
@@ -1297,6 +1297,9 @@ namespace {
                 continue;
             }
             const bool boss = living->GetHasBossGlow();
+            if (boss && MapIcons::Draw(draw_list, MapIcons::Icon::Boss, pos, 21.f * scale)) {
+                continue;
+            }
             const auto radius = (boss ? 5.f : 3.5f) * scale;
             draw_list->AddCircleFilled(pos, radius, MOB_COLOR);
             draw_list->AddCircle(pos, radius, IM_COL32(25, 5, 5, 220), 0, 1.2f * scale);

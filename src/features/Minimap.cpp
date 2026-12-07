@@ -410,7 +410,7 @@ namespace {
             drawn.push_back(at);
             const auto color = is_active ? IM_COL32(255, 215, 90, 255) : IM_COL32(90, 230, 120, 235);
             const auto radius = (is_active ? 9.f * pulse : 6.5f) * scale;
-            if (MapIcons::Draw(draw_list, is_active ? MapIcons::Icon::Quest : MapIcons::Icon::QuestOther, at, radius * (is_active ? 2.8f : 2.5f))) {
+            if (MapIcons::Draw(draw_list, MapIcons::Icon::Quest, at, radius * (is_active ? 2.8f : 2.5f), IM_COL32(255, 255, 255, is_active ? 255 : 205))) {
                 return;
             }
             draw_list->AddCircleFilled(at, radius, IM_COL32(12, 18, 12, 210));
@@ -707,12 +707,14 @@ void Minimap::Draw(IDirect3DDevice9*)
                     const auto radius = options.agent_size * (living->agent_id == target_id ? 1.35f : 1.f);
                     // someone with a service gets their icon instead of a dot
                     const bool has_icon = options.show_townspeople && living->login_number == 0 && living->allegiance != GW::Constants::Allegiance::Enemy && MissionMap::HasServiceAt(living->pos.x, living->pos.y);
-                    if (!has_icon) {
+                    const bool boss = living->allegiance == GW::Constants::Allegiance::Enemy && living->GetIsAlive() && living->GetHasBossGlow();
+                    const bool drawn_boss = boss && MapIcons::Draw(draw_list, MapIcons::Icon::Boss, at, 22.f * scale);
+                    if (!has_icon && !drawn_boss) {
                         draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
                         draw_list->AddCircleFilled(at, radius, color);
                     }
                     if (living->agent_id == target_id) {
-                        draw_list->AddCircle(at, has_icon ? 11.f * scale : radius + 3.f, IM_COL32(255, 235, 120, 220), 0, 1.6f);
+                        draw_list->AddCircle(at, has_icon || drawn_boss ? 11.f * scale : radius + 3.f, IM_COL32(255, 235, 120, 220), 0, 1.6f);
                     }
                     if (hovered) {
                         const auto distance = (mouse.x - at.x) * (mouse.x - at.x) + (mouse.y - at.y) * (mouse.y - at.y);

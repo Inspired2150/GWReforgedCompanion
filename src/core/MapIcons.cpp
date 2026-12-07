@@ -6,7 +6,7 @@
 namespace {
     constexpr const char* names[] = {
         "exit", "dungeon", "stairs", "chest", "chest_opened", "shrine", "weapon_crafter", "weapons", "armor", "fashion", "rare_material", "material", "scroll",
-        "rune", "dye", "merchant", "trader", "skill_trainer", "guild", "priest", "npc", "quest", "quest_other", "marker", "flag", "door", "stairs_up", "stairs_down", "key", "lock"};
+        "rune", "dye", "merchant", "trader", "skill_trainer", "guild", "priest", "npc", "quest", "marker", "flag", "door", "stairs_up", "stairs_down", "key", "lock", "boss"};
     static_assert(std::size(names) == static_cast<size_t>(MapIcons::Icon::Count));
 
     IDirect3DTexture9** textures[std::size(names)] = {};

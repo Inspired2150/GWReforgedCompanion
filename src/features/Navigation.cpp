@@ -746,11 +746,23 @@ void Navigation::Init()
         distance = state.remaining;
         return true;
     });
+    QuestTracker::SetHeadingProvider([](float& x, float& y) {
+        const auto state = Snapshot();
+        if (!state.has_destination || !state.is_quest || (state.route.size() < 2 && state.on_other_map)) {
+            return false;
+        }
+        // the end of the route: the quest marker, or the way out of this map towards it
+        const auto target = state.route.size() < 2 ? state.destination : state.route.back();
+        x = target.x;
+        y = target.y;
+        return true;
+    });
 }
 
 void Navigation::Shutdown()
 {
     QuestTracker::SetDistanceProvider(nullptr);
+    QuestTracker::SetHeadingProvider(nullptr);
     std::scoped_lock lock(mutex);
     route.clear();
 }

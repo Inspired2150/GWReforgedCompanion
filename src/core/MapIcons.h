@@ -27,7 +27,6 @@ namespace MapIcons {
         Priest,         // priest.png 154705
         Npc,            // npc.png 154689
         Quest,          // quest.png 102449, the green swirl
-        QuestOther,     // quest_other.png 222183
         Marker,         // marker.png 154701
         Flag,           // flag.png 1635145
         Door,           // door.png 1424216
@@ -35,6 +34,7 @@ namespace MapIcons {
         StairsDown,     // stairs_down.png 222193
         Key,            // ui/map_key.png, drawn for this project
         Lock,           // ui/map_lock.png, the same
+        Boss,           // boss.png 102450, the horned skull
         Count
     };
 

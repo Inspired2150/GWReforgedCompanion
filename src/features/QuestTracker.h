@@ -29,11 +29,15 @@ public:
         bool show_area_quests = true; // the other quests on this map
         int completed_objectives = 1; // 0 show, 1 dimmed, 2 hide
         bool double_click_to_travel = true;
+        bool arrow_points = true;     // the pin's arrow turns towards the active quest
     };
 
     // The navigation line tells the tracker how far the quest marker is, when it knows.
     using DistanceProvider = std::function<bool(float& distance)>;
     static void SetDistanceProvider(DistanceProvider provider);
+    // ...and where on this map the way to it leads.
+    using HeadingProvider = std::function<bool(float& x, float& y)>;
+    static void SetHeadingProvider(HeadingProvider provider);
 
     void Init() override;
     void Update(float delta) override;

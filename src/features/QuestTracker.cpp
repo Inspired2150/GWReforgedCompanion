@@ -3,9 +3,11 @@
 #include <GWCA/Constants/QuestIDs.h>
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Agent.h>
+#include <GWCA/GameEntities/Camera.h>
 #include <GWCA/GameEntities/Map.h>
 #include <GWCA/GameEntities/Quest.h>
 #include <GWCA/Managers/AgentMgr.h>
+#include <GWCA/Managers/CameraMgr.h>
 #include <GWCA/Managers/GameThreadMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/QuestMgr.h>
@@ -28,6 +30,7 @@
 namespace {
     QuestTracker::Options options;
     QuestTracker::DistanceProvider distance_provider;
+    QuestTracker::HeadingProvider heading_provider;
 
     constexpr uint32_t OBJECTIVE_FLAG_BULLET = 0x1;
     constexpr uint32_t OBJECTIVE_FLAG_COMPLETED = 0x2;
@@ -246,10 +249,39 @@ namespace {
 
         void Icon(const char* name, const float x, const float y, const float width, const float height) const
         {
-            const auto texture = Textures::FromAsset(std::format("gw2/quest/{}.png", name));
+            Image(std::format("gw2/quest/{}.png", name), x, y, width, height);
+        }
+
+        void Image(const std::string& asset, const float x, const float y, const float width, const float height) const
+        {
+            const auto texture = Textures::FromAsset(asset);
             if (texture && *texture) {
                 draw_list->AddImage(*texture, At(x, y), At(x + width, y + height));
             }
+        }
+
+        // The story marker: an inked disc with the green swirl, and an arrowhead that circles it to point `towards` (a direction on screen)
+        void Pin(const ImVec2& towards) const
+        {
+            constexpr float x = 36.f, y = 42.f;  // the middle of the disc
+            constexpr float disc = 46.8f;        // the art's size; its solid circle is 41.5 across
+            Icon("pin_disc", x - disc * 0.496f, y - disc * 0.508f, disc, disc);
+            draw_list->AddCircleFilled(At(x, y), 19.5f * scale, IM_COL32(46, 44, 42, 120), 48); // charcoal rather than black
+            draw_list->AddCircle(At(x, y), 20.f * scale, IM_COL32(170, 150, 120, 80), 48, std::max(1.f, scale));
+            Image("gw2/map/quest.png", x - 12.5f, y - 12.5f, 25.f, 25.f);
+
+            const auto arrow = Textures::FromAsset("gw2/quest/pin_arrow.png");
+            if (!arrow || !*arrow) {
+                return;
+            }
+            constexpr float wide = 41.f, tall = 48.f, reach = 27.f;
+            const ImVec2 side{-towards.y, towards.x};
+            const auto corner = [&](const float u, const float v) {
+                const auto across = (u - 0.516f) * wide;
+                const auto ahead = (0.508f - v) * tall;
+                return At(x + towards.x * (reach + ahead) + side.x * across, y + towards.y * (reach + ahead) + side.y * across);
+            };
+            draw_list->AddImageQuad(*arrow, corner(0.f, 0.f), corner(1.f, 0.f), corner(1.f, 1.f), corner(0.f, 1.f));
         }
 
         // The thin line between two entries, fading in from the left
@@ -299,6 +331,11 @@ namespace {
 void QuestTracker::SetDistanceProvider(DistanceProvider provider)
 {
     distance_provider = std::move(provider);
+}
+
+void QuestTracker::SetHeadingProvider(HeadingProvider provider)
+{
+    heading_provider = std::move(provider);
 }
 
 void QuestTracker::Init()
@@ -445,7 +482,27 @@ void QuestTracker::Draw(IDirect3DDevice9*)
 
         // ---- the quest you are on: the story marker, its name, what to do ----
         if (has_quest) {
-            paint.Icon("story", 2.f, 10.f, 65.f, 76.f);
+            // the arrow turns with the camera towards the way to your quest, and rests pointing down without one
+            ImVec2 towards{0.f, 1.f};
+            if (options.arrow_points) {
+                float x = 0.f, y_world = 0.f;
+                bool known = heading_provider && heading_provider(x, y_world);
+                if (!known && active && std::isfinite(active->marker.x) && std::isfinite(active->marker.y)) {
+                    x = active->marker.x;
+                    y_world = active->marker.y;
+                    known = true;
+                }
+                const auto camera = GW::CameraMgr::GetCamera();
+                const auto dx = x - player->pos.x;
+                const auto dy = y_world - player->pos.y;
+                const auto length = std::hypot(dx, dy);
+                if (known && camera && length > 1.f) {
+                    const auto yaw = camera->GetCurrentYaw();
+                    const auto forward_x = std::cos(yaw), forward_y = std::sin(yaw);
+                    towards = {(dx * forward_y - dy * forward_x) / length, -(dx * forward_x + dy * forward_y) / length};
+                }
+            }
+            paint.Pin(towards);
 
             std::string distance;
             if (options.show_distance) {
@@ -519,7 +576,7 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             if (paint.Row(y, row, "Your story quest. Click to make it active.", hovered)) {
                 MakeActive(story->quest_id);
             }
-            paint.Icon("star", ICON_MIDDLE - 16.5f, y + row / 2.f - 16.f, 33.f, 32.f);
+            paint.Icon("star", ICON_MIDDLE - 16.f, y + row / 2.f - 16.f, 32.f, 32.f);
             paint.Text(font, TITLE, TEXT_LEFT, y + 10.f, hovered ? TEXT_COLOR : EVENT_COLOR, name, wrap);
             y += row;
         }
@@ -531,7 +588,7 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             }
             const auto place = GameData::MapName(map_id)->string();
             const auto heading = paint.Fit(font, TITLE, place.empty() ? std::string("Quests here") : "Quests: " + place, wrap);
-            paint.Icon("guide", ICON_MIDDLE - 13.5f, y + 8.f, 27.f, 23.f);
+            paint.Icon("guide", ICON_MIDDLE - 14.8f, y + 3.f, 30.f, 30.f);
             paint.Text(font, TITLE, TEXT_LEFT, y + 11.f, TEXT_COLOR, heading);
             y += 34.f;
 
@@ -553,7 +610,7 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                 if (paint.Row(y, 20.f, area_expanded ? "Show only the nearest" : "Show them all", hovered)) {
                     area_expanded = !area_expanded;
                 }
-                paint.Icon("more", ICON_MIDDLE + 2.f, y + 4.f, 13.f, 12.f);
+                paint.Icon("more", ICON_MIDDLE - 0.9f, y, 20.f, 20.f);
                 paint.Text(font, TITLE, TEXT_LEFT, y + 2.f, hovered ? STORY_COLOR : TEXT_COLOR, area_expanded ? "Less" : "More");
                 y += 20.f;
             }
@@ -587,6 +644,7 @@ void QuestTracker::DrawPage()
     Toggle("Your story quest", &options.show_story, "Your primary quest, when another one is active.");
     Toggle("Other quests on this map", &options.show_area_quests, "Nearest first. Click one to make it active.");
     Toggle("Distances", &options.show_distance);
+    Toggle("Arrow points to your quest", &options.arrow_points, "The arrowhead on the swirl turns towards the way to your active quest.");
     Toggle("Where to travel", &options.show_location, "The map the active quest leads to, when you are not on it.");
     Toggle("Folded", &options.collapsed, "Only the active quest's name. Clicking the name does the same.");
     Choice("Completed objectives", &options.completed_objectives, completed_names, 3);
