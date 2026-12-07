@@ -1,0 +1,35 @@
+#pragma once
+
+#include "../core/Feature.h"
+
+// Your target, the way Guild Wars 2 shows it: name and level, a health bar, and what is on them underneath.
+class TargetFrame : public Panel {
+public:
+    static TargetFrame& Instance()
+    {
+        static TargetFrame instance;
+        return instance;
+    }
+
+    [[nodiscard]] const char* Name() const override { return "Target Frame"; }
+    [[nodiscard]] const char* Icon() const override { return ICON_FA_CROSSHAIRS; }
+
+    struct Options {
+        bool visible = true;
+        bool lock_move = false;
+        bool docked = true;  // held in the middle of the top edge
+        float size = 1.f;    // 1 is the size it has on a 1080p screen
+        float top = 70.f;    // px below the top edge when docked, at that size
+        bool show_health_number = true;
+        bool show_effects = true;
+        bool watch_casts = true; // name hexes and enchantments on others by watching skills land
+    };
+
+    void Init() override;
+    void Update(float delta) override;
+    void Draw(IDirect3DDevice9*) override;
+    void Shutdown() override;
+
+private:
+    void DrawPage();
+};

@@ -10,6 +10,7 @@
 #include "features/Navigation.h"
 #include "features/NavigationTrail.h"
 #include "features/QuestTracker.h"
+#include "features/TargetFrame.h"
 #include "features/UnitFrames.h"
 #include "ui/CompanionWindow.h"
 
@@ -23,6 +24,7 @@ namespace {
             Features::Add(&MissionMap::Instance()); // covers the trail on the ground, but not the bars below
             Features::Add(&ExperienceBar::Instance());
             Features::Add(&ActionBar::Instance());
+            Features::Add(&TargetFrame::Instance());
             Features::Add(&QuestTracker::Instance());
             Features::Add(&UnitFrames::Instance());
             Features::Add(&DamageMeter::Instance());

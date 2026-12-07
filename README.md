@@ -12,6 +12,7 @@ runs on its own or side by side with GWToolbox++ (see [NOTICE.md](NOTICE.md) for
 - **Action Bar**: the Guild Wars 2 bottom bar, with a health globe, your skills split to either side, energy and effects.
 - **Quest Tracker**: your active quest, story quest and the other quests on the map, laid out like Guild Wars 2's.
 - **Damage Meter**: bars per player with per-second, percentage and compact number options, and sizes you can tune.
+- **Target Frame**: your target's name, level and health, with the conditions, hexes and enchantments on them.
 - **Navigation**: place a marker (or follow your active quest) and a line leads you there on the minimap, the mission
   map, the world map and on the ground in front of you, through other zones when it has to. For a destination on
   another continent it leads to the boat.
