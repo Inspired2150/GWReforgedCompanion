@@ -6,7 +6,7 @@
 namespace {
     constexpr const char* names[] = {
         "exit", "dungeon", "stairs", "chest", "chest_opened", "shrine", "weapon_crafter", "weapons", "armor", "fashion", "rare_material", "material", "scroll",
-        "rune", "dye", "merchant", "trader", "skill_trainer", "guild", "priest", "npc", "quest", "quest_other", "marker", "flag"};
+        "rune", "dye", "merchant", "trader", "skill_trainer", "guild", "priest", "npc", "quest", "quest_other", "marker", "flag", "door", "stairs_up", "stairs_down", "key"};
     static_assert(std::size(names) == static_cast<size_t>(MapIcons::Icon::Count));
 
     IDirect3DTexture9** textures[std::size(names)] = {};
@@ -19,7 +19,7 @@ bool MapIcons::Draw(ImDrawList* draw_list, const Icon icon, const ImVec2& centre
         return false;
     }
     if (!textures[index]) {
-        textures[index] = Textures::FromAsset(std::format("gw2/map/{}.png", names[index]));
+        textures[index] = Textures::FromAsset(icon == Icon::Key ? std::string("ui/map_key.png") : std::format("gw2/map/{}.png", names[index]));
     }
     if (!textures[index] || !*textures[index]) {
         return false;

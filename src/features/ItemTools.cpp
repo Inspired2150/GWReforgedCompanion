@@ -19,6 +19,7 @@
 #include <GWCA/Utilities/Scanner.h>
 
 #include "../core/EncString.h"
+#include "../core/GameTooltip.h"
 #include "../core/Input.h"
 #include "../core/Prices.h"
 #include "../core/QuestGuard.h"
@@ -909,60 +910,6 @@ namespace {
     // The game draws tooltips itself, with rounded corners about 6 px across. The tooltip is a window directly under the
     // top frame; its outer rectangle is the whole panel. The corners are filled in and the border is carried round them.
 
-    uint32_t tooltip_frame_id = 0;
-
-    bool IsTooltipFrame(const GW::UI::Frame* frame)
-    {
-        if (!frame || !frame->IsCreated() || frame->IsHidden() || frame->child_offset_id != 0xFFFFFFFF || frame->template_type != 2 || !frame->relation.parent) {
-            return false;
-        }
-        const auto* parent = frame->relation.GetParent();
-        return parent && parent->frame_id == 1;
-    }
-
-    bool FindTooltipRect(ImVec2& min, ImVec2& max)
-    {
-        if (!GW::UI::GetCurrentTooltip()) {
-            tooltip_frame_id = 0;
-            return false;
-        }
-        const GW::UI::Frame* frame = tooltip_frame_id ? GW::UI::GetFrameById(tooltip_frame_id) : nullptr;
-        if (!IsTooltipFrame(frame)) {
-            frame = nullptr;
-            tooltip_frame_id = 0;
-            // the tooltip nearest the cursor, if there is more than one window of this kind
-            const auto cursor = ImGui::GetMousePos();
-            float best = FLT_MAX;
-            for (uint32_t id = 1; id < 4096; id++) {
-                const auto* candidate = GW::UI::GetFrameById(id);
-                if (!IsTooltipFrame(candidate)) {
-                    continue;
-                }
-                const auto top_left = candidate->position.GetTopLeftOnScreen(candidate);
-                const auto bottom_right = candidate->position.GetBottomRightOnScreen(candidate);
-                const auto dx = std::max({top_left.x - cursor.x, 0.f, cursor.x - bottom_right.x});
-                const auto dy = std::max({top_left.y - cursor.y, 0.f, cursor.y - bottom_right.y});
-                const auto distance = std::hypot(dx, dy);
-                if (distance < best) {
-                    best = distance;
-                    frame = candidate;
-                    tooltip_frame_id = id;
-                }
-            }
-        }
-        if (!frame) {
-            return false;
-        }
-        const auto top_left = frame->position.GetTopLeftOnScreen(frame);
-        const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
-        if (!(bottom_right.x - top_left.x > 24.f && bottom_right.y - top_left.y > 16.f)) {
-            return false;
-        }
-        min = {top_left.x, top_left.y};
-        max = {bottom_right.x, bottom_right.y};
-        return true;
-    }
-
     // Fills the sliver between a rounded corner and the square corner around it
     void FillCorner(ImDrawList* draw_list, const ImVec2& corner, const ImVec2& centre, const float radius, const float from, const float to, const ImU32 color)
     {
@@ -1011,7 +958,7 @@ namespace {
     void DrawSquareTooltip()
     {
         ImVec2 min, max;
-        if (!FindTooltipRect(min, max)) {
+        if (!GameTooltip::Rect(min, max)) {
             return;
         }
         const auto draw_list = ImGui::GetBackgroundDrawList();

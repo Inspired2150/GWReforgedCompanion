@@ -30,6 +30,10 @@ namespace MapIcons {
         QuestOther,     // quest_other.png 222183
         Marker,         // marker.png 154701
         Flag,           // flag.png 1635145
+        Door,           // door.png 1424216
+        StairsUp,       // stairs_up.png 222195
+        StairsDown,     // stairs_down.png 222193
+        Key,            // ui/map_key.png, drawn for this project
         Count
     };
 

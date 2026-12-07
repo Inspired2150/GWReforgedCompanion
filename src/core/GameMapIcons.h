@@ -8,4 +8,7 @@ namespace GameMapIcons {
 
     // size is how many pixels across an icon is drawn.
     void Draw(ImDrawList* draw_list, const ToScreen& to_screen, const ImVec2& min, const ImVec2& max, float size);
+
+    // Whether the game has an icon of its own within this many game units of a spot.
+    bool Near(float x, float y, float distance);
 } // namespace GameMapIcons

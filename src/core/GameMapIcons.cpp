@@ -6,6 +6,7 @@
 
 #include "GameDat.h"
 #include "GameMapIcons.h"
+#include "MapIcons.h"
 #include "Paths.h"
 #include "Textures.h"
 #include "Worker.h"
@@ -32,7 +33,22 @@ namespace {
         }
     }
 
-    // A copy of each picture the game uses, so that it can be matched to one of ours
+    // The pictures the game uses that we have an icon of our own for
+    bool Ours(const uint32_t file_id, MapIcons::Icon& icon)
+    {
+        switch (file_id) {
+            case 191464: icon = MapIcons::Icon::Door; return true;       // a locked door
+            case 191474: icon = MapIcons::Icon::Shrine; return true;     // resurrection shrine
+            case 191482: icon = MapIcons::Icon::Merchant; return true;   // someone who trades
+            case 302777: icon = MapIcons::Icon::Key; return true;        // a key
+            case 302781: icon = MapIcons::Icon::Scroll; return true;     // a scroll
+            case 302783: icon = MapIcons::Icon::StairsUp; return true;   // to the level above
+            case 302784: icon = MapIcons::Icon::StairsDown; return true; // to the level below
+            default: return false;
+        }
+    }
+
+    // A copy of each picture we have no icon for yet, so that it can be matched to one
     void Keep(const uint32_t file_id, const uint32_t option, const std::vector<uint32_t>& pixels, const int width, const int height)
     {
         const auto folder = Paths::Data() / L"map_icons";
@@ -82,13 +98,27 @@ void GameMapIcons::Draw(ImDrawList* draw_list, const ToScreen& to_screen, const 
         if (!icon.model_id || !std::isfinite(icon.X) || !std::isfinite(icon.Y)) {
             continue;
         }
-        const auto picture = Picture(icon.model_id, icon.option); // asked for even when off the map, so all get kept
         const auto at = to_screen(icon.X, icon.Y);
         if (at.x < min.x || at.x > max.x || at.y < min.y || at.y > max.y) {
             continue;
         }
+        auto ours = MapIcons::Icon::Npc;
+        if (Ours(icon.model_id, ours) && MapIcons::Draw(draw_list, ours, at, size)) {
+            continue;
+        }
+        // one we have not met: the game's own picture, so that nothing goes missing
+        const auto picture = Picture(icon.model_id, icon.option);
         if (picture && *picture) {
             draw_list->AddImage(*picture, {at.x - half, at.y - half}, {at.x + half, at.y + half});
         }
     }
+}
+
+bool GameMapIcons::Near(const float x, const float y, const float distance)
+{
+    const auto world = GW::GetWorldContext();
+    if (!world) {
+        return false;
+    }
+    return std::ranges::any_of(world->mission_map_icons, [=](const GW::MissionMapIcon& icon) { return std::hypot(icon.X - x, icon.Y - y) < distance; });
 }

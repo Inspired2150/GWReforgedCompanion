@@ -27,6 +27,7 @@
 #include "../core/Settings.h"
 #include "../core/Textures.h"
 #include "../core/GameMapIcons.h"
+#include "../core/GameTooltip.h"
 #include "../core/GroundPicture.h"
 #include "../core/MapGrid.h"
 #include "../core/MapIcons.h"
@@ -1045,6 +1046,9 @@ namespace {
             if (point.kind == PointKind::Npc ? !options.show_npcs : !options.show_chests_and_shrines) {
                 continue;
             }
+            if (point.kind != PointKind::Chest && ground_painted && options.show_game_icons && GameMapIcons::Near(point.game.x, point.game.y, 250.f)) {
+                continue;
+            }
             const auto pos = view.GameToScreen(point.game);
             if (!view.Contains(pos)) {
                 continue;
@@ -1343,7 +1347,7 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
     }
     if (chests_and_shrines) {
         for (const auto& point : points) {
-            if (point.kind == PointKind::Npc) {
+            if (point.kind == PointKind::Npc || (point.kind == PointKind::Shrine && GameMapIcons::Near(point.game.x, point.game.y, 250.f))) {
                 continue;
             }
             const auto at = to_screen(point.game.x, point.game.y);
@@ -1361,7 +1365,7 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
         for (const auto& point : points) {
             const char* glyph = nullptr;
             auto icon = MapIcons::Icon::Npc;
-            if (point.kind != PointKind::Npc || !ServiceTag(point.name, glyph, icon)) {
+            if (point.kind != PointKind::Npc || !ServiceTag(point.name, glyph, icon) || GameMapIcons::Near(point.game.x, point.game.y, 250.f)) {
                 continue;
             }
             const auto at = to_screen(point.game.x, point.game.y);
@@ -1446,6 +1450,8 @@ void MissionMap::Draw(IDirect3DDevice9*)
     tooltip.clear();
     auto* draw_list = ImGui::GetBackgroundDrawList();
     draw_list->PushClipRect(view.top_left, view.bottom_right, true);
+    draw_list->AddDrawCmd();
+    const auto first_command = draw_list->CmdBuffer.Size - 1;
 
     DrawTerrain(draw_list, view);
     if (options.show_navigation) {
@@ -1472,6 +1478,10 @@ void MissionMap::Draw(IDirect3DDevice9*)
             GameMapIcons::Draw(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, view.top_left, view.bottom_right, 30.f * GwUi::Scale());
         }
         Minimap::DrawParty(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, view.top_left, view.bottom_right);
+    }
+    // the game's tooltips lie under what we paint, so leave their place open
+    if (ImVec2 tip_min, tip_max; GameTooltip::Rect(tip_min, tip_max)) {
+        GameTooltip::CutOut(draw_list, first_command, tip_min, tip_max);
     }
     draw_list->PopClipRect();
 
