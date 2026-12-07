@@ -124,6 +124,7 @@ namespace {
     constexpr uint32_t INVENTORY_HASH = 2874675009u;
     constexpr uint32_t MODEL_HASH = 1747576232u;
     bool cover = false;
+    bool central = false; // a hole for the figure only, between the two columns of slots
 
     GW::UI::Frame* FindVisible(const uint32_t hash, const GW::UI::Frame* inside = nullptr)
     {
@@ -168,6 +169,10 @@ namespace {
             cover = !cover;
             Log::Log("probe: cover %s", cover ? "on" : "off");
         }
+        else if (what == L"central") {
+            central = !central;
+            Log::Log("probe: central hole %s", central ? "on" : "off");
+        }
         else if (what == L"nudge" && argc > 2) {
             const auto number = [argc, argv](const int index) { return index < argc ? std::wcstof(argv[index], nullptr) : 0.f; };
             Nudge(number(2), number(3), number(4), number(5));
@@ -199,8 +204,16 @@ void FrameProbe::Draw(IDirect3DDevice9*)
     // everything of the game's window is painted over except the model: if it still moves and lights, the idea holds
     const auto outer_min = window->position.GetTopLeftOnScreen(window);
     const auto outer_max = window->position.GetBottomRightOnScreen(window);
-    const auto hole_min = model->position.GetTopLeftOnScreen(model);
-    const auto hole_max = model->position.GetBottomRightOnScreen(model);
+    auto hole_min = model->position.GetTopLeftOnScreen(model);
+    auto hole_max = model->position.GetBottomRightOnScreen(model);
+    if (central) {
+        // the columns of slots take a fifth of the width on each side
+        const auto side = (hole_max.x - hole_min.x) * 0.2f;
+        hole_min.x += side;
+        hole_max.x -= side;
+        hole_min.y += (hole_max.y - hole_min.y) * 0.03f;
+        hole_max.y -= (hole_max.y - hole_min.y) * 0.1f;
+    }
     const auto draw_list = ImGui::GetBackgroundDrawList();
     constexpr ImU32 color = IM_COL32(26, 30, 36, 255);
     draw_list->AddRectFilled({outer_min.x, outer_min.y}, {outer_max.x, hole_min.y}, color);
