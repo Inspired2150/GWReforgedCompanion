@@ -337,8 +337,8 @@ namespace {
         return found != seen_elites.end() ? found->second : GW::Constants::SkillID::No_Skill;
     }
 
-    // Guild Wars 2's spiked ring over the end of the bar, with the elite skill's picture in it
-    void DrawBossMark(ImDrawList* draw_list, const ImVec2& origin, const float width, const float scale, const GW::Constants::SkillID elite)
+    // Guild Wars 2's spiked ring over the end of the bar, with its helm; the elite skill is named under the bar
+    void DrawBossMark(ImDrawList* draw_list, const ImVec2& origin, const float width, const float scale)
     {
         static IDirect3DTexture9** art = nullptr;
         if (!art) {
@@ -351,13 +351,6 @@ namespace {
         const ImVec2 centre{origin.x + width + 31.f * scale, origin.y + 10.f * scale}; // of the ring's middle
         const ImVec2 min{centre.x - size / 2.f, centre.y - size * 0.378f};
         draw_list->AddImage(*art, min, {min.x + size, min.y + size});
-        if (elite != GW::Constants::SkillID::No_Skill) {
-            if (const auto icon = GameData::SkillIcon(elite); icon && *icon) {
-                const auto radius = size * 0.2f;
-                draw_list->AddImageRounded(*icon, {centre.x - radius, centre.y - radius}, {centre.x + radius, centre.y + radius}, {0.04f, 0.04f}, {0.96f, 0.96f}, IM_COL32_WHITE, radius);
-                draw_list->AddCircle(centre, radius, IM_COL32(20, 6, 26, 230), 0, 1.6f * scale);
-            }
-        }
     }
 
     std::unique_ptr<EncString> target_name;
@@ -491,7 +484,7 @@ void TargetFrame::Draw(IDirect3DDevice9*)
         const auto health = std::clamp(target->hp, 0.f, 1.f);
         DrawBar(draw_list, bar_min, width, bar_height, health, fill);
         if (boss) {
-            DrawBossMark(draw_list, origin, width, scale, elite);
+            DrawBossMark(draw_list, origin, width, scale);
         }
 
         // name and level go on top of the ring where they meet
