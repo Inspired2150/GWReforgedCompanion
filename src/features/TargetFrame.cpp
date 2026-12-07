@@ -35,7 +35,7 @@ namespace {
     constexpr float BAR_TOP = 16.f;
     constexpr float BAR_HEIGHT = 14.f;
     constexpr float NAME_SIZE = 14.5f;
-    constexpr float LEVEL_SIZE = 12.5f;
+    constexpr float LEVEL_SIZE = 14.f;
     constexpr float OVERHANG = 1.1f; // the painted track runs a little past the bar before it has faded out
 
     enum class Kind { Boon, Weapon, Hex, Condition };
@@ -517,8 +517,8 @@ void TargetFrame::Draw(IDirect3DDevice9*)
 
         const auto enemy = target->allegiance == GW::Constants::Allegiance::Enemy;
         const auto neutral = target->allegiance == GW::Constants::Allegiance::Neutral;
-        const auto name_color = enemy ? IM_COL32(238, 112, 94, 255) : neutral ? IM_COL32(238, 210, 96, 255) : IM_COL32(136, 214, 118, 255);
-        const auto fill = enemy ? IM_COL32(204, 48, 34, 255) : neutral ? IM_COL32(210, 168, 40, 255) : IM_COL32(72, 166, 52, 255);
+        const auto name_color = enemy ? IM_COL32(232, 102, 94, 255) : neutral ? IM_COL32(238, 210, 96, 255) : IM_COL32(136, 214, 118, 255);
+        const auto fill = enemy ? IM_COL32(178, 40, 30, 255) : neutral ? IM_COL32(210, 168, 40, 255) : IM_COL32(72, 166, 52, 255);
         const auto name_size = NAME_SIZE * scale;
         const auto level_size = LEVEL_SIZE * scale;
         // both stand on the same line, a few pixels above the bar
@@ -534,7 +534,7 @@ void TargetFrame::Draw(IDirect3DDevice9*)
             Text(draw_list, name_size, {origin.x, origin.y + baseline - ascent * name_size}, name_color, name.c_str());
             draw_list->PopClipRect();
         }
-        Text(draw_list, level_size, {origin.x + width - level_width, origin.y + baseline - ascent * level_size}, IM_COL32_WHITE, level, Fonts::QuestBold());
+        Text(draw_list, level_size, {origin.x + width - level_width - 3.f * scale, origin.y + baseline - ascent * level_size}, IM_COL32_WHITE, level, Fonts::QuestBold());
 
         const ImVec2 bar_min{origin.x, origin.y + std::floor(BAR_TOP * scale)};
         const auto bar_height = std::floor(BAR_HEIGHT * scale);
@@ -547,7 +547,7 @@ void TargetFrame::Draw(IDirect3DDevice9*)
         char percent[8];
         snprintf(percent, sizeof(percent), "%.0f%%", std::ceil(health * 100.f));
         const auto percent_x = bar_min.x + (width - TextWidth(lettering, percent)) / 2.f;
-        Text(draw_list, lettering, {percent_x, text_y}, IM_COL32(244, 212, 204, 255), percent);
+        Text(draw_list, lettering, {percent_x, text_y}, IM_COL32(236, 188, 178, 255), percent);
         if (options.show_health_points) {
             if (const auto max_hp = GameData::MaxHp(target)) {
                 char points[16];
