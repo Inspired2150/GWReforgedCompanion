@@ -41,10 +41,9 @@ namespace {
     enum class Kind { Boon, Weapon, Hex, Condition };
 
     struct Shown {
-        GW::Constants::SkillID skill = GW::Constants::SkillID::No_Skill; // none: only the kind is known
+        GW::Constants::SkillID skill = GW::Constants::SkillID::No_Skill;
         Kind kind = Kind::Boon;
         float remaining = 0.f; // 0 when there is no timer to show
-        const char* unnamed = nullptr;
     };
 
     // ---- watching skills land, for the effects the game does not list on other people ----
@@ -172,12 +171,11 @@ namespace {
         }
     }
 
-    // What the game's flags say, filled in with the names learned from casts
+    // Only what can be named: the conditions the game flags one by one, and what was seen landing
     std::vector<Shown> FromWatching(const GW::AgentLiving* agent)
     {
         std::vector<Shown> shown;
         const auto condition = [&shown](const GW::Constants::SkillID skill) { shown.push_back({skill, Kind::Condition}); };
-        const auto before = shown.size();
         if (agent->GetIsBleeding()) {
             condition(GW::Constants::SkillID::Bleeding);
         }
@@ -190,14 +188,10 @@ namespace {
         if (agent->GetIsCrippled()) {
             condition(GW::Constants::SkillID::Crippled);
         }
-        if (agent->GetIsConditioned() && shown.size() == before) {
-            shown.push_back({GW::Constants::SkillID::No_Skill, Kind::Condition, 0.f, "A condition: blind, burning, dazed, disease or weakness"});
-        }
 
         const auto now = GetTickCount64();
         std::scoped_lock lock(mutex);
         const auto found = landed.find(agent->agent_id);
-        bool hex = false, boon = false, weapon = false;
         if (found != landed.end()) {
             std::erase_if(found->second, [&](const Tracked& entry) {
                 const auto age = static_cast<float>(now - entry.start) / 1000.f;
@@ -213,20 +207,7 @@ namespace {
             for (const auto& entry : found->second) {
                 const auto remaining = entry.exact && entry.duration > 0.f ? std::max(0.f, entry.duration - static_cast<float>(now - entry.start) / 1000.f) : 0.f;
                 shown.push_back({entry.skill, entry.kind, remaining});
-                hex |= entry.kind == Kind::Hex;
-                boon |= entry.kind == Kind::Boon;
-                weapon |= entry.kind == Kind::Weapon;
             }
-        }
-        // flagged, but nothing seen landing: say what kind, at least
-        if (!hex && (agent->GetIsHexed() || agent->GetIsDegenHexed())) {
-            shown.push_back({GW::Constants::SkillID::No_Skill, Kind::Hex, 0.f, "Hexed"});
-        }
-        if (!boon && agent->GetIsEnchanted()) {
-            shown.push_back({GW::Constants::SkillID::No_Skill, Kind::Boon, 0.f, "Enchanted"});
-        }
-        if (!weapon && agent->GetIsWeaponSpelled()) {
-            shown.push_back({GW::Constants::SkillID::No_Skill, Kind::Weapon, 0.f, "Under a weapon spell"});
         }
         return shown;
     }
@@ -320,7 +301,7 @@ namespace {
                           : effect.kind == Kind::Weapon ? IM_COL32(110, 220, 220, 255)
                           : effect.kind == Kind::Hex    ? IM_COL32(205, 130, 250, 255)
                                                         : IM_COL32(240, 236, 232, 255);
-        const auto icon = effect.skill != GW::Constants::SkillID::No_Skill ? GameData::SkillIcon(effect.skill) : nullptr;
+        const auto icon = GameData::SkillIcon(effect.skill);
         draw_list->AddPolyline(shape, 5, IM_COL32(0, 0, 0, 230), ImDrawFlags_Closed, 3.5f * scale);
         if (icon && *icon) {
             // the skill's picture, cut to the shape
@@ -339,8 +320,7 @@ namespace {
         }
         else {
             const auto fill = effect.kind == Kind::Hex ? IM_COL32(86, 40, 110, 245) : effect.kind == Kind::Condition ? IM_COL32(120, 36, 30, 245) : effect.kind == Kind::Weapon ? IM_COL32(24, 100, 110, 245) : IM_COL32(120, 90, 30, 245);
-            draw_list->AddConvexPolyFilled(shape, 5, fill);
-            Text(draw_list, 15.f * scale, {min.x + (w - TextWidth(15.f * scale, "?")) / 2.f, min.y + h / 2.f - 8.f * scale}, IM_COL32_WHITE, "?");
+            draw_list->AddConvexPolyFilled(shape, 5, fill); // for the moment the picture takes to load
         }
         draw_list->AddPolyline(shape, 5, edge, ImDrawFlags_Closed, std::max(1.f, 1.4f * scale));
         if (effect.remaining > 0.f && effect.remaining < 100000.f) {
@@ -564,7 +544,7 @@ void TargetFrame::Draw(IDirect3DDevice9*)
             DrawEffect(draw_list, effects[i], min, max, scale);
             if (ImGui::IsMouseHoveringRect(min, max, false)) {
                 const auto& effect = effects[i];
-                const auto name = effect.unnamed ? std::string(effect.unnamed) : GameData::SkillName(effect.skill)->string();
+                const auto name = GameData::SkillName(effect.skill)->string();
                 if (!name.empty()) {
                     GwUi::PushTheme();
                     ImGui::SetTooltip("%s", name.c_str());
@@ -597,6 +577,6 @@ void TargetFrame::DrawPage()
     BeginCard("Effects", ICON_FA_MAGIC);
     Toggle("Effects under the bar", &options.show_effects);
     Toggle("Name hexes and enchantments on others", &options.watch_casts,
-           "The game only says that someone is hexed or enchanted. This names them by watching skills land, so it knows only what it has seen. Never in PvP.");
+           "The game does not list them on other people. This learns them by watching skills land, so only what it has seen is shown. Never in PvP.");
     EndCard();
 }
