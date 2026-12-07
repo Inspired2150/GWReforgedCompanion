@@ -525,6 +525,21 @@ namespace {
         return critical;
     }
 
+    // The grainy brush-stroke fill of the target frame's health bar, in the bar's own colour. The picture is a little
+    // darker than white, so the colour is lifted to match.
+    void PaintFill(ImDrawList* draw_list, const ImVec2& min, const ImVec2& max, const ImU32 color, const float fraction, const float fallback_top, const float fallback_bottom)
+    {
+        static IDirect3DTexture9** fill = nullptr;
+        if (!fill) {
+            fill = Textures::FromAsset("gw2/target/fill.png");
+        }
+        if (fill && *fill) {
+            draw_list->AddImage(*fill, min, max, {0.f, 0.f}, {std::clamp(fraction, 0.f, 1.f), 1.f}, Scale(color, 1.2f));
+            return;
+        }
+        draw_list->AddRectFilledMultiColor(min, max, Scale(color, fallback_top), Scale(color, fallback_top), Scale(color, fallback_bottom), Scale(color, fallback_bottom));
+    }
+
     ImU32 BarColor(const FrameView& view)
     {
         if (settings.style == 1 && settings.dynamic_health_color) {
@@ -576,8 +591,7 @@ namespace {
         const auto fill_color = BarColor(view);
         const auto fill_right = bar_left + (bar_right - bar_left) * std::clamp(view.shown_health, 0.f, 1.f);
         if (fill_right > bar_left) {
-            draw_list->AddRectFilledMultiColor({bar_left, bar_top}, {fill_right, bar_bottom}, Scale(fill_color, 1.15f), Scale(fill_color, 1.15f), Scale(fill_color, 0.72f), Scale(fill_color, 0.72f));
-            draw_list->AddRectFilled({bar_left, bar_top}, {fill_right, bar_top + 1.f}, IM_COL32(255, 255, 255, 40));
+            PaintFill(draw_list, {bar_left, bar_top}, {fill_right, bar_bottom}, fill_color, view.shown_health, 1.15f, 0.72f);
         }
         if (show_energy) {
             const ImVec2 energy_min{bar_left, bar_bottom + inner};
@@ -843,7 +857,7 @@ namespace {
         const auto fill_color = BarColor(view);
         const auto fill_right = bar_min.x + portrait_width * std::clamp(shown, 0.f, 1.f);
         if (fill_right > bar_min.x) {
-            draw_list->AddRectFilledMultiColor({bar_min.x, bar_min.y + 1.f}, {fill_right, portrait_max.y}, Scale(fill_color, 1.14f), Scale(fill_color, 1.14f), Scale(fill_color, 0.86f), Scale(fill_color, 0.86f));
+            PaintFill(draw_list, {bar_min.x, bar_min.y + 1.f}, {fill_right, portrait_max.y}, fill_color, shown, 1.14f, 0.86f);
         }
         draw_list->AddLine(bar_min, {portrait_max.x, bar_min.y}, IM_COL32(0, 0, 0, 255));
 
