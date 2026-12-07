@@ -7,14 +7,19 @@ runs on its own or side by side with GWToolbox++ (see [NOTICE.md](NOTICE.md) for
 ## What is in it
 
 - **Unit Frames**: party, heroes, henchmen and pets in separate, draggable groups, with portraits and a choice of
-  classic or Guild Wars 2 style health bars.
+  classic or Guild Wars 2 style health bars. Effects sit in three rows as in Guild Wars 2: temporary buffs, lasting
+  buffs, then conditions and hexes.
 - **Experience Bar** with skill points earned.
 - **Action Bar**: the Guild Wars 2 bottom bar, with a health globe, your skills split to either side, energy and effects.
+- **Pet Bar**: for your own pet, above the left half of the action bar: fight, guard and avoid combat buttons, its health,
+  and the Guild Wars 2 pet portrait that looks most like it.
 - **Quest Tracker**: your active quest, story quest and the other quests on the map, laid out like Guild Wars 2's.
-- **Damage Meter**: bars per player with per-second, percentage and compact number options, and sizes you can tune.
+- **Damage Meter**: bars per player in the style of the minimap and target frame, with per-second, percentage and
+  compact number options, a breakdown per skill and target, and sizes you can tune.
 - **Loot Beams**: pillars of light over drops worth picking up, coloured by quality, with a price filter for valuables.
 - **Fast Travel**: hold a key for a wheel of your cities and let go to travel there.
-- **Target Frame**: your target's name, level and health, with the conditions, hexes and enchantments on them.
+- **Target Frame**: your target's name, level and health, with the conditions, hexes and enchantments on them. The outline
+  of each effect runs out as the effect does.
 - **Navigation**: place a marker (or follow your active quest) and a line leads you there on the minimap, the mission
   map, the world map and on the ground in front of you, through other zones when it has to. For a destination on
   another continent it leads to the boat.
@@ -26,6 +31,23 @@ runs on its own or side by side with GWToolbox++ (see [NOTICE.md](NOTICE.md) for
 - **World map**: quest exclamation points you can hover and right-click (make a quest active), and routes across zones.
 
 Everything is configured from the GW Companion window (its own floating button, or the launcher).
+
+## Screenshots
+
+![The interface in game](docs/screenshots/overview.jpg)
+
+| | |
+|---|---|
+| **Pet bar, energy and action bar** | **Unit frames** |
+| ![Pet bar and action bar](docs/screenshots/pet-bar-and-action-bar.png) | ![Unit frames](docs/screenshots/unit-frames.png) |
+| **Target frame** | **Quest tracker** |
+| ![Target frame](docs/screenshots/target-frame.png) | ![Quest tracker](docs/screenshots/quest-tracker.png) |
+| **Damage meter** | **Damage meter breakdown** |
+| ![Damage meter](docs/screenshots/damage-meter.png) | ![Damage meter breakdown](docs/screenshots/damage-meter-tooltip.png) |
+| **Minimap** | |
+| ![Minimap](docs/screenshots/minimap.png) | |
+
+The Guild Wars 2 style pieces are drawn from ArenaNet's textures, see [Art](#art) below.
 
 ## Using it
 
