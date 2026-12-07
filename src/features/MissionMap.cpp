@@ -113,6 +113,7 @@ namespace {
         std::string name;
         PointKind kind = PointKind::Npc;
         bool seen = false;
+        bool opened = false; // a chest that has been used, for as long as you are here
     };
 
     struct Marker {
@@ -599,6 +600,8 @@ namespace {
                 continue;
             }
             const auto kind = chest ? PointKind::Chest : shrine ? PointKind::Shrine : PointKind::Npc;
+            // a chest that has been used is no longer something you can interact with
+            const bool opened = chest && gadget && !GW::Agents::GetAgentMatchesFlags(agent, GW::TargetFilter::Gadgets);
             const GW::Vec2f position{agent->pos.x, agent->pos.y};
             bool known = false;
             for (auto& point : points) {
@@ -608,12 +611,13 @@ namespace {
                     point.encoded = encoded_name;
                     point.name = decoded;
                     point.seen = true;
+                    point.opened = opened;
                     known = true;
                     break;
                 }
             }
             if (!known) {
-                points.push_back({position, encoded_name, decoded, kind, true});
+                points.push_back({position, encoded_name, decoded, kind, true, opened});
                 points_changed = true;
             }
         }
@@ -1017,7 +1021,7 @@ namespace {
         {"requisition", ICON_FA_EXCHANGE_ALT, MapIcons::Icon::Trader},
         {"skill", ICON_FA_BOOK, MapIcons::Icon::SkillTrainer},
         {"guild", ICON_FA_FLAG, MapIcons::Icon::Guild},
-        {"storage", ICON_FA_ARCHIVE, MapIcons::Icon::ChestOpened},
+        {"storage", ICON_FA_ARCHIVE, MapIcons::Icon::Chest},
         {"priest", ICON_FA_PRAYING_HANDS, MapIcons::Icon::Priest},
     };
 
@@ -1070,7 +1074,7 @@ namespace {
             const auto tint = [shade](const ImU32 color) {
                 return (color & 0x00FFFFFFu) | (shade << IM_COL32_A_SHIFT);
             };
-            const auto hover_text = std::format("{}{}", point.name, point.seen ? "" : "\nRemembered from an earlier visit");
+            const auto hover_text = std::format("{}{}{}", point.name, point.opened ? " (opened)" : "", point.seen ? "" : "\nRemembered from an earlier visit");
             if (point.kind == PointKind::Npc) {
                 const char* glyph = nullptr;
                 auto icon = MapIcons::Icon::Npc;
@@ -1092,7 +1096,8 @@ namespace {
             }
             else {
                 const bool chest = point.kind == PointKind::Chest;
-                if (!MapIcons::Draw(draw_list, chest ? MapIcons::Icon::Chest : MapIcons::Icon::Shrine, pos, radius * 2.4f, IM_COL32(255, 255, 255, static_cast<int>(shade)))) {
+                const auto icon = !chest ? MapIcons::Icon::Shrine : point.opened ? MapIcons::Icon::ChestOpened : MapIcons::Icon::Chest;
+                if (!MapIcons::Draw(draw_list, icon, pos, radius * 2.4f, IM_COL32(255, 255, 255, static_cast<int>(shade)))) {
                     Badge(draw_list, pos, radius, chest ? ICON_FA_BOX : ICON_FA_PRAYING_HANDS, tint(chest ? CHEST_COLOR : SHRINE_COLOR), scale);
                 }
             }
@@ -1368,10 +1373,11 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
                 continue;
             }
             const bool chest = point.kind == PointKind::Chest;
-            if (!MapIcons::Draw(draw_list, chest ? MapIcons::Icon::Chest : MapIcons::Icon::Shrine, at, radius * 2.3f, IM_COL32(255, 255, 255, point.seen ? 255 : 150))) {
+            const auto icon = !chest ? MapIcons::Icon::Shrine : point.opened ? MapIcons::Icon::ChestOpened : MapIcons::Icon::Chest;
+            if (!MapIcons::Draw(draw_list, icon, at, radius * 2.3f, IM_COL32(255, 255, 255, point.seen ? 255 : 150))) {
                 Badge(draw_list, at, radius, chest ? ICON_FA_BOX : ICON_FA_PRAYING_HANDS, chest ? CHEST_COLOR : SHRINE_COLOR, scale);
             }
-            hover(at, point.name);
+            hover(at, point.opened ? point.name + " (opened)" : point.name);
         }
     }
     if (townspeople) {
