@@ -5,6 +5,7 @@
 #include "features/DamageMeter.h"
 #include "features/ExperienceBar.h"
 #include "features/ItemTools.h"
+#include "features/LootBeams.h"
 #include "features/Minimap.h"
 #include "features/MissionMap.h"
 #include "features/Navigation.h"
@@ -21,6 +22,7 @@ namespace {
         {
             Features::Add(&Navigation::Instance());
             Features::Add(&NavigationTrail::Instance());
+            Features::Add(&LootBeams::Instance());
             Features::Add(&MissionMap::Instance()); // covers the trail on the ground, but not the bars below
             Features::Add(&ExperienceBar::Instance());
             Features::Add(&ActionBar::Instance());

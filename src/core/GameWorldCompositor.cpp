@@ -1,5 +1,6 @@
 #include "Common.h"
 
+#include <set>
 #include <DirectXMath.h>
 
 #include <GWCA/GameEntities/Camera.h>
@@ -51,6 +52,7 @@ namespace {
     // Registered overlay draws, invoked in registration order between world and HUD.
     std::vector<std::pair<int, GameWorldCompositor::DrawCallback>> callbacks;
     std::atomic<bool> callbacks_active{true};
+    std::set<int> wanting; // callbacks with something to draw
     int next_token = 1;
 
     // === shared world-draw pipeline ===
@@ -294,14 +296,21 @@ void GameWorldCompositor::UnregisterDraw(const int token)
         return;
     }
     std::erase_if(callbacks, [token](const auto& entry) { return entry.first == token; });
+    SetActive(token, false);
     if (callbacks.empty()) {
         RemoveHook();
     }
 }
 
-void GameWorldCompositor::SetCallbacksActive(const bool active)
+void GameWorldCompositor::SetActive(const int token, const bool active)
 {
-    callbacks_active = active;
+    if (active) {
+        wanting.insert(token);
+    }
+    else {
+        wanting.erase(token);
+    }
+    callbacks_active = !wanting.empty();
 }
 
 #ifdef _DEBUG

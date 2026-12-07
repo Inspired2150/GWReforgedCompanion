@@ -12,8 +12,9 @@ namespace GameWorldCompositor {
     int RegisterDraw(DrawCallback callback);
     void UnregisterDraw(int token);
 
-    // While false the compositor does not split the game's render pass; the original frame is left untouched.
-    void SetCallbacksActive(bool active);
+    // Whether this callback has something to draw at the moment. While none has, the compositor does not split the game's
+    // render pass and the original frame is left untouched.
+    void SetActive(int token, bool active);
 
     // True once the hook is installed and operational; false if scanning/installing it failed.
     // A module that can also draw on top of the UI should fall back to that when this is false.
