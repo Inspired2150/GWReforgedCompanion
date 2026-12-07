@@ -21,10 +21,12 @@
 #include "../core/GameFrame.h"
 #include "../core/GameData.h"
 #include "../core/Settings.h"
+#include "../core/SkillTooltip.h"
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "TargetFrame.h"
+#include "WorldMapConstants.h"
 
 namespace ValueID = GW::Packet::StoC::GenericValueID;
 
@@ -38,6 +40,9 @@ namespace {
     constexpr float NAME_SIZE = 14.5f;
     constexpr float LEVEL_SIZE = 14.f;
     constexpr float OVERHANG = 1.1f; // the painted track runs a little past the bar before it has faded out
+    constexpr float RING = 84.f;     // the boss mark, which sits over the right end of the bar
+    constexpr float HEADROOM = 24.f; // how far it reaches above the name
+    constexpr float EFFECT_GAP = 5.f;
 
     enum class Kind { Boon, Weapon, Hex, Condition };
 
@@ -45,6 +50,7 @@ namespace {
         GW::Constants::SkillID skill = GW::Constants::SkillID::No_Skill;
         Kind kind = Kind::Boon;
         float remaining = 0.f; // 0 when there is no timer to show
+        int rank = -1;         // the caster's, which decides the numbers; below 0 when unknown
     };
 
     // ---- watching skills land, for the effects the game does not list on other people ----
@@ -60,11 +66,13 @@ namespace {
         uint64_t start;
         float duration; // seconds; 0 lasts until the game says it is gone
         bool exact;     // the caster's attribute rank was known, so the countdown can be shown
+        int rank;       // that rank, or -1
     };
 
     std::mutex mutex;
     std::map<uint32_t, Cast> casting;                // by caster
     std::map<uint32_t, std::vector<Tracked>> landed; // by the one it is on
+    std::map<uint32_t, GW::Constants::SkillID> seen_elites; // by the one who used it
     GW::HookEntry hook_entry;
 
     bool Watching()
@@ -102,10 +110,12 @@ namespace {
         // how long it lasts follows the caster's rank, which is only known for you and your heroes
         float rank = 12.f;
         bool exact = false;
+        int known_rank = -1;
         const auto attribute = static_cast<uint32_t>(skill->attribute);
         if (attribute < 45) {
             if (const auto attributes = GW::PartyMgr::GetAgentAttributes(caster)) {
                 rank = static_cast<float>(attributes[attribute].level);
+                known_rank = static_cast<int>(attributes[attribute].level);
                 exact = true;
             }
         }
@@ -119,13 +129,24 @@ namespace {
         }
         auto& list = landed[on];
         std::erase_if(list, [skill_id](const Tracked& entry) { return entry.skill == skill_id; });
-        list.push_back({skill_id, kind, GetTickCount64(), std::round(duration), exact});
+        list.push_back({skill_id, kind, GetTickCount64(), std::round(duration), exact, known_rank});
     }
 
     // a: who is casting, b: on whom
     void OnCastStarted(const uint32_t value_id, const uint32_t caster, const uint32_t victim, const uint32_t skill_id)
     {
-        if (!skill_id || !Watching()) {
+        if (!skill_id) {
+            return;
+        }
+        // an elite is worth remembering whoever it lands on
+        const auto area = GW::Map::GetCurrentMapInfo();
+        if (options.visible && options.show_elite_skill && area && !area->GetIsPvP()) {
+            if (const auto skill = GW::SkillbarMgr::GetSkillConstantData(static_cast<GW::Constants::SkillID>(skill_id)); skill && skill->IsElite()) {
+                std::scoped_lock lock(mutex);
+                seen_elites[caster] = static_cast<GW::Constants::SkillID>(skill_id);
+            }
+        }
+        if (!Watching()) {
             return;
         }
         std::scoped_lock lock(mutex);
@@ -139,6 +160,9 @@ namespace {
 
     void OnGenericValueTarget(GW::HookStatus*, const GW::Packet::StoC::GenericValueTarget* packet)
     {
+        if (packet->Value_id != ValueID::skill_activated && packet->Value_id != ValueID::instant_skill_activated && packet->Value_id != ValueID::attack_skill_activated) {
+            return;
+        }
         // for casts with a target, the packet names them the other way round
         if (packet->Value_id == ValueID::instant_skill_activated) {
             OnCastStarted(packet->Value_id, packet->caster, packet->target, packet->value);
@@ -153,6 +177,7 @@ namespace {
         switch (packet->value_id) {
             case ValueID::skill_activated:
             case ValueID::instant_skill_activated:
+            case ValueID::attack_skill_activated:
                 OnCastStarted(packet->value_id, packet->agent_id, packet->agent_id, packet->value);
                 break;
             case ValueID::skill_finished: {
@@ -207,7 +232,7 @@ namespace {
             });
             for (const auto& entry : found->second) {
                 const auto remaining = entry.exact && entry.duration > 0.f ? std::max(0.f, entry.duration - static_cast<float>(now - entry.start) / 1000.f) : 0.f;
-                shown.push_back({entry.skill, entry.kind, remaining});
+                shown.push_back({entry.skill, entry.kind, remaining, entry.rank});
             }
         }
         return shown;
@@ -231,7 +256,7 @@ namespace {
                                                                                      : Kind::Boon;
             const auto remaining = effect.duration > 0.f ? static_cast<float>(effect.GetTimeRemaining()) / 1000.f : 0.f;
             if (std::ranges::none_of(shown, [&effect](const Shown& other) { return other.skill == effect.skill_id; })) {
-                shown.push_back({effect.skill_id, kind, remaining});
+                shown.push_back({effect.skill_id, kind, remaining, static_cast<int>(effect.attribute_level)});
             }
         }
         return true;
@@ -337,6 +362,45 @@ namespace {
         }
     }
 
+    // The elite a boss is listed as carrying on this map, or else one it has been seen to use
+    GW::Constants::SkillID EliteOf(const GW::AgentLiving* agent, const std::string& name)
+    {
+        if (agent->GetHasBossGlow() && !name.empty()) {
+            const auto map = GW::Map::GetMapID();
+            for (const auto& boss : WorldMapConstants::elite_boss_locations) {
+                if (boss.map_id == map && _stricmp(boss.boss_name, name.c_str()) == 0) {
+                    return boss.skill_id;
+                }
+            }
+        }
+        std::scoped_lock lock(mutex);
+        const auto found = seen_elites.find(agent->agent_id);
+        return found != seen_elites.end() ? found->second : GW::Constants::SkillID::No_Skill;
+    }
+
+    // Guild Wars 2's spiked ring over the end of the bar, with the elite skill's picture in it
+    void DrawBossMark(ImDrawList* draw_list, const ImVec2& origin, const float width, const float scale, const GW::Constants::SkillID elite)
+    {
+        static IDirect3DTexture9** art = nullptr;
+        if (!art) {
+            art = Textures::FromAsset("gw2/target/boss.png");
+        }
+        if (!art || !*art) {
+            return;
+        }
+        const auto size = RING * scale;
+        const ImVec2 centre{origin.x + width + 31.f * scale, origin.y + 10.f * scale}; // of the ring's middle
+        const ImVec2 min{centre.x - size / 2.f, centre.y - size * 0.378f};
+        draw_list->AddImage(*art, min, {min.x + size, min.y + size});
+        if (elite != GW::Constants::SkillID::No_Skill) {
+            if (const auto icon = GameData::SkillIcon(elite); icon && *icon) {
+                const auto radius = size * 0.2f;
+                draw_list->AddImageRounded(*icon, {centre.x - radius, centre.y - radius}, {centre.x + radius, centre.y + radius}, {0.04f, 0.04f}, {0.96f, 0.96f}, IM_COL32_WHITE, radius);
+                draw_list->AddCircle(centre, radius, IM_COL32(20, 6, 26, 230), 0, 1.6f * scale);
+            }
+        }
+    }
+
     std::unique_ptr<EncString> target_name;
     std::wstring target_encoded;
 
@@ -360,7 +424,9 @@ void TargetFrame::Shutdown()
     std::scoped_lock lock(mutex);
     casting.clear();
     landed.clear();
+    seen_elites.clear();
     target_name.reset();
+    SkillTooltip::Shutdown();
 }
 
 void TargetFrame::Update(float)
@@ -373,6 +439,7 @@ void TargetFrame::Update(float)
         std::scoped_lock lock(mutex);
         casting.clear();
         landed.clear();
+        seen_elites.clear();
     }
     if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Loading) {
         // without a target the game has nothing to show, so there is nothing to bring back either
@@ -419,17 +486,18 @@ void TargetFrame::Draw(IDirect3DDevice9*)
     }
     const auto icon_width = 20.f * scale;
     const auto icon_height = 21.f * scale;
-    const auto gap = 1.5f * scale;
+    const auto gap = EFFECT_GAP * scale;
     const auto per_row = std::max(1, static_cast<int>((width + gap) / (icon_width + gap)));
     const auto rows = (static_cast<int>(effects.size()) + per_row - 1) / per_row;
-    const auto height = 34.f * scale + (rows ? 4.f * scale + static_cast<float>(rows) * (icon_height + 3.f * scale) : 0.f);
+    const auto name_text = target_name ? target_name->string() : std::string();
+    const auto elite = EliteOf(target, name_text);
+    const bool boss = options.show_boss_art && target->GetHasBossGlow();
+    const bool elite_line = options.show_elite_skill && elite != GW::Constants::SkillID::No_Skill;
+    const auto effects_top = (elite_line ? 54.f : 36.f) * scale;
+    const auto height = effects_top + static_cast<float>(rows) * (icon_height + gap);
+    const auto headroom = std::floor(HEADROOM * scale);
 
-    if (options.docked) {
-        ImGui::SetNextWindowPos({std::floor((display.x - width) / 2.f), std::floor(options.top * screen)}, ImGuiCond_Always);
-    }
-    else {
-        ImGui::SetNextWindowPos({std::floor((display.x - width) / 2.f), std::floor(options.top * screen)}, ImGuiCond_FirstUseEver);
-    }
+    ImGui::SetNextWindowPos({std::floor((display.x - width) / 2.f), std::floor(options.top * screen) - headroom}, options.docked ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, 0);
     ImGui::PushStyleColor(ImGuiCol_Border, 0);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
@@ -440,8 +508,9 @@ void TargetFrame::Draw(IDirect3DDevice9*)
         flags |= ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs; // clicks go through to the game
     }
     if (ImGui::Begin("Target Frame", nullptr, flags)) {
-        const auto origin = ImGui::GetCursorScreenPos();
-        ImGui::Dummy({width * OVERHANG, height});
+        const auto corner = ImGui::GetCursorScreenPos();
+        const ImVec2 origin{corner.x, corner.y + headroom};
+        ImGui::Dummy({width + 80.f * scale, height + headroom});
         const auto draw_list = ImGui::GetWindowDrawList();
 
         const auto enemy = target->allegiance == GW::Constants::Allegiance::Enemy;
@@ -457,18 +526,36 @@ void TargetFrame::Draw(IDirect3DDevice9*)
         char level[8];
         snprintf(level, sizeof(level), "%u", static_cast<unsigned>(target->level));
         const auto level_width = TextWidth(level_size, level, Fonts::QuestBold());
-        if (target_name) {
-            const auto& name = target_name->string();
-            draw_list->PushClipRect({origin.x - 2.f, origin.y - 2.f}, {origin.x + width - level_width - 8.f * scale, origin.y + 20.f * scale}, true);
-            Text(draw_list, name_size, {origin.x, origin.y + baseline - ascent * name_size}, name_color, name.c_str());
-            draw_list->PopClipRect();
-        }
-        Text(draw_list, level_size, {origin.x + width - level_width - 3.f * scale, origin.y + baseline - ascent * level_size}, IM_COL32_WHITE, level, Fonts::QuestBold());
 
         const ImVec2 bar_min{origin.x, origin.y + std::floor(BAR_TOP * scale)};
         const auto bar_height = std::floor(BAR_HEIGHT * scale);
         const auto health = std::clamp(target->hp, 0.f, 1.f);
         DrawBar(draw_list, bar_min, width, bar_height, health, fill);
+        if (boss) {
+            DrawBossMark(draw_list, origin, width, scale, elite);
+        }
+
+        // name and level go on top of the ring where they meet
+        if (!name_text.empty()) {
+            draw_list->PushClipRect({origin.x - 2.f, origin.y - 2.f}, {origin.x + width - level_width - 8.f * scale, origin.y + 20.f * scale}, true);
+            Text(draw_list, name_size, {origin.x, origin.y + baseline - ascent * name_size}, name_color, name_text.c_str());
+            draw_list->PopClipRect();
+        }
+        Text(draw_list, level_size, {origin.x + width - level_width - 3.f * scale, origin.y + baseline - ascent * level_size}, IM_COL32_WHITE, level, Fonts::QuestBold());
+
+        // where Guild Wars 2 lists a champion's tricks: the elite skill they carry
+        if (elite_line) {
+            const auto size = 14.f * scale;
+            const ImVec2 at{origin.x + 2.f * scale, origin.y + 34.f * scale};
+            const auto skill_name = GameData::SkillName(elite)->string();
+            const char* label = "Elite  \xe2\x80\xa2  ";
+            Text(draw_list, size, at, IM_COL32(214, 208, 198, 255), label);
+            const auto label_width = TextWidth(size, label);
+            Text(draw_list, size, {at.x + label_width, at.y}, IM_COL32(250, 212, 122, 255), skill_name.c_str());
+            if (ImGui::IsMouseHoveringRect(at, {at.x + label_width + TextWidth(size, skill_name.c_str()), at.y + size}, false)) {
+                SkillTooltip::Show(elite, -1);
+            }
+        }
 
         // the share left sits in the middle of the bar, the health itself on the left if asked for and known
         const auto lettering = NAME_SIZE * scale;
@@ -488,17 +575,11 @@ void TargetFrame::Draw(IDirect3DDevice9*)
         for (size_t i = 0; i < effects.size(); i++) {
             const auto column = static_cast<float>(static_cast<int>(i) % per_row);
             const auto row = static_cast<float>(static_cast<int>(i) / per_row);
-            const ImVec2 min{origin.x + column * (icon_width + gap), origin.y + 35.f * scale + row * (icon_height + 3.f * scale)};
+            const ImVec2 min{origin.x + column * (icon_width + gap), origin.y + effects_top + row * (icon_height + gap)};
             const ImVec2 max{min.x + icon_width, min.y + icon_height};
             DrawEffect(draw_list, effects[i], min, max, scale);
             if (ImGui::IsMouseHoveringRect(min, max, false)) {
-                const auto& effect = effects[i];
-                const auto name = GameData::SkillName(effect.skill)->string();
-                if (!name.empty()) {
-                    GwUi::PushTheme();
-                    ImGui::SetTooltip("%s", name.c_str());
-                    GwUi::PopTheme();
-                }
+                SkillTooltip::Show(effects[i].skill, effects[i].rank, effects[i].remaining);
             }
         }
     }
@@ -520,6 +601,8 @@ void TargetFrame::DrawPage()
         Toggle("Lock position", &options.lock_move, "Drag the frame to move it.");
     }
     SliderFloat("Size", &options.size, 0.7f, 2.f, "%.2f");
+    Toggle("Boss mark", &options.show_boss_art, "The spiked ring over bosses.");
+    Toggle("Elite skill", &options.show_elite_skill, "Under the bar: the elite a boss is known to carry, or one you have seen the target use.");
     Toggle("Hide the game's own target bar", &options.hide_game_display, "Takes the original off the screen while this frame is switched on.");
     Toggle("Health in numbers", &options.show_health_points, "Only where the game lets the companion know a maximum.");
     EndCard();

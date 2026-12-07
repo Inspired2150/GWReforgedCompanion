@@ -21,6 +21,8 @@ public:
         float size = 1.f;    // 1 is the size it has on a 1080p screen
         float top = 70.f;    // px below the top edge when docked, at that size
         bool show_health_points = false;
+        bool show_boss_art = true;
+        bool show_elite_skill = true;
         bool hide_game_display = true; // the game's own target bar
         bool show_effects = true;
         bool watch_casts = true; // name hexes and enchantments on others by watching skills land

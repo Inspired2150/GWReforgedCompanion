@@ -23,6 +23,7 @@
 #include "../core/GameData.h"
 #include "../core/Paths.h"
 #include "../core/Settings.h"
+#include "../core/SkillTooltip.h"
 #include "../core/Text.h"
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
@@ -218,6 +219,7 @@ namespace {
         GW::Constants::SkillID skill_id;
         ImU32 border;
         float remaining;
+        int rank = -1;
     };
 
     struct Auras {
@@ -370,10 +372,10 @@ namespace {
             const float remaining = effect.duration > 0.f ? static_cast<float>(effect.GetTimeRemaining()) / 1000.f : 0.f;
             switch (skill->type) {
                 case GW::Constants::SkillType::Condition:
-                    auras.harms.push_back({effect.skill_id, CONDITION_BORDER, remaining});
+                    auras.harms.push_back({effect.skill_id, CONDITION_BORDER, remaining, static_cast<int>(effect.attribute_level)});
                     break;
                 case GW::Constants::SkillType::Hex:
-                    hexes.push_back({effect.skill_id, HEX_BORDER, remaining});
+                    hexes.push_back({effect.skill_id, HEX_BORDER, remaining, static_cast<int>(effect.attribute_level)});
                     break;
                 case GW::Constants::SkillType::Enchantment:
                 case GW::Constants::SkillType::Stance:
@@ -385,7 +387,7 @@ namespace {
                 case GW::Constants::SkillType::WeaponSpell:
                 case GW::Constants::SkillType::EchoRefrain:
                     if (settings.show_boons) {
-                        auras.boons.push_back({effect.skill_id, ENCHANTMENT_BORDER, remaining});
+                        auras.boons.push_back({effect.skill_id, ENCHANTMENT_BORDER, remaining, static_cast<int>(effect.attribute_level)});
                     }
                     break;
                 default:
@@ -398,13 +400,7 @@ namespace {
 
     void AuraTooltip(const Aura& aura)
     {
-        const auto& name = GameData::SkillName(aura.skill_id)->string();
-        if (aura.remaining > 0.5f) {
-            ImGui::SetTooltip("%s\n%.0f seconds remaining", name.c_str(), aura.remaining);
-        }
-        else {
-            ImGui::SetTooltip("%s", name.c_str());
-        }
+        SkillTooltip::Show(aura.skill_id, aura.rank, aura.remaining > 0.5f ? aura.remaining : 0.f);
     }
 
     constexpr float FLASH_THRESHOLD = 3.f;

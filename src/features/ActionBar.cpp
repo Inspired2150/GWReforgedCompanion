@@ -14,6 +14,7 @@
 #include "../core/GameData.h"
 #include "../core/GameFrame.h"
 #include "../core/Settings.h"
+#include "../core/SkillTooltip.h"
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
@@ -318,6 +319,7 @@ namespace {
         float remaining = 0.f;  // seconds, 0 when it does not run out
         uint32_t upkeep_id = 0; // set for an enchantment you are maintaining
         int kind = 0;           // 0 boon, 1 hex, 2 condition
+        int rank = -1;
     };
 
     std::vector<Shown> CollectEffects()
@@ -340,6 +342,7 @@ namespace {
                 }
                 Shown entry;
                 entry.skill_id = effect.skill_id;
+                entry.rank = static_cast<int>(effect.attribute_level);
                 entry.remaining = effect.duration > 0.f ? static_cast<float>(effect.GetTimeRemaining()) / 1000.f : 0.f;
                 entry.kind = data->type == GW::Constants::SkillType::Condition ? 2 : data->type == GW::Constants::SkillType::Hex ? 1 : 0;
                 add(entry);
@@ -404,18 +407,7 @@ namespace {
                 draw_list->AddCircleFilled({min.x + 6.f * scale, min.y + 6.f * scale}, 3.f * scale, IM_COL32(255, 226, 120, 255));
             }
             if (Hovering(min, max)) {
-                PushTooltipStyle();
-                const auto& name = GameData::SkillName(effect.skill_id)->string();
-                ImGui::BeginTooltip();
-                ImGui::TextUnformatted(name.empty() ? "Effect" : name.c_str());
-                if (effect.remaining > 0.f) {
-                    ImGui::TextDisabled("%.0f seconds left", effect.remaining);
-                }
-                if (effect.upkeep_id) {
-                    ImGui::TextDisabled("Maintained. Double-click to stop.");
-                }
-                ImGui::EndTooltip();
-                PopTooltipStyle();
+                SkillTooltip::Show(effect.skill_id, effect.rank, effect.remaining, effect.upkeep_id ? "Maintained. Double-click to stop." : nullptr);
                 if (effect.upkeep_id && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     const auto id = effect.upkeep_id;
                     GW::GameThread::Enqueue([id] { GW::Effects::DropBuff(id); });
