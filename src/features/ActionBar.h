@@ -23,7 +23,9 @@ public:
         bool show_effects = true;
         bool show_numbers = true;
         bool clickable = true;
-        bool hide_game_bars = true;
+        bool hide_game_bars = true;  // the game's skill bar and effect icons
+        bool hide_health_bar = true;
+        bool hide_energy_bar = true;
     };
 
     void Init() override;
