@@ -10,7 +10,7 @@ runs on its own or side by side with GWToolbox++ (see [NOTICE.md](NOTICE.md) for
   classic or Guild Wars 2 style health bars.
 - **Experience Bar** with skill points earned.
 - **Action Bar**: the Guild Wars 2 bottom bar, with a health globe, your skills split to either side, energy and effects.
-- **Quest Tracker**: a compact panel for your active quest and its objectives.
+- **Quest Tracker**: your active quest, story quest and the other quests on the map, laid out like Guild Wars 2's.
 - **Damage Meter**: bars per player with per-second, percentage and compact number options, and sizes you can tune.
 - **Navigation**: place a marker (or follow your active quest) and a line leads you there on the minimap, the mission
   map, the world map and on the ground in front of you, through other zones when it has to. For a destination on
@@ -37,7 +37,7 @@ does not automate gameplay, but it is not endorsed by ArenaNet and you are respo
 
 ### Art
 
-The Guild Wars 2 style bars and map icons come with the project, in `assets/gw2/`. They are ArenaNet's art; see
+The Guild Wars 2 style bars, map icons and quest tracker icons come with the project, in `assets/gw2/`. They are ArenaNet's art; see
 [NOTICE.md](NOTICE.md).
 
 The interface works without any other game art. Portraits and profession icons show up when the files are present

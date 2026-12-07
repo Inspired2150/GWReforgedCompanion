@@ -2,8 +2,11 @@
 
 #include <GWCA/Constants/QuestIDs.h>
 #include <GWCA/Context/WorldContext.h>
+#include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Map.h>
 #include <GWCA/GameEntities/Quest.h>
+#include <GWCA/Managers/AgentMgr.h>
+#include <GWCA/Managers/GameThreadMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/QuestMgr.h>
 #include <GWCA/Managers/UIMgr.h>
@@ -14,9 +17,9 @@
 #include "../core/EncString.h"
 #include "../core/QuestGuard.h"
 #include "../core/Fonts.h"
-#include "../core/GameDat.h"
 #include "../core/GameData.h"
 #include "../core/Settings.h"
+#include "../core/Textures.h"
 #include "../core/WorldMap.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
@@ -28,7 +31,6 @@ namespace {
 
     constexpr uint32_t OBJECTIVE_FLAG_BULLET = 0x1;
     constexpr uint32_t OBJECTIVE_FLAG_COMPLETED = 0x2;
-    constexpr uint32_t QUEST_MARKER_FILE_ID = 0x1b4d5;
     constexpr const char* completed_names[] = {"Show", "Dim", "Hide"};
 
     const char* ContinentName(const GW::Continent continent)
@@ -137,7 +139,6 @@ namespace {
     EncString active_quest_name;
     GW::Constants::MapID active_quest_map = static_cast<GW::Constants::MapID>(0);
     std::vector<std::unique_ptr<Objective>> objectives;
-    IDirect3DTexture9** quest_marker_texture = nullptr;
     bool force_update = false;
 
     void SetForceUpdate(GW::HookStatus*, GW::UI::UIMessage, void*, void*)
@@ -171,20 +172,6 @@ namespace {
         }
     }
 
-    // Draws text, wrapped, in the current font with a soft shadow so it reads over any scenery
-    void ShadowedText(ImDrawList* draw_list, const ImVec2& pos, const ImU32 color, const char* text, const float wrap_width)
-    {
-        const auto font = ImGui::GetFont();
-        const auto size = ImGui::GetFontSize();
-        draw_list->AddText(font, size, {pos.x + 1.f, pos.y + 1.f}, IM_COL32(0, 0, 0, 210), text, nullptr, wrap_width);
-        draw_list->AddText(font, size, pos, color, text, nullptr, wrap_width);
-    }
-
-    ImVec2 MeasureWrapped(const char* text, const float wrap_width)
-    {
-        return ImGui::CalcTextSize(text, nullptr, false, wrap_width);
-    }
-
     std::string FormatDistance(const float distance)
     {
         char text[32];
@@ -196,6 +183,117 @@ namespace {
         }
         return text;
     }
+
+    constexpr ImU32 STORY_COLOR = IM_COL32(88, 205, 68, 255);
+    constexpr ImU32 EVENT_COLOR = IM_COL32(242, 166, 36, 255);
+    constexpr ImU32 TEXT_COLOR = IM_COL32(255, 255, 255, 255);
+    constexpr ImU32 SOFT_COLOR = IM_COL32(228, 228, 228, 255);
+    constexpr ImU32 DONE_COLOR = IM_COL32(165, 170, 165, 255);
+
+    // Where everything goes, measured from Guild Wars 2 at 1080p
+    constexpr float COLUMN = 330.f;      // how wide the tracker is
+    constexpr float TEXT_LEFT = 70.f;    // where the titles start
+    constexpr float INDENT = 94.f;       // where the lines under the description start
+    constexpr float RIGHT_MARGIN = 9.f;
+    constexpr float ICON_MIDDLE = 49.f;  // the middle of the small icons
+    constexpr float TITLE = 15.7f;       // font sizes
+    constexpr float LINE = 14.5f;
+    constexpr float SMALL = 13.4f;
+    constexpr int AREA_LINES = 3;        // quests listed before "More"
+
+    bool area_expanded = false;
+    std::map<uint32_t, std::pair<std::wstring, std::unique_ptr<EncString>>> quest_names;
+
+    const std::string& QuestName(const GW::Quest& quest)
+    {
+        auto& entry = quest_names[static_cast<uint32_t>(quest.quest_id)];
+        if (!entry.second || entry.first != quest.name) {
+            entry.first = quest.name;
+            entry.second = std::make_unique<EncString>(quest.name);
+        }
+        return entry.second->string();
+    }
+
+    void MakeActive(const GW::Constants::QuestID quest_id)
+    {
+        GW::GameThread::Enqueue([quest_id] { GW::QuestMgr::SetActiveQuestId(quest_id); });
+    }
+
+    struct Painter {
+        ImDrawList* draw_list;
+        ImVec2 origin;
+        float scale;
+
+        [[nodiscard]] ImVec2 At(const float x, const float y) const { return {origin.x + x * scale, origin.y + y * scale}; }
+
+        [[nodiscard]] ImVec2 Measure(ImFont* font, const float size, const std::string& text, const float wrap = 0.f) const
+        {
+            const auto extent = font->CalcTextSizeA(size * scale, FLT_MAX, wrap * scale, text.c_str());
+            return {extent.x / scale, extent.y / scale};
+        }
+
+        // Text with a dark edge, so that it reads over sky and snow alike. Returns its height.
+        float Text(ImFont* font, const float size, const float x, const float y, const ImU32 color, const std::string& text, const float wrap = 0.f) const
+        {
+            const auto at = At(x, y);
+            const auto edge = std::max(1.f, std::floor(scale));
+            for (const auto& offset : {ImVec2(-1.f, 0.f), ImVec2(1.f, 0.f), ImVec2(0.f, -1.f), ImVec2(0.f, 1.f), ImVec2(1.f, 1.f)}) {
+                draw_list->AddText(font, size * scale, {at.x + offset.x * edge, at.y + offset.y * edge}, IM_COL32(0, 0, 0, 120), text.c_str(), nullptr, wrap * scale);
+            }
+            draw_list->AddText(font, size * scale, at, color, text.c_str(), nullptr, wrap * scale);
+            return Measure(font, size, text, wrap).y;
+        }
+
+        void Icon(const char* name, const float x, const float y, const float width, const float height) const
+        {
+            const auto texture = Textures::FromAsset(std::format("gw2/quest/{}.png", name));
+            if (texture && *texture) {
+                draw_list->AddImage(*texture, At(x, y), At(x + width, y + height));
+            }
+        }
+
+        // The thin line between two entries, fading in from the left
+        void Separator(const float y) const
+        {
+            const auto top = std::floor(At(0.f, y).y);
+            const auto bottom = top + std::max(1.f, std::floor(scale));
+            constexpr ImU32 clear = IM_COL32(255, 255, 255, 0);
+            constexpr ImU32 line = IM_COL32(255, 255, 255, 62);
+            draw_list->AddRectFilledMultiColor({At(TEXT_LEFT - 10.f, 0.f).x, top}, {At(TEXT_LEFT + 50.f, 0.f).x, bottom}, clear, line, line, clear);
+            draw_list->AddRectFilled({At(TEXT_LEFT + 50.f, 0.f).x, top}, {At(COLUMN, 0.f).x, bottom}, line);
+        }
+
+        // True when clicked (a drag moves the tracker instead)
+        [[nodiscard]] bool Row(const float y, const float height, const char* tooltip, bool& hovered) const
+        {
+            hovered = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(At(0.f, y), At(COLUMN, y + height));
+            if (!hovered) {
+                return false;
+            }
+            ImGui::SetTooltip("%s", tooltip);
+            return ImGui::IsMouseReleased(ImGuiMouseButton_Left) && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 25.f;
+        }
+
+        // Cuts a name short with dots when it does not fit on its line
+        [[nodiscard]] std::string Fit(ImFont* font, const float size, std::string text, const float width) const
+        {
+            if (Measure(font, size, text).x <= width) {
+                return text;
+            }
+            while (!text.empty() && Measure(font, size, text + "...").x > width) {
+                do {
+                    text.pop_back();
+                } while (!text.empty() && (static_cast<unsigned char>(text.back()) & 0xC0) == 0x80);
+            }
+            return text + "...";
+        }
+    };
+
+    struct Nearby {
+        GW::Constants::QuestID quest_id;
+        std::string name;
+        float distance; // negative when the quest has no marker
+    };
 } // namespace
 
 void QuestTracker::SetDistanceProvider(DistanceProvider provider)
@@ -206,8 +304,6 @@ void QuestTracker::SetDistanceProvider(DistanceProvider provider)
 void QuestTracker::Init()
 {
     Settings::Register("Quest Tracker", &options);
-    quest_marker_texture = GameDat::Texture(QUEST_MARKER_FILE_ID);
-
     constexpr auto ui_messages = std::to_array({GW::UI::UIMessage::kQuestDetailsChanged, GW::UI::UIMessage::kQuestAdded, GW::UI::UIMessage::kClientActiveQuestChanged, GW::UI::UIMessage::kObjectiveComplete,
                                                 GW::UI::UIMessage::kObjectiveAdd, GW::UI::UIMessage::kObjectiveUpdated});
     for (const auto message_id : ui_messages) {
@@ -218,7 +314,7 @@ void QuestTracker::Init()
         GW::Hook::CreateHook(reinterpret_cast<void**>(&quest_log_callback), OnQuestLogRow, reinterpret_cast<void**>(&quest_log_original));
         GW::Hook::EnableHooks(quest_log_callback);
     }
-    CompanionWindow::RegisterPage("Quest Tracker", ICON_FA_SCROLL, "A compact panel with your active quest and its objectives", [this] { DrawPage(); }, 12.f);
+    CompanionWindow::RegisterPage("Quest Tracker", ICON_FA_SCROLL, "Your quests in the top right corner", [this] { DrawPage(); }, 12.f);
 }
 
 void QuestTracker::Shutdown()
@@ -230,6 +326,7 @@ void QuestTracker::Shutdown()
         quest_log_original = nullptr;
     }
     objectives.clear();
+    quest_names.clear();
 }
 
 void QuestTracker::Update(float)
@@ -272,181 +369,197 @@ void QuestTracker::Draw(IDirect3DDevice9*)
 {
     visible = options.visible;
     lock_move = options.lock_move;
-    if (!visible) {
+    if (!visible || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
         return;
     }
+    const auto player = GW::Agents::GetControlledCharacter();
+    if (!player) {
+        return;
+    }
+    const auto map_id = GW::Map::GetMapID();
     const bool has_quest = active_quest_id != GW::Constants::QuestID::None;
-    if (!has_quest && options.hide_without_quest) {
+    const auto active = has_quest ? GW::QuestMgr::GetQuest(active_quest_id) : nullptr;
+    const auto distance_to = [player](const GW::Quest& quest) {
+        return std::isfinite(quest.marker.x) && std::isfinite(quest.marker.y) ? std::hypot(quest.marker.x - player->pos.x, quest.marker.y - player->pos.y) : -1.f;
+    };
+
+    // your story quest, and everything else that can be done on this map
+    const GW::Quest* story = nullptr;
+    std::vector<Nearby> nearby;
+    if (const auto log = GW::QuestMgr::GetQuestLog()) {
+        if (options.show_story) {
+            for (auto& quest : *log) {
+                if (quest.name && quest.quest_id != active_quest_id && quest.IsPrimary() && (!story || (!quest.IsCompleted() && const_cast<GW::Quest*>(story)->IsCompleted()))) {
+                    story = &quest;
+                }
+            }
+        }
+        if (options.show_area_quests) {
+            for (auto& quest : *log) {
+                if (!quest.name || quest.quest_id == active_quest_id || (story && quest.quest_id == story->quest_id) || quest.map_to != map_id) {
+                    continue;
+                }
+                nearby.push_back({quest.quest_id, QuestName(quest), distance_to(quest)});
+            }
+        }
+    }
+    std::ranges::stable_sort(nearby, [](const Nearby& a, const Nearby& b) {
+        return (a.distance < 0.f ? FLT_MAX : a.distance) < (b.distance < 0.f ? FLT_MAX : b.distance);
+    });
+    if (!has_quest && !story && nearby.empty()) {
         return;
     }
 
-    const auto scale = GwUi::Scale();
-    const auto text_scale = options.text_scale;
-    const auto title_size = Fonts::Px(Fonts::Size::header2) * text_scale;
-    const auto body_size = Fonts::Px(Fonts::Size::text) * text_scale * 0.95f;
-    const auto width = options.width * scale;
-    const auto pad = 10.f * scale;
-    const auto marker_size = options.show_marker_icon ? 20.f * scale : 0.f;
-    const auto bullet_column = 18.f * scale;
-    const auto inner_width = width - pad * 2.f;
-
-    const auto title = has_quest ? active_quest_name.string() : std::string("No active quest");
-    std::string location;
-    if (options.show_location && active_quest_map != static_cast<GW::Constants::MapID>(0)) {
-        location = GameData::MapName(active_quest_map)->string();
-        if (const auto info = GW::Map::GetMapInfo(active_quest_map)) {
-            const auto* continent = ContinentName(info->continent);
-            if (continent && *continent) {
-                location += std::format(" ({})", continent);
-            }
-        }
+    const auto display = ImGui::GetIO().DisplaySize;
+    const auto scale = display.y / 1080.f * options.size;
+    if (options.docked) {
+        ImGui::SetNextWindowPos({display.x - std::floor(COLUMN * scale), std::floor(options.top * scale)}, ImGuiCond_Always);
     }
-
-    size_t done = 0;
-    std::vector<const Objective*> shown;
-    for (const auto& objective : objectives) {
-        if (objective->completed) {
-            done++;
-            if (options.completed_objectives == 2) {
-                continue;
-            }
-        }
-        shown.push_back(objective.get());
+    else {
+        ImGui::SetNextWindowPos({display.x - std::floor(COLUMN * scale), 0.f}, ImGuiCond_FirstUseEver);
     }
-
-    std::string distance;
-    float distance_value = 0.f;
-    if (options.show_distance && has_quest && distance_provider && distance_provider(distance_value) && distance_value > 0.f) {
-        distance = FormatDistance(distance_value);
-    }
-
-    // Measure everything first so the panel can be sized to fit
-    ImGui::PushFont(Fonts::Main(), title_size);
-    const auto distance_width = distance.empty() ? 0.f : ImGui::CalcTextSize(distance.c_str()).x + 22.f * scale;
-    const auto chevron_width = ImGui::CalcTextSize(ICON_FA_ANGLE_DOWN).x + 4.f * scale;
-    const auto title_wrap = inner_width - marker_size - (marker_size > 0.f ? 6.f * scale : 0.f) - distance_width - chevron_width;
-    const auto title_extent = MeasureWrapped(title.c_str(), title_wrap);
-    ImGui::PopFont();
-
-    ImGui::PushFont(Fonts::Main(), body_size);
-    const auto location_extent = location.empty() ? ImVec2{0.f, 0.f} : MeasureWrapped(location.c_str(), inner_width - marker_size);
-    std::vector<ImVec2> objective_extents;
-    std::vector<std::string> objective_text;
-    for (const auto objective : shown) {
-        objective_text.push_back(const_cast<Objective*>(objective)->text.string());
-        objective_extents.push_back(MeasureWrapped(objective_text.back().c_str(), inner_width - bullet_column));
-    }
-    ImGui::PopFont();
-
-    const auto header_height = std::max(title_extent.y, marker_size);
-    const auto progress_height = options.show_progress && !objectives.empty() ? 7.f * scale : 0.f;
-    auto height = pad + header_height + (location.empty() ? 0.f : location_extent.y + 2.f * scale) + (progress_height > 0.f ? progress_height + 4.f * scale : 0.f);
-    if (!options.collapsed) {
-        for (const auto& extent : objective_extents) {
-            height += extent.y + 6.f * scale;
-        }
-        if (!objective_extents.empty()) {
-            height += 2.f * scale;
-        }
-    }
-    height += pad;
-
     ImGui::PushStyleColor(ImGuiCol_WindowBg, 0);
     ImGui::PushStyleColor(ImGuiCol_Border, 0);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, {1.f, 1.f});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
-    ImGui::SetNextWindowPos({40.f, 220.f}, ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Quest Tracker", nullptr, WindowFlags(ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav))) {
-        const auto origin = ImGui::GetCursorScreenPos();
-        ImGui::Dummy({width, height});
-        const auto draw_list = ImGui::GetWindowDrawList();
-        const ImVec2 max{origin.x + width, origin.y + height};
+    auto flags = WindowFlags(ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav);
+    if (options.docked) {
+        flags |= ImGuiWindowFlags_NoMove;
+    }
+    if (ImGui::Begin("Quest Tracker", nullptr, flags)) {
+        const Painter paint{ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), scale};
+        const auto font = Fonts::Quest();
+        const auto italic = Fonts::QuestItalic();
+        const auto right = COLUMN - RIGHT_MARGIN;
+        const auto wrap = right - TEXT_LEFT;
 
-        draw_list->AddRectFilled(origin, max, GwUi::WithAlpha(GwUi::kSidebar, options.background_opacity), 6.f);
-        if (options.background_opacity > 0.05f) {
-            draw_list->AddRect(origin, max, GwUi::WithAlpha(GwUi::kEdge, std::min(1.f, options.background_opacity + 0.2f)), 6.f);
-        }
-        draw_list->AddRectFilled({origin.x, origin.y + 8.f * scale}, {origin.x + 2.f * scale, max.y - 8.f * scale}, GwUi::WithAlpha(GwUi::kGold, 0.85f));
-
-        auto y = origin.y + pad;
-        const auto left = origin.x + pad;
-
-        const ImVec2 header_min{origin.x, origin.y};
-        const ImVec2 header_max{max.x, origin.y + pad + header_height};
-        if (marker_size > 0.f && quest_marker_texture && *quest_marker_texture) {
-            const auto uv1 = GwUi::UvCrop(*quest_marker_texture, {marker_size, marker_size});
-            draw_list->AddImage(*quest_marker_texture, {left, y + (header_height - marker_size) / 2.f}, {left + marker_size, y + (header_height + marker_size) / 2.f}, {0.f, 0.f}, uv1);
-        }
-        ImGui::PushFont(Fonts::Main(), title_size);
-        const auto title_x = left + marker_size + (marker_size > 0.f ? 6.f * scale : 0.f);
-        ShadowedText(draw_list, {title_x, y + (header_height - title_extent.y) / 2.f}, GwUi::kGold, title.c_str(), title_wrap);
-        const auto chevron = options.collapsed ? ICON_FA_ANGLE_DOWN : ICON_FA_ANGLE_UP;
-        const auto chevron_size = ImGui::CalcTextSize(chevron);
-        const auto chevron_x = max.x - pad - chevron_size.x;
-        draw_list->AddText({chevron_x, y + (header_height - chevron_size.y) / 2.f}, GwUi::kMuted, chevron);
-        if (!distance.empty()) {
-            const auto size = ImGui::CalcTextSize(distance.c_str());
-            const auto right = chevron_x - 8.f * scale;
-            draw_list->AddText({right - size.x, y + (header_height - size.y) / 2.f}, GwUi::kCream, distance.c_str());
-            const auto glyph_size = ImGui::CalcTextSize(ICON_FA_MAP_MARKER_ALT);
-            draw_list->AddText({right - size.x - glyph_size.x - 4.f * scale, y + (header_height - glyph_size.y) / 2.f}, GwUi::kGoldDim, ICON_FA_MAP_MARKER_ALT);
-        }
-        ImGui::PopFont();
-        y += header_height;
-
-        if (!location.empty()) {
-            ImGui::PushFont(Fonts::Main(), body_size);
-            ShadowedText(draw_list, {left + marker_size + (marker_size > 0.f ? 6.f * scale : 0.f), y + 1.f * scale}, GwUi::kMuted, location.c_str(), inner_width - marker_size);
-            ImGui::PopFont();
-            y += location_extent.y + 2.f * scale;
+        if (options.shade > 0.f) {
+            const auto height = ImGui::GetWindowHeight();
+            const auto dark = IM_COL32(0, 0, 0, static_cast<int>(options.shade * 255.f));
+            paint.draw_list->AddRectFilledMultiColor(paint.At(0.f, 0.f), {paint.At(COLUMN, 0.f).x, paint.origin.y + height}, IM_COL32(0, 0, 0, 0), dark, dark, IM_COL32(0, 0, 0, 0));
         }
 
-        if (progress_height > 0.f) {
-            y += 3.f * scale;
-            const ImVec2 bar_min{left, y + 1.f * scale};
-            const ImVec2 bar_max{left + inner_width, y + 4.f * scale};
-            draw_list->AddRectFilled(bar_min, bar_max, IM_COL32(0, 0, 0, 150), 2.f);
-            const auto fraction = static_cast<float>(done) / static_cast<float>(objectives.size());
-            if (fraction > 0.f) {
-                draw_list->AddRectFilledMultiColor(bar_min, {bar_min.x + (bar_max.x - bar_min.x) * fraction, bar_max.y}, GwUi::kGold, GwUi::kGold, GwUi::kGoldDim, GwUi::kGoldDim);
-            }
-            draw_list->AddRect(bar_min, bar_max, GwUi::kEdgeSoft, 2.f);
-            y += progress_height + 1.f * scale;
-        }
+        float y = 0.f;
+        bool hovered = false;
 
-        if (!options.collapsed && !shown.empty()) {
-            y += 2.f * scale;
-            ImGui::PushFont(Fonts::Main(), body_size);
-            for (size_t i = 0; i < shown.size(); i++) {
-                const bool completed = shown[i]->completed;
-                const bool dim = completed && options.completed_objectives == 1;
-                const auto line_height = ImGui::GetTextLineHeight();
-                const ImVec2 centre{left + 5.f * scale, y + line_height / 2.f};
-                if (completed) {
-                    draw_list->AddCircleFilled(centre, 5.f * scale, GwUi::WithAlpha(GwUi::kGold, dim ? 0.55f : 1.f));
-                    const auto tick = ImGui::CalcTextSize(ICON_FA_CHECK);
-                    draw_list->AddText(ImGui::GetFont(), body_size * 0.55f, {centre.x - tick.x * 0.275f, centre.y - tick.y * 0.275f}, IM_COL32(24, 18, 10, 255), ICON_FA_CHECK);
+        // ---- the quest you are on: the story marker, its name, what to do ----
+        if (has_quest) {
+            paint.Icon("story", 2.f, 10.f, 65.f, 76.f);
+
+            std::string distance;
+            if (options.show_distance) {
+                float value = 0.f;
+                if (!(distance_provider && distance_provider(value) && value > 0.f)) {
+                    value = active && active->map_to == map_id ? distance_to(*active) : -1.f;
                 }
-                else {
-                    draw_list->AddCircleFilled(centre, 5.f * scale, IM_COL32(0, 0, 0, 120));
-                    draw_list->AddCircle(centre, 5.f * scale, GwUi::kGold, 0, 1.6f);
-                    draw_list->AddCircleFilled(centre, 2.f * scale, GwUi::WithAlpha(GwUi::kGold, 0.8f));
+                if (value > 0.f) {
+                    distance = std::format("({})", FormatDistance(value));
                 }
-                ShadowedText(draw_list, {left + bullet_column, y}, dim ? GwUi::kMuted : GwUi::kCream, objective_text[i].c_str(), inner_width - bullet_column);
-                y += objective_extents[i].y + 6.f * scale;
             }
-            ImGui::PopFont();
-        }
-
-        // Click the panel's top to fold it up or down (a drag moves the window instead)
-        const bool header_hovered = ImGui::IsMouseHoveringRect(header_min, header_max) && ImGui::IsWindowHovered();
-        if (header_hovered) {
-            ImGui::SetTooltip(options.collapsed ? "Click to show the objectives" : "Click to fold the objectives away");
-            if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 25.f) {
+            const auto distance_width = distance.empty() ? 0.f : paint.Measure(font, TITLE, distance).x;
+            const auto title = active_quest_name.string();
+            const auto title_wrap = wrap - (distance.empty() ? 0.f : distance_width + 8.f);
+            const auto title_height = std::max(TITLE, paint.Measure(font, TITLE, title, title_wrap).y);
+            if (paint.Row(0.f, 5.f + title_height, options.collapsed ? "Click to show the objectives" : "Click to fold the objectives away", hovered)) {
                 options.collapsed = !options.collapsed;
             }
+            paint.Text(font, TITLE, TEXT_LEFT, 5.f, STORY_COLOR, title, title_wrap);
+            if (!distance.empty()) {
+                paint.Text(font, TITLE, right - distance_width, 5.f, SOFT_COLOR, distance);
+            }
+            y = 5.f + title_height + 5.f;
+
+            std::string where;
+            if (options.show_location && active_quest_map != static_cast<GW::Constants::MapID>(0) && active_quest_map != map_id) {
+                where = GameData::MapName(active_quest_map)->string();
+                const auto info = GW::Map::GetMapInfo(active_quest_map);
+                const auto here = GW::Map::GetCurrentMapInfo();
+                if (!where.empty() && info && here && info->continent != here->continent && *ContinentName(info->continent)) {
+                    where += std::format(" ({})", ContinentName(info->continent));
+                }
+            }
+
+            if (!options.collapsed) {
+                // what is left to do, in italics like a story step
+                bool anything_left = false;
+                for (const auto& objective : objectives) {
+                    if (!objective->completed) {
+                        anything_left = true;
+                        y += paint.Text(italic, TITLE, TEXT_LEFT, y, TEXT_COLOR, objective->text.string(), wrap);
+                    }
+                }
+                if (!anything_left && !objectives.empty()) {
+                    y += paint.Text(italic, TITLE, TEXT_LEFT, y, TEXT_COLOR, "All objectives complete.", wrap);
+                }
+                y += 5.f;
+                if (options.completed_objectives != 2) {
+                    for (const auto& objective : objectives) {
+                        if (objective->completed) {
+                            y += paint.Text(font, SMALL, INDENT, y, options.completed_objectives == 1 ? DONE_COLOR : SOFT_COLOR, objective->text.string(), right - INDENT) + 3.f;
+                        }
+                    }
+                }
+                if (!where.empty()) {
+                    y += paint.Text(font, SMALL, INDENT, y, SOFT_COLOR, "Travel to " + where + ".", right - INDENT) + 3.f;
+                }
+            }
+            // never so short that the marker runs into what follows
+            y = std::max(y + 8.f, 90.f);
         }
+
+        // ---- your story quest, on its own orange line ----
+        if (story) {
+            if (y > 0.f) {
+                paint.Separator(y);
+            }
+            const auto name = QuestName(*story);
+            const auto height = std::max(TITLE, paint.Measure(font, TITLE, name, wrap).y);
+            const auto row = height + 20.f;
+            if (paint.Row(y, row, "Your story quest. Click to make it active.", hovered)) {
+                MakeActive(story->quest_id);
+            }
+            paint.Icon("star", ICON_MIDDLE - 16.5f, y + row / 2.f - 16.f, 33.f, 32.f);
+            paint.Text(font, TITLE, TEXT_LEFT, y + 10.f, hovered ? TEXT_COLOR : EVENT_COLOR, name, wrap);
+            y += row;
+        }
+
+        // ---- the other quests here, nearest first ----
+        if (!nearby.empty()) {
+            if (y > 0.f) {
+                paint.Separator(y);
+            }
+            const auto place = GameData::MapName(map_id)->string();
+            const auto heading = paint.Fit(font, TITLE, place.empty() ? std::string("Quests here") : "Quests: " + place, wrap);
+            paint.Icon("guide", ICON_MIDDLE - 13.5f, y + 8.f, 27.f, 23.f);
+            paint.Text(font, TITLE, TEXT_LEFT, y + 11.f, TEXT_COLOR, heading);
+            y += 34.f;
+
+            const auto shown = area_expanded ? nearby.size() : std::min(nearby.size(), static_cast<size_t>(AREA_LINES));
+            for (size_t i = 0; i < shown; i++) {
+                const auto& quest = nearby[i];
+                const auto distance = options.show_distance && quest.distance >= 0.f ? FormatDistance(quest.distance) : std::string();
+                const auto distance_width = distance.empty() ? 0.f : paint.Measure(font, LINE, distance).x;
+                if (paint.Row(y, 19.f, "Click to make this your active quest", hovered)) {
+                    MakeActive(quest.quest_id);
+                }
+                paint.Text(font, LINE, TEXT_LEFT, y + 2.f, hovered ? STORY_COLOR : TEXT_COLOR, paint.Fit(font, LINE, quest.name, wrap - distance_width - 10.f));
+                if (!distance.empty()) {
+                    paint.Text(font, LINE, right - distance_width, y + 2.f, SOFT_COLOR, distance);
+                }
+                y += 19.f;
+            }
+            if (nearby.size() > AREA_LINES) {
+                if (paint.Row(y, 20.f, area_expanded ? "Show only the nearest" : "Show them all", hovered)) {
+                    area_expanded = !area_expanded;
+                }
+                paint.Icon("more", ICON_MIDDLE + 2.f, y + 4.f, 13.f, 12.f);
+                paint.Text(font, TITLE, TEXT_LEFT, y + 2.f, hovered ? STORY_COLOR : TEXT_COLOR, area_expanded ? "Less" : "More");
+                y += 20.f;
+            }
+        }
+        paint.Separator(y + 7.f);
+        ImGui::Dummy({COLUMN * scale, (y + 9.f) * scale});
     }
     ImGui::End();
     ImGui::PopStyleVar(3);
@@ -459,23 +572,24 @@ void QuestTracker::DrawPage()
 
     BeginCard("Quest tracker", ICON_FA_SCROLL);
     Toggle("Show quest tracker", &options.visible);
-    Toggle("Lock position", &options.lock_move, "Drag the panel to move it. Click its title to fold the objectives away.");
-    Toggle("Hide when there is no active quest", &options.hide_without_quest);
-    Toggle("Folded", &options.collapsed, "Only the title and progress, no objectives.");
+    Toggle("Keep it in the top right corner", &options.docked, "Where Guild Wars 2 has it. Switch off to drag it anywhere.");
+    if (options.docked) {
+        SliderFloat("Distance from the top", &options.top, 0.f, 600.f, "%.0f px");
+    }
+    else {
+        Toggle("Lock position", &options.lock_move, "Drag the tracker to move it.");
+    }
+    SliderFloat("Size", &options.size, 0.7f, 1.8f, "%.2f");
+    SliderFloat("Dark backing", &options.shade, 0.f, 1.f, "%.2f", "0 leaves only the text, as Guild Wars 2 does.");
     EndCard();
 
     BeginCard("What it shows", ICON_FA_EYE);
-    Toggle("Quest marker icon", &options.show_marker_icon);
-    Toggle("Where the quest is", &options.show_location, "The map and continent the quest leads to, under the title.");
-    Toggle("Double-click a quest to travel", &options.double_click_to_travel, "In an outpost, double-click a quest log entry to travel to the closest outpost.");
-    Toggle("Progress bar", &options.show_progress, "How many of the objectives are done.");
-    Toggle("Distance to the quest marker", &options.show_distance, "Shown beside the title once GW Companion has worked out a route to the marker on this map.");
+    Toggle("Your story quest", &options.show_story, "Your primary quest, when another one is active.");
+    Toggle("Other quests on this map", &options.show_area_quests, "Nearest first. Click one to make it active.");
+    Toggle("Distances", &options.show_distance);
+    Toggle("Where to travel", &options.show_location, "The map the active quest leads to, when you are not on it.");
+    Toggle("Folded", &options.collapsed, "Only the active quest's name. Clicking the name does the same.");
     Choice("Completed objectives", &options.completed_objectives, completed_names, 3);
-    EndCard();
-
-    BeginCard("Look", ICON_FA_PALETTE);
-    SliderFloat("Width", &options.width, 180.f, 600.f, "%.0f px");
-    SliderFloat("Text size", &options.text_scale, 0.7f, 1.8f, "%.2f");
-    SliderFloat("Panel opacity", &options.background_opacity, 0.f, 1.f, "%.2f", "0 leaves only the text, with a soft shadow.");
+    Toggle("Double-click a quest to travel", &options.double_click_to_travel, "In an outpost, double-click a quest log entry to travel to the closest outpost.");
     EndCard();
 }

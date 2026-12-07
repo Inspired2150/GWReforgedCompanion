@@ -15,6 +15,10 @@ namespace Fonts {
 
     ImFont* Main();
 
+    // Trebuchet, which is close to the lettering of Guild Wars 2, upright and italic. Main() if Windows lacks it.
+    ImFont* Quest();
+    ImFont* QuestItalic();
+
     // How big the whole interface is drawn, relative to the base text size. Saved with the Companion window settings.
     float& UiScale();
 

@@ -2,8 +2,8 @@
 
 #include "../core/Feature.h"
 
-// A compact quest tracker in the style of the Guild Wars 2 objectives panel: the quest title, how far the objectives
-// have got, and the objectives themselves.
+// The quest tracker in the top right corner, laid out like Guild Wars 2's: your active quest, your story quest, and the
+// other quests you can do where you are.
 class QuestTracker : public Panel {
 public:
     static QuestTracker& Instance()
@@ -18,16 +18,16 @@ public:
     struct Options {
         bool visible = true;
         bool lock_move = false;
-        float width = 290.f;
-        float text_scale = 1.f;
-        float background_opacity = 0.62f;
-        bool hide_without_quest = true;
-        bool show_marker_icon = true;
-        bool show_location = true;
-        bool show_progress = true;
-        bool show_distance = true;
-        int completed_objectives = 1; // 0 show, 1 dimmed, 2 hide
+        bool docked = true;  // held in the top right corner
+        float size = 1.f;    // 1 is the size it has on a 1080p screen
+        float top = 0.f;     // how far below the top edge when docked, at that size
+        float shade = 0.f;   // a dark fade behind it
         bool collapsed = false;
+        bool show_location = true;
+        bool show_distance = true;
+        bool show_story = true;       // your primary quest, when it is not the active one
+        bool show_area_quests = true; // the other quests on this map
+        int completed_objectives = 1; // 0 show, 1 dimmed, 2 hide
         bool double_click_to_travel = true;
     };
 
