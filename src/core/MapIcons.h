@@ -8,8 +8,8 @@ namespace MapIcons {
         Exit,           // exit.png 222201
         Dungeon,        // dungeon.png 222267
         Stairs,         // stairs.png 222205
-        Chest,          // chest.png 155066
-        ChestOpened,    // chest_opened.png 1534919
+        Chest,          // chest.png 1534919, shut
+        ChestOpened,    // chest_opened.png 155066
         Shrine,         // ui/map_shrine.png, drawn for this project
         WeaponCrafter,  // weapon_crafter.png 1318654
         Weapons,        // weapons.png 1318657
