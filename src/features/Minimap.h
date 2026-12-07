@@ -3,7 +3,7 @@
 #include "../core/Feature.h"
 
 // A minimap of your own: the ground from the game's pathing data, everyone around you, and the line to your destination.
-// Right-click it to navigate somewhere, left-click to target.
+// It sits in the bottom right corner the way Guild Wars 2 has it. Right-click it to navigate somewhere, left-click to target.
 class Minimap : public Panel {
 public:
     static Minimap& Instance()
@@ -24,8 +24,12 @@ public:
 
         bool visible = true;
         bool lock_move = false;
-        float size = 280.f;
-        float zoom = 2600.f;           // game units from the middle to the edge
+        bool docked = true;      // held in the bottom right corner instead of floating where you drag it
+        float width = 362.f;     // px on a 1080p screen
+        float height = 171.f;
+        float bottom = 36.f;     // how far above the bottom edge it sits when docked
+        bool show_zone_name = true;
+        float zoom = 2600.f;     // game units from the middle to the edge, of a square the same area as the map
         bool lock_rotation = true;      // north stays at the top instead of turning with the camera
         bool hide_game_minimap = true;  // the game's own compass is hidden while this one is showing
         bool show_terrain = true;

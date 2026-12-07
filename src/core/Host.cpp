@@ -28,6 +28,7 @@
 #include "Paths.h"
 #include "Settings.h"
 #include "Textures.h"
+#include "WindowKeeper.h"
 #include "Worker.h"
 #include "WorldMap.h"
 
@@ -234,6 +235,7 @@ namespace {
             }
             GameData::Init();
             QuestGuard::Init();
+            WindowKeeper::Init();
             Settings::Load();
             last_save = clock();
         }
@@ -305,6 +307,7 @@ namespace {
                 feature->Draw(device);
             }
         }
+        WindowKeeper::Update();
         ImGui::EndFrame();
         ImGui::Render();
         ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());

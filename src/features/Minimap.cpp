@@ -19,6 +19,7 @@
 #include <GWCA/Packets/StoC.h>
 #include <GWCA/Utilities/Hooker.h>
 
+#include "../core/GameData.h"
 #include "../core/Input.h"
 #include "../core/MapGrid.h"
 #include "../core/MarkerLibrary.h"
@@ -174,6 +175,21 @@ namespace {
             default:
                 return IM_COL32(170, 190, 255, 255);
         }
+    }
+
+    // Guild Wars 2's frame: square corners, a hard dark edge and the map fading into shadow just inside it
+    void DrawFrame(ImDrawList* draw_list, const ImVec2& min, const ImVec2& max, const float screen)
+    {
+        const auto fade = std::floor(12.f * screen);
+        constexpr ImU32 dark = IM_COL32(0, 0, 0, 110);
+        constexpr ImU32 clear = IM_COL32(0, 0, 0, 0);
+        draw_list->AddRectFilledMultiColor(min, {max.x, min.y + fade}, dark, dark, clear, clear);
+        draw_list->AddRectFilledMultiColor({min.x, max.y - fade}, max, clear, clear, dark, dark);
+        draw_list->AddRectFilledMultiColor(min, {min.x + fade, max.y}, dark, clear, clear, dark);
+        draw_list->AddRectFilledMultiColor({max.x - fade, min.y}, max, clear, dark, dark, clear);
+        const auto edge = std::max(2.f, std::floor(2.f * screen));
+        draw_list->AddRect({min.x + edge / 2.f, min.y + edge / 2.f}, {max.x - edge / 2.f, max.y - edge / 2.f}, IM_COL32(8, 7, 6, 255), 0.f, 0, edge);
+        draw_list->AddRect({min.x + edge, min.y + edge}, {max.x - edge, max.y - edge}, IM_COL32(190, 180, 160, 55));
     }
 
     void DrawPlayer(ImDrawList* draw_list, const ImVec2& at, const float heading_x, const float heading_y, const float size)
@@ -468,44 +484,59 @@ void Minimap::Draw(IDirect3DDevice9*)
     UpdateTerrain();
 
     const auto scale = GwUi::Scale();
-    const auto size = options.size * scale;
     const auto display = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos({display.x - size - 24.f, 36.f}, ImGuiCond_FirstUseEver);
+    // like the rest of the Guild Wars 2 interface, its size follows the height of the screen
+    const auto screen = display.y / 1080.f;
+    const ImVec2 box{std::floor(options.width * screen), std::floor(options.height * screen)};
+    if (options.docked) {
+        ImGui::SetNextWindowPos({display.x - box.x, display.y - std::floor(options.bottom * screen) - box.y}, ImGuiCond_Always);
+    }
+    else {
+        ImGui::SetNextWindowPos({display.x - box.x - 24.f, 36.f}, ImGuiCond_FirstUseEver);
+    }
     ImGui::PushStyleColor(ImGuiCol_WindowBg, 0);
     ImGui::PushStyleColor(ImGuiCol_Border, 0);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, {1.f, 1.f});
-    if (ImGui::Begin("Minimap", nullptr, WindowFlags(ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav))) {
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0.f, 0.f});
+    auto flags = WindowFlags(ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav);
+    if (options.docked) {
+        flags |= ImGuiWindowFlags_NoMove;
+    }
+    if (ImGui::Begin("Minimap", nullptr, flags)) {
         const auto draw_list = ImGui::GetWindowDrawList();
-        const auto grip = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("##grip", {size, 13.f * scale});
-        if (ImGui::IsItemActive() && !options.lock_move) {
-            const auto delta = ImGui::GetIO().MouseDelta;
-            const auto window = ImGui::GetWindowPos();
-            ImGui::SetWindowPos({window.x + delta.x, window.y + delta.y});
-        }
-        for (int dot = -1; dot <= 1; dot++) {
-            draw_list->AddCircleFilled({grip.x + size / 2.f + static_cast<float>(dot) * 6.f * scale, grip.y + 6.5f * scale}, 1.5f * scale, GwUi::kGoldDim);
+        if (!options.docked) {
+            // a strip above the map to drag it by
+            const auto grip = ImGui::GetCursorScreenPos();
+            ImGui::InvisibleButton("##grip", {box.x, 13.f * scale});
+            if (ImGui::IsItemActive() && !options.lock_move) {
+                const auto delta = ImGui::GetIO().MouseDelta;
+                const auto window = ImGui::GetWindowPos();
+                ImGui::SetWindowPos({window.x + delta.x, window.y + delta.y});
+            }
+            for (int dot = -1; dot <= 1; dot++) {
+                draw_list->AddCircleFilled({grip.x + box.x / 2.f + static_cast<float>(dot) * 6.f * scale, grip.y + 6.5f * scale}, 1.5f * scale, GwUi::kGoldDim);
+            }
         }
         const auto origin = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("##minimap", {size, size}, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+        ImGui::InvisibleButton("##minimap", box, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
         const bool hovered = ImGui::IsItemHovered();
-        const ImVec2 max{origin.x + size, origin.y + size};
+        const ImVec2 max{origin.x + box.x, origin.y + box.y};
 
         // the view: centered on you, turned with the camera if that is wanted
         const auto camera = GW::CameraMgr::GetCamera();
         const auto yaw = !options.lock_rotation && camera ? camera->GetCurrentYaw() : 1.5707963f;
         View view;
-        view.centre = {origin.x + size / 2.f, origin.y + size / 2.f};
+        view.centre = {origin.x + box.x / 2.f, origin.y + box.y / 2.f};
         view.player = {player->pos.x, player->pos.y};
         view.forward = {std::cos(yaw), std::sin(yaw)};
         view.right = {view.forward.y, -view.forward.x};
-        view.pixels_per_unit = (size / 2.f) / std::max(options.zoom, 200.f);
+        view.pixels_per_unit = (std::sqrt(box.x * box.y) / 2.f) / std::max(options.zoom, 200.f);
 
         draw_list->PushClipRect(origin, max, true);
         const auto alpha = static_cast<int>(options.opacity * 255.f);
-        draw_list->AddRectFilled(origin, max, (options.background_color.value & 0x00FFFFFFu) | (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT), 6.f);
+        draw_list->AddRectFilled(origin, max, (options.background_color.value & 0x00FFFFFFu) | (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT));
 
         if (options.show_terrain && terrain_grid && terrain_texture && *terrain_texture) {
             const auto& grid = *terrain_grid;
@@ -519,7 +550,7 @@ void Minimap::Draw(IDirect3DDevice9*)
                     continue;
                 }
                 const auto radius = ring.radius * view.pixels_per_unit;
-                if (radius < size * 0.7f) {
+                if (radius < std::sqrt(box.x * box.x + box.y * box.y) / 2.f) {
                     draw_list->AddCircle(view.centre, radius, ring.color.value, 72, 1.2f);
                 }
             }
@@ -618,14 +649,26 @@ void Minimap::Draw(IDirect3DDevice9*)
         DrawPlayer(draw_list, view.centre, heading_screen_x, -heading_screen_up, options.agent_size * 1.5f);
         draw_list->PopClipRect();
 
-        // frame
-        draw_list->AddRect(origin, max, GwUi::kEdge, 6.f, 0, 1.5f);
-        draw_list->AddRect({origin.x + 2.f, origin.y + 2.f}, {max.x - 2.f, max.y - 2.f}, IM_COL32(255, 235, 190, 18), 5.f);
+        DrawFrame(draw_list, origin, max, screen);
         if (!options.lock_rotation) {
-            // a small N that stays at the true north
-            const auto n = view.ToScreen(view.player.x, view.player.y + options.zoom * 0.88f);
-            if (n.x > origin.x + 8.f && n.x < max.x - 8.f && n.y > origin.y + 8.f && n.y < max.y - 8.f) {
-                draw_list->AddText({n.x - 4.f, n.y - 8.f}, GwUi::kGold, "N");
+            // a small N on the edge that lies towards the true north
+            const ImVec2 north{view.right.y, -view.forward.y};
+            const auto t = std::min((box.x / 2.f - 11.f * scale) / std::max(std::abs(north.x), 0.0001f), (box.y / 2.f - 11.f * scale) / std::max(std::abs(north.y), 0.0001f));
+            draw_list->AddText({view.centre.x + north.x * t - 4.f, view.centre.y + north.y * t - 8.f}, GwUi::kGold, "N");
+        }
+        if (options.show_zone_name) {
+            // where Guild Wars 2 says whether it is day or night: the name of the place, in the bottom left
+            const auto& name = GameData::MapName(GW::Map::GetMapID())->string();
+            if (!name.empty()) {
+                const auto font = ImGui::GetFont();
+                const auto text_size = 15.f * screen;
+                const ImVec2 at{origin.x + 8.f * screen, max.y - text_size - 6.f * screen};
+                draw_list->PushClipRect(origin, max, true);
+                for (const auto& offset : {ImVec2(-1.f, 0.f), ImVec2(1.f, 0.f), ImVec2(0.f, -1.f), ImVec2(1.f, 1.f)}) {
+                    draw_list->AddText(font, text_size, {at.x + offset.x, at.y + offset.y}, IM_COL32(0, 0, 0, 220), name.c_str());
+                }
+                draw_list->AddText(font, text_size, at, IM_COL32(232, 228, 214, 255), name.c_str());
+                draw_list->PopClipRect();
             }
         }
 
@@ -692,7 +735,7 @@ void Minimap::Draw(IDirect3DDevice9*)
         GwUi::PopTheme();
     }
     ImGui::End();
-    ImGui::PopStyleVar(3);
+    ImGui::PopStyleVar(4);
     ImGui::PopStyleColor(2);
 }
 
@@ -701,9 +744,17 @@ void Minimap::DrawPage()
     using namespace GwUi;
     BeginCard("Minimap", ICON_FA_MAP);
     Toggle("Show the minimap", &options.visible);
-    Toggle("Lock position", &options.lock_move, "Drag the minimap to move it.");
-    SliderFloat("Size", &options.size, 160.f, 560.f, "%.0f px");
-    SliderFloat("Zoom", &options.zoom, 600.f, 7000.f, "%.0f gw", "How far from the middle to the edge, in game units. The mouse wheel over the minimap changes it too.");
+    Toggle("Keep it in the bottom right corner", &options.docked, "Where Guild Wars 2 has it. Switch off to drag it anywhere.");
+    if (options.docked) {
+        SliderFloat("Height above the bottom", &options.bottom, 0.f, 300.f, "%.0f px");
+    }
+    else {
+        Toggle("Lock position", &options.lock_move, "Drag the strip above the minimap to move it.");
+    }
+    SliderFloat("Width", &options.width, 180.f, 700.f, "%.0f px");
+    SliderFloat("Height", &options.height, 120.f, 600.f, "%.0f px", "Sizes are for a 1080p screen and grow with a taller one.");
+    SliderFloat("Zoom", &options.zoom, 600.f, 7000.f, "%.0f gw", "How much ground the map covers, in game units. The mouse wheel over the minimap changes it too.");
+    Toggle("Zone name", &options.show_zone_name);
     Toggle("Lock rotation", &options.lock_rotation, "North stays at the top. Switch off to turn the minimap with the camera.");
     Toggle("Hide the game's own minimap", &options.hide_game_minimap, "Takes the original compass off the screen while this minimap is showing.");
     EndCard();
