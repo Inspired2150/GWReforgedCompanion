@@ -18,6 +18,7 @@ public:
 
     struct Options {
         bool visible = true;
+        bool gw2_portraits = true;   // the Guild Wars 2 pet that looks most like yours, in the portrait
         bool hide_unit_frame = true; // your pet needs no frame among the party's while this shows
         float raise = 0.f;           // further above the energy diamonds
     };
