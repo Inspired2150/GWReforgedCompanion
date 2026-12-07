@@ -182,6 +182,33 @@ namespace {
         bool right_clicked = false;
     };
 
+    // ---- dragging: pick an item up on a slot, carry it, let go over another ----
+
+    struct Spot {
+        enum Kind { None, BagSlot, BagTab, Equipment, WeaponSet } kind = None;
+        int a = 0; // the bag, or the weapon set
+        int b = 0; // the slot in the bag
+    };
+
+    struct Drag {
+        bool pending = false; // pressed on an item, not yet moved far enough to count
+        bool active = false;
+        uint32_t item_id = 0;
+        ImVec2 press{};
+        Spot from;
+    };
+
+    Drag drag;
+    Spot hovered_drop; // where the mouse is over a place to let go, as seen this frame
+
+    struct Delayed {
+        ULONGLONG due;
+        std::function<void()> action;
+    };
+
+    std::mutex delayed_mutex;
+    std::vector<Delayed> delayed;
+
     void ItemTooltip(const GW::Item* item)
     {
         Tooltip([item] {
@@ -203,7 +230,7 @@ namespace {
         });
     }
 
-    SlotResult Slot(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float size, const GW::Item* item, const bool highlight, const char* empty_label = nullptr)
+    SlotResult Slot(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float size, const GW::Item* item, const bool highlight, const char* empty_label = nullptr, const Spot& spot = {})
     {
         SlotResult result;
         const auto min = view.At(dx, dy);
@@ -229,13 +256,23 @@ namespace {
         }
         const auto edge = item ? ItemTools::RarityColor(item) : IM_COL32(74, 64, 44, 255);
         draw_list->AddRect(min, max, highlight ? GOLD : (item && edge != IM_COL32(236, 232, 222, 255) ? edge : IM_COL32(86, 74, 50, 255)), 0.f, 0, highlight ? 2.f : 1.f);
+        if (drag.active && item && item->item_id == drag.item_id) {
+            draw_list->AddRectFilled(min, max, IM_COL32(0, 0, 0, 150)); // the one in hand
+        }
         if (Over(min, max)) {
             result.hovered = true;
             draw_list->AddRectFilled(min, max, IM_COL32(255, 245, 220, 24));
             result.clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
             result.double_clicked = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
             result.right_clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
-            if (item) {
+            if (drag.active && spot.kind != Spot::None) {
+                hovered_drop = spot;
+                draw_list->AddRect(min, max, GOLD, 0.f, 0, 2.f);
+            }
+            if (result.clicked && item && spot.kind != Spot::None && !drag.active) {
+                drag = {true, false, item->item_id, ImGui::GetMousePos(), spot};
+            }
+            if (item && !drag.active) {
                 ItemTooltip(item);
             }
         }
@@ -428,7 +465,7 @@ namespace {
         draw_list->AddRectFilledMultiColor(line, {view.At(dx + 200.f, dy).x, line.y + 1.f}, IM_COL32(236, 208, 140, 110), IM_COL32(236, 208, 140, 0), IM_COL32(236, 208, 140, 0), IM_COL32(236, 208, 140, 110));
     }
 
-    bool Button(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float width, const float height, const char* label, const bool selected = false)
+    bool Button(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float width, const float height, const char* label, const bool selected = false, const Spot& spot = {})
     {
         const auto min = view.At(dx, dy);
         const auto max = view.At(dx + width, dy + height);
@@ -438,7 +475,160 @@ namespace {
         const auto font = Fonts::Quest();
         const auto size = 11.5f * view.u;
         draw_list->AddText(font, size, {min.x + ((max.x - min.x) - TextWidth(font, size, label)) / 2.f, min.y + ((max.y - min.y) - size) / 2.f}, hovered || selected ? CREAM : MUTED, label);
-        return hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+        if (hovered && drag.active && spot.kind != Spot::None) {
+            hovered_drop = spot;
+            draw_list->AddRect(min, max, GOLD, 0.f, 0, 2.f);
+        }
+        return hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active;
+    }
+
+    GW::Bag* BagByIndex(GW::Inventory* inventory, const int index)
+    {
+        if (!inventory) {
+            return nullptr;
+        }
+        GW::Bag* const all[5] = {inventory->backpack, inventory->belt_pouch, inventory->bag1, inventory->bag2, inventory->equipment_pack};
+        return all[std::clamp(index, 0, 4)];
+    }
+
+    void Later(const ULONGLONG milliseconds, std::function<void()> action)
+    {
+        std::scoped_lock lock(delayed_mutex);
+        delayed.push_back({GetTickCount64() + milliseconds, std::move(action)});
+    }
+
+    void ActivateWeaponSet(const int set)
+    {
+        GW::GameThread::Enqueue([set] { GW::UI::Keypress(static_cast<GW::UI::ControlAction>(static_cast<uint32_t>(GW::UI::ControlAction_ActivateWeaponSet1) + static_cast<uint32_t>(set))); });
+    }
+
+    bool IsWeaponOrOffhand(const GW::Item* item)
+    {
+        using GW::Constants::ItemType;
+        switch (item->type) {
+            case ItemType::Axe:
+            case ItemType::Bow:
+            case ItemType::Hammer:
+            case ItemType::Wand:
+            case ItemType::Staff:
+            case ItemType::Sword:
+            case ItemType::Daggers:
+            case ItemType::Scythe:
+            case ItemType::Spear:
+            case ItemType::Offhand:
+            case ItemType::Shield:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    void EquipLater(const uint32_t item_id, const uint32_t agent_id, const ULONGLONG milliseconds)
+    {
+        Later(milliseconds, [item_id, agent_id] {
+            if (const auto item = GW::Items::GetItemById(item_id)) {
+                GW::Items::EquipItem(item, agent_id);
+            }
+        });
+    }
+
+    // Called once a frame, after the slots have been drawn: starts, carries and ends a drag
+    void FinishDrag(const uint32_t agent_id, GW::Inventory* player_inventory, const uint32_t active_set)
+    {
+        const auto mouse = ImGui::GetMousePos();
+        if (drag.pending && !drag.active && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            const auto dx = mouse.x - drag.press.x;
+            const auto dy = mouse.y - drag.press.y;
+            if (dx * dx + dy * dy > 36.f) {
+                drag.active = true;
+            }
+        }
+        if (drag.active) {
+            // the item in hand follows the mouse
+            ImGui::SetNextFrameWantCaptureMouse(true);
+            if (const auto item = GW::Items::GetItemById(drag.item_id)) {
+                const auto draw_list = ImGui::GetForegroundDrawList();
+                const auto half = 22.f;
+                const ImVec2 min{mouse.x - half, mouse.y - half};
+                const ImVec2 max{mouse.x + half, mouse.y + half};
+                draw_list->AddRectFilled(min, max, IM_COL32(16, 15, 14, 200));
+                if (const auto icon = ItemIcon(item); icon && *icon) {
+                    draw_list->AddImage(*icon, {min.x + 2.f, min.y + 2.f}, {max.x - 2.f, max.y - 2.f}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 215));
+                }
+                draw_list->AddRect(min, max, GOLD, 0.f, 0, 2.f);
+            }
+        }
+        if ((!drag.pending && !drag.active) || ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            return;
+        }
+
+        // let go
+        const auto from = drag.from;
+        const auto to = hovered_drop;
+        const auto item_id = drag.item_id;
+        const bool carried = drag.active;
+        drag = {};
+        if (!carried) {
+            // a plain click on a weapon set takes that set in hand
+            if (from.kind == Spot::WeaponSet && static_cast<uint32_t>(from.a) != active_set) {
+                ActivateWeaponSet(from.a);
+            }
+            return;
+        }
+        const auto item = GW::Items::GetItemById(item_id);
+        if (!item || to.kind == Spot::None || (to.kind == from.kind && to.a == from.a && to.b == from.b)) {
+            return;
+        }
+        const bool from_worn = from.kind == Spot::Equipment || from.kind == Spot::WeaponSet;
+        switch (to.kind) {
+            case Spot::BagSlot:
+            case Spot::BagTab: {
+                // into a bag: to the slot let go over, or the first free one when it was a tab
+                const auto bag = BagByIndex(player_inventory, to.a);
+                if (!bag) {
+                    return;
+                }
+                uint32_t slot = static_cast<uint32_t>(to.b);
+                if (to.kind == Spot::BagTab) {
+                    slot = UINT32_MAX;
+                    for (uint32_t i = 0; i < bag->items.size(); i++) {
+                        if (!bag->items[i]) {
+                            slot = i;
+                            break;
+                        }
+                    }
+                    if (slot == UINT32_MAX) {
+                        return;
+                    }
+                }
+                const auto bag_id = bag->bag_id();
+                GW::GameThread::Enqueue([item_id, bag_id, slot] {
+                    if (const auto moving = GW::Items::GetItemById(item_id)) {
+                        GW::Items::MoveItem(moving, bag_id, slot, 0);
+                    }
+                });
+                break;
+            }
+            case Spot::Equipment:
+                if (!from_worn && Equippable(item)) {
+                    EquipLater(item_id, agent_id, 0);
+                }
+                break;
+            case Spot::WeaponSet:
+                if (!from_worn && IsWeaponOrOffhand(item)) {
+                    // the game equips into the set in hand, so that set is taken first
+                    if (static_cast<uint32_t>(to.a) != active_set) {
+                        ActivateWeaponSet(to.a);
+                        EquipLater(item_id, agent_id, 450);
+                    }
+                    else {
+                        EquipLater(item_id, agent_id, 0);
+                    }
+                }
+                break;
+            default:
+                break;
+        }
     }
 
     const GW::Item* FirstOfType(const GW::Bag* equipped, const GW::Constants::ItemType type)
@@ -463,6 +653,25 @@ void InventoryWindow::Init()
 
 void InventoryWindow::Update(float)
 {
+    {
+        std::vector<std::function<void()>> due;
+        {
+            std::scoped_lock lock(delayed_mutex);
+            const auto now = GetTickCount64();
+            for (auto at = delayed.begin(); at != delayed.end();) {
+                if (at->due <= now) {
+                    due.push_back(std::move(at->action));
+                    at = delayed.erase(at);
+                }
+                else {
+                    ++at;
+                }
+            }
+        }
+        for (const auto& action : due) {
+            action();
+        }
+    }
     // asking the game which hero's inventory is shown has to happen on the game's thread
     if (!window_open.load()) {
         return;
@@ -494,6 +703,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         return;
     }
     window_open.store(true);
+    hovered_drop = {};
 
     const auto game_min = window->position.GetTopLeftOnScreen(window);
     const auto game_max = window->position.GetBottomRightOnScreen(window);
@@ -563,24 +773,29 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     }
 
     if (!inventory) {
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            drag = {};
+        }
         return;
     }
+    // the bags are the player's whichever hero is shown; what is worn is the shown hero's
+    const auto player_inventory = GW::Items::GetInventory();
 
     // ---- the bags ----
     SectionTitle(draw_list, view, -290.f, -12.f, "Bags");
-    GW::Bag* const bags[5] = {inventory->backpack, inventory->belt_pouch, inventory->bag1, inventory->bag2, inventory->equipment_pack};
     constexpr const char* bag_names[5] = {"Pack", "Belt", "Bag 1", "Bag 2", "Equip"};
     for (int i = 0; i < 5; i++) {
-        if (Button(draw_list, view, -290.f + static_cast<float>(i) * 48.f, 14.f, 46.f, 22.f, bag_names[i], selected_bag == i)) {
+        if (Button(draw_list, view, -290.f + static_cast<float>(i) * 48.f, 14.f, 46.f, 22.f, bag_names[i], selected_bag == i, Spot{Spot::BagTab, i, 0})) {
             selected_bag = i;
         }
     }
-    if (const auto bag = bags[std::clamp(selected_bag, 0, 4)]) {
+    if (const auto bag = BagByIndex(player_inventory, selected_bag)) {
         const auto slots = static_cast<int>(bag->items.size());
         for (int slot = 0; slot < slots && slot < 30; slot++) {
             const auto item = bag->items[static_cast<size_t>(slot)];
-            const auto result = Slot(draw_list, view, -290.f + static_cast<float>(slot % 5) * 48.f, 44.f + static_cast<float>(slot / 5) * 48.f, 46.f, item, false);
+            const auto result = Slot(draw_list, view, -290.f + static_cast<float>(slot % 5) * 48.f, 44.f + static_cast<float>(slot / 5) * 48.f, 46.f, item, false, nullptr, Spot{Spot::BagSlot, std::clamp(selected_bag, 0, 4), slot});
             if (item && result.double_clicked) {
+                drag = {};
                 UseOrEquip(item->item_id, agent_id);
             }
         }
@@ -604,11 +819,11 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     };
     constexpr Piece armour[5] = {{"Head", GW::Constants::ItemType::Headpiece}, {"Chest", GW::Constants::ItemType::Chestpiece}, {"Hands", GW::Constants::ItemType::Gloves}, {"Legs", GW::Constants::ItemType::Leggings}, {"Feet", GW::Constants::ItemType::Boots}};
     for (int i = 0; i < 5; i++) {
-        Slot(draw_list, view, 4.f, 8.f + static_cast<float>(i) * 64.f, 46.f, FirstOfType(equipped, armour[i].type), false, armour[i].label);
+        Slot(draw_list, view, 4.f, 8.f + static_cast<float>(i) * 64.f, 46.f, FirstOfType(equipped, armour[i].type), false, armour[i].label, Spot{Spot::Equipment, i, 0});
     }
     constexpr Piece costume[2] = {{"Costume", GW::Constants::ItemType::Costume}, {"Mask", GW::Constants::ItemType::Costume_Headpiece}};
     for (int i = 0; i < 2; i++) {
-        Slot(draw_list, view, 183.f, 8.f + static_cast<float>(i) * 64.f, 46.f, FirstOfType(equipped, costume[i].type), false, costume[i].label);
+        Slot(draw_list, view, 183.f, 8.f + static_cast<float>(i) * 64.f, 46.f, FirstOfType(equipped, costume[i].type), false, costume[i].label, Spot{Spot::Equipment, 10 + i, 0});
     }
 
     // ---- the four weapon sets under the figure, the one in hand lit ----
@@ -616,13 +831,14 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     for (int set = 0; set < 4; set++) {
         const bool active = inventory->active_weapon_set == static_cast<uint32_t>(set);
         const float dx = 4.f + static_cast<float>(set) * 57.f;
-        const auto weapon = Slot(draw_list, view, dx, 368.f, 46.f, inventory->weapon_sets[set].weapon, active);
-        const auto offhand = Slot(draw_list, view, dx, 418.f, 46.f, inventory->weapon_sets[set].offhand, active);
+        const auto weapon = Slot(draw_list, view, dx, 368.f, 46.f, inventory->weapon_sets[set].weapon, active, nullptr, Spot{Spot::WeaponSet, set, 0});
+        const auto offhand = Slot(draw_list, view, dx, 418.f, 46.f, inventory->weapon_sets[set].offhand, active, nullptr, Spot{Spot::WeaponSet, set, 1});
         char number[4];
         snprintf(number, sizeof(number), "%d", set + 1);
         Shadow(draw_list, bold, 11.f * u, view.At(dx + 3.f, 370.f), active ? GOLD : MUTED, number);
-        if ((weapon.clicked || offhand.clicked) && !active) {
-            GW::GameThread::Enqueue([set] { GW::UI::Keypress(static_cast<GW::UI::ControlAction>(static_cast<uint32_t>(GW::UI::ControlAction_ActivateWeaponSet1) + static_cast<uint32_t>(set))); });
+        // a click on an empty place takes the set in hand; on an item it waits to see whether the item is being dragged
+        if (!active && ((weapon.clicked && !inventory->weapon_sets[set].weapon) || (offhand.clicked && !inventory->weapon_sets[set].offhand))) {
+            ActivateWeaponSet(set);
         }
     }
 
@@ -682,6 +898,8 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         snprintf(energy, sizeof(energy), "Energy  %u", static_cast<unsigned>(living->max_energy));
         Shadow(draw_list, font, 13.f * u, view.At(250.f, y), CREAM, energy);
     }
+
+    FinishDrag(agent_id, player_inventory, inventory->active_weapon_set);
 }
 
 void InventoryWindow::DrawPage()
