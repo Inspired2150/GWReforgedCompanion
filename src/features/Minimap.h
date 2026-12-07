@@ -41,6 +41,7 @@ public:
         bool show_agents = true;
         bool show_exits = true;
         bool show_chests_and_shrines = true;
+        bool show_townspeople = true;
         bool show_ranges = true;
         bool show_route = true;
         bool click_to_target = true;

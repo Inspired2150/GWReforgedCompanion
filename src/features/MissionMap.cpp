@@ -1311,7 +1311,7 @@ namespace {
     }
 } // namespace
 
-std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max, const bool exits, const bool chests_and_shrines)
+std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max, const bool exits, const bool chests_and_shrines, const bool townspeople)
 {
     std::string under_mouse;
     if (cached_map != GW::Map::GetMapID()) {
@@ -1356,7 +1356,41 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
             hover(at, point.name);
         }
     }
+    if (townspeople) {
+        for (const auto& point : points) {
+            const char* glyph = nullptr;
+            auto icon = MapIcons::Icon::Npc;
+            if (point.kind != PointKind::Npc || !ServiceTag(point.name, glyph, icon)) {
+                continue;
+            }
+            const auto at = to_screen(point.game.x, point.game.y);
+            if (!inside(at)) {
+                continue;
+            }
+            if (!MapIcons::Draw(draw_list, icon, at, radius * 2.3f, IM_COL32(255, 255, 255, point.seen ? 255 : 150))) {
+                if (glyph) {
+                    Badge(draw_list, at, radius, glyph, NPC_COLOR, scale);
+                }
+                else {
+                    SwordBadge(draw_list, at, radius, NPC_COLOR, scale);
+                }
+            }
+            hover(at, point.name);
+        }
+    }
     return under_mouse;
+}
+
+bool MissionMap::HasServiceAt(const float x, const float y)
+{
+    if (cached_map != GW::Map::GetMapID()) {
+        return false;
+    }
+    return std::ranges::any_of(points, [x, y](const Point& point) {
+        const char* glyph = nullptr;
+        auto icon = MapIcons::Icon::Npc;
+        return point.kind == PointKind::Npc && DistanceSquared(point.game, {x, y}) < 60.f * 60.f && ServiceTag(point.name, glyph, icon);
+    });
 }
 
 void MissionMap::Init()

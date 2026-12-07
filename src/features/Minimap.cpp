@@ -671,10 +671,6 @@ void Minimap::Draw(IDirect3DDevice9*)
         }
 
         DrawCustomMarkers(draw_list, view, origin, max);
-        const auto place = MissionMap::DrawPlaces(draw_list, to_screen, origin, max, options.show_exits, options.show_chests_and_shrines);
-        if (hovered && !place.empty()) {
-            ImGui::SetTooltip("%s", place.c_str());
-        }
         DrawPartyMarks(draw_list, to_screen, origin, max);
 
         // everyone around you
@@ -707,10 +703,14 @@ void Minimap::Draw(IDirect3DDevice9*)
                     const auto living = static_cast<const GW::AgentLiving*>(agent);
                     const auto color = AgentColor(living, living->agent_id == target_id);
                     const auto radius = options.agent_size * (living->agent_id == target_id ? 1.35f : 1.f);
-                    draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
-                    draw_list->AddCircleFilled(at, radius, color);
+                    // someone with a service gets their icon instead of a dot
+                    const bool has_icon = options.show_townspeople && living->login_number == 0 && living->allegiance != GW::Constants::Allegiance::Enemy && MissionMap::HasServiceAt(living->pos.x, living->pos.y);
+                    if (!has_icon) {
+                        draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
+                        draw_list->AddCircleFilled(at, radius, color);
+                    }
                     if (living->agent_id == target_id) {
-                        draw_list->AddCircle(at, radius + 3.f, IM_COL32(255, 235, 120, 220), 0, 1.6f);
+                        draw_list->AddCircle(at, has_icon ? 11.f * scale : radius + 3.f, IM_COL32(255, 235, 120, 220), 0, 1.6f);
                     }
                     if (hovered) {
                         const auto distance = (mouse.x - at.x) * (mouse.x - at.x) + (mouse.y - at.y) * (mouse.y - at.y);
@@ -723,6 +723,10 @@ void Minimap::Draw(IDirect3DDevice9*)
             }
         }
 
+        const auto place = MissionMap::DrawPlaces(draw_list, to_screen, origin, max, options.show_exits, options.show_chests_and_shrines, options.show_townspeople);
+        if (hovered && !place.empty()) {
+            ImGui::SetTooltip("%s", place.c_str());
+        }
         DrawHeroFlags(draw_list, to_screen, origin, max);
 
         // you, pointing the way you face
@@ -855,6 +859,7 @@ void Minimap::DrawPage()
     Toggle("Everyone around you", &options.show_agents);
     Toggle("Exits and dungeon entrances", &options.show_exits, "Point at one to see where it leads.");
     Toggle("Chests and shrines you've seen", &options.show_chests_and_shrines);
+    Toggle("Merchants and other services", &options.show_townspeople, "An icon in place of their dot.");
     Toggle("Range rings", &options.show_ranges, "Earshot, spirit range and compass range around you.");
     Toggle("The line to your destination", &options.show_route);
     Toggle("Click to target", &options.click_to_target, "Left-click a dot on the minimap to target them. Right-click for the navigate menu.");

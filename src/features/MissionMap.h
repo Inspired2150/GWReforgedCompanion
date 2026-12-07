@@ -48,9 +48,11 @@ public:
     void Shutdown() override;
     bool WndProc(UINT message, WPARAM wparam, LPARAM lparam) override;
 
-    // Exits, chests and shrines for another map of the same ground (the minimap). Returns the text for whichever the
-    // mouse is over, or nothing.
-    static std::string DrawPlaces(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max, bool exits, bool chests_and_shrines);
+    // Exits, chests, shrines and townspeople for another map of the same ground (the minimap). Returns the text for
+    // whichever the mouse is over, or nothing.
+    static std::string DrawPlaces(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max, bool exits, bool chests_and_shrines, bool townspeople);
+    // Whether DrawPlaces marks someone with a service (merchant, trainer...) at this spot, in game units.
+    static bool HasServiceAt(float x, float y);
 
 private:
     void DrawPage();
