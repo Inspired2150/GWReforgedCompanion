@@ -1,8 +1,8 @@
 #pragma once
 
-// Guild Wars 2's map icons, for the minimap and mission map. The art is not part of this project: each icon is a PNG in
-// assets/gw2/map/ (the number after each name below is the texture it comes from). Without the file, the caller draws
-// its own plain marker.
+// Guild Wars 2's map icons, for the minimap and mission map: PNGs in assets/gw2/map/ (the number after each name below
+// is the texture it comes from). The art is ArenaNet's, not this project's (see NOTICE.md). Without a file, the caller
+// draws its own plain marker.
 namespace MapIcons {
     enum class Icon {
         Exit,           // exit.png 222201

@@ -31,6 +31,7 @@
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "Minimap.h"
+#include "MissionMap.h"
 #include "Navigation.h"
 
 namespace {
@@ -670,6 +671,10 @@ void Minimap::Draw(IDirect3DDevice9*)
         }
 
         DrawCustomMarkers(draw_list, view, origin, max);
+        const auto place = MissionMap::DrawPlaces(draw_list, to_screen, origin, max, options.show_exits, options.show_chests_and_shrines);
+        if (hovered && !place.empty()) {
+            ImGui::SetTooltip("%s", place.c_str());
+        }
         DrawPartyMarks(draw_list, to_screen, origin, max);
 
         // everyone around you
@@ -848,6 +853,8 @@ void Minimap::DrawPage()
         SliderFloat("Outside: brightness", &options.outside_brightness, 0.1f, 1.f, "%.2f");
     }
     Toggle("Everyone around you", &options.show_agents);
+    Toggle("Exits and dungeon entrances", &options.show_exits, "Point at one to see where it leads.");
+    Toggle("Chests and shrines you've seen", &options.show_chests_and_shrines);
     Toggle("Range rings", &options.show_ranges, "Earshot, spirit range and compass range around you.");
     Toggle("The line to your destination", &options.show_route);
     Toggle("Click to target", &options.click_to_target, "Left-click a dot on the minimap to target them. Right-click for the navigate menu.");

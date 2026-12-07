@@ -1311,6 +1311,54 @@ namespace {
     }
 } // namespace
 
+std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max, const bool exits, const bool chests_and_shrines)
+{
+    std::string under_mouse;
+    if (cached_map != GW::Map::GetMapID()) {
+        return under_mouse;
+    }
+    const auto scale = GwUi::Scale();
+    const auto radius = 8.f * scale;
+    const auto mouse = ImGui::GetMousePos();
+    const auto inside = [&](const ImVec2& at) { return at.x >= min.x && at.x <= max.x && at.y >= min.y && at.y <= max.y; };
+    const auto hover = [&](const ImVec2& at, const std::string& text) {
+        if ((mouse.x - at.x) * (mouse.x - at.x) + (mouse.y - at.y) * (mouse.y - at.y) <= radius * radius * 1.5f) {
+            under_mouse = text;
+        }
+    };
+
+    GW::Vec2f anchor{};
+    if (exits && MapWorldAnchor(cached_map, anchor)) {
+        for (const auto& marker : markers) {
+            const auto at = to_screen((marker.world.x - anchor.x) * GWINCHES_PER_WORLD_MAP_UNIT, -(marker.world.y - anchor.y) * GWINCHES_PER_WORLD_MAP_UNIT);
+            if (!inside(at)) {
+                continue;
+            }
+            if (!MapIcons::Draw(draw_list, marker.dungeon ? MapIcons::Icon::Dungeon : MapIcons::Icon::Exit, at, radius * 2.5f)) {
+                Badge(draw_list, at, radius, marker.dungeon ? ICON_FA_DUNGEON : ICON_FA_SIGN_OUT_ALT, marker.dungeon ? DUNGEON_COLOR : EXIT_COLOR, scale);
+            }
+            hover(at, GameData::MapName(marker.destination)->string());
+        }
+    }
+    if (chests_and_shrines) {
+        for (const auto& point : points) {
+            if (point.kind == PointKind::Npc) {
+                continue;
+            }
+            const auto at = to_screen(point.game.x, point.game.y);
+            if (!inside(at)) {
+                continue;
+            }
+            const bool chest = point.kind == PointKind::Chest;
+            if (!MapIcons::Draw(draw_list, chest ? MapIcons::Icon::Chest : MapIcons::Icon::Shrine, at, radius * 2.3f, IM_COL32(255, 255, 255, point.seen ? 255 : 150))) {
+                Badge(draw_list, at, radius, chest ? ICON_FA_BOX : ICON_FA_PRAYING_HANDS, chest ? CHEST_COLOR : SHRINE_COLOR, scale);
+            }
+            hover(at, point.name);
+        }
+    }
+    return under_mouse;
+}
+
 void MissionMap::Init()
 {
     Settings::Register("Mission Map", &options);
