@@ -76,10 +76,10 @@ namespace {
     constexpr float WINDOW_LEFT = -300.f;
     constexpr float WINDOW_RIGHT = 533.f;
     // the hole where the game's model shows through, between the two columns of the game's own slots
-    constexpr float HOLE_LEFT = 60.f;
+    constexpr float HOLE_LEFT = 82.f;
     constexpr float HOLE_RIGHT = 173.f;
     constexpr float HOLE_TOP = 8.f;
-    constexpr float HOLE_BOTTOM = 335.f;
+    constexpr float HOLE_BOTTOM = 326.f;
 
     constexpr ImU32 GOLD = IM_COL32(236, 208, 140, 255);
     constexpr ImU32 CREAM = IM_COL32(240, 236, 226, 255);
@@ -134,7 +134,8 @@ namespace {
 
     // ---- items ----
 
-    // The picture of an item sits in the second stream of its model's file; a few keep it in the first
+    // The picture of an item sits in the second stream of its model's file; a few keep it in the first. Armour has no
+    // model file of its own: its pictures are listed in the composite model it points at, one per slot.
     IDirect3DTexture9** ItemIcon(const GW::Item* item)
     {
         static std::map<uint32_t, ULONGLONG> first_asked;
@@ -142,14 +143,32 @@ namespace {
         if (!file) {
             return nullptr;
         }
+        std::vector<uint32_t> candidates;
+        if (item->interaction & 4) {
+            if (const auto info = GW::Items::GetCompositeModelInfo(file)) {
+                const auto player = GW::Agents::GetControlledCharacter();
+                for (const size_t slot : {size_t{10}, player && player->GetIsFemale() ? size_t{5} : size_t{0}}) {
+                    if (info->file_ids[slot]) {
+                        candidates.push_back(info->file_ids[slot]);
+                    }
+                }
+            }
+        }
+        if (candidates.empty()) {
+            candidates.push_back(file);
+        }
         const auto now = GetTickCount64();
         const auto asked = first_asked.try_emplace(file, now).first->second;
-        if (const auto texture = GameDat::Texture(file, 1); texture && *texture) {
-            return texture;
+        for (const auto candidate : candidates) {
+            if (const auto texture = GameDat::Texture(candidate, 1); texture && *texture) {
+                return texture;
+            }
         }
         if (now - asked > 4000) {
-            if (const auto texture = GameDat::Texture(file, 0); texture && *texture) {
-                return texture;
+            for (const auto candidate : candidates) {
+                if (const auto texture = GameDat::Texture(candidate, 0); texture && *texture) {
+                    return texture;
+                }
             }
         }
         return nullptr;
@@ -386,7 +405,7 @@ namespace {
         if (!paint) {
             paint = Textures::FromAsset("gw2/panel.png");
         }
-        constexpr ImU32 color = IM_COL32(15, 14, 13, 244);
+        constexpr ImU32 color = IM_COL32(15, 14, 13, 255);
         draw_list->AddRectFilled(min, {max.x, hole_min.y}, color);
         draw_list->AddRectFilled({min.x, hole_max.y}, max, color);
         draw_list->AddRectFilled({min.x, hole_min.y}, {hole_min.x, hole_max.y}, color);
@@ -504,10 +523,6 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     }
 
     DrawPanelBackdrop(draw_list, min, max, hole_min, hole_max, u);
-    // the eye toggles of the game's own slots reach into the hole
-    for (const float eye_dy : {12.f, 204.f, 264.f}) {
-        draw_list->AddRectFilled(view.At(HOLE_LEFT - 1.f, eye_dy - 2.f), view.At(80.f, eye_dy + 30.f), IM_COL32(15, 14, 13, 255));
-    }
 
     const auto agent_id = inventory_agent.load() ? inventory_agent.load() : GW::Agents::GetControlledCharacterId();
     const auto inventory = InventoryOf(agent_id);
@@ -571,6 +586,16 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
 
     // ---- what is worn: five pieces of armour down the left of the figure, and the costume to its right ----
     const auto equipped = inventory->equipped_items;
+    static bool logged_equipped = false;
+    if (!logged_equipped && equipped) {
+        logged_equipped = true;
+        Log::Log("inventory window: the equipped bag holds %u slots", static_cast<unsigned>(equipped->items.size()));
+        for (const auto item : equipped->items) {
+            if (item) {
+                Log::Log("inventory window:   equipped item %u type %u model file %u interaction 0x%X", item->item_id, static_cast<unsigned>(item->type), item->model_file_id, item->interaction);
+            }
+        }
+    }
     struct Piece {
         const char* label;
         GW::Constants::ItemType type;
