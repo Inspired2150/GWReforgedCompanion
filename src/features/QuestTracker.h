@@ -26,6 +26,7 @@ public:
         bool show_location = true;
         bool show_distance = true;
         bool show_story = true;       // your primary quest, when it is not the active one
+        bool story_objectives = true; // and what is left to do on it
         bool show_area_quests = true; // the other quests on this map
         int completed_objectives = 1; // 0 show, 1 dimmed, 2 hide
         bool double_click_to_travel = true;

@@ -151,6 +151,25 @@ namespace {
     }
 
     // A quest's objectives arrive as one encoded string, one entry per objective
+    std::vector<std::unique_ptr<Objective>> ParseObjectives(const wchar_t* text)
+    {
+        std::vector<std::unique_ptr<Objective>> parsed;
+        const wchar_t* current = text;
+        while (current) {
+            const wchar_t* next = wcschr(current, 0x2);
+            const auto length = next ? static_cast<size_t>(next - current) : wcslen(current);
+            auto encoded = std::wstring(current, length);
+            const auto content_start = encoded.find(0x10a);
+            if (content_start == std::wstring::npos) {
+                break;
+            }
+            encoded = encoded.substr(content_start + 1, encoded.size() - content_start - 2);
+            parsed.push_back(std::make_unique<Objective>(encoded.c_str(), *current == 0x2af5));
+            current = next ? next + 1 : nullptr;
+        }
+        return parsed;
+    }
+
     void ParseQuestObjectives(const GW::Constants::QuestID quest_id)
     {
         objectives.clear();
@@ -161,18 +180,40 @@ namespace {
         if (!quest->objectives) {
             QuestGuard::RequestInfo(quest);
         }
-        const wchar_t* current = quest->objectives;
-        while (current) {
-            const wchar_t* next = wcschr(current, 0x2);
-            const auto length = next ? static_cast<size_t>(next - current) : wcslen(current);
-            auto encoded = std::wstring(current, length);
-            const auto content_start = encoded.find(0x10a);
-            if (content_start == std::wstring::npos) {
-                break;
+        objectives = ParseObjectives(quest->objectives);
+    }
+
+    // What is left to do on the story quest shown under the active one. Its details are asked for once a second until
+    // they arrive, and read again only when they change.
+    GW::Constants::QuestID story_objectives_id = GW::Constants::QuestID::None;
+    std::wstring story_objectives_raw;
+    std::vector<std::unique_ptr<Objective>> story_objectives;
+
+    void RefreshStoryObjectives(const GW::Quest* quest)
+    {
+        if (!quest) {
+            story_objectives.clear();
+            story_objectives_raw.clear();
+            story_objectives_id = GW::Constants::QuestID::None;
+            return;
+        }
+        if (quest->quest_id != story_objectives_id) {
+            story_objectives.clear();
+            story_objectives_raw.clear();
+            story_objectives_id = quest->quest_id;
+        }
+        if (!quest->objectives) {
+            static ULONGLONG last_request = 0;
+            const auto now = GetTickCount64();
+            if (now - last_request > 1000) {
+                last_request = now;
+                QuestGuard::RequestInfo(quest);
             }
-            encoded = encoded.substr(content_start + 1, encoded.size() - content_start - 2);
-            objectives.push_back(std::make_unique<Objective>(encoded.c_str(), *current == 0x2af5));
-            current = next ? next + 1 : nullptr;
+            return;
+        }
+        if (story_objectives_raw != quest->objectives) {
+            story_objectives_raw = quest->objectives;
+            story_objectives = ParseObjectives(quest->objectives);
         }
     }
 
@@ -503,6 +544,7 @@ void QuestTracker::Draw(IDirect3DDevice9*)
     std::ranges::stable_sort(nearby, [](const Nearby& a, const Nearby& b) {
         return (a.distance < 0.f ? FLT_MAX : a.distance) < (b.distance < 0.f ? FLT_MAX : b.distance);
     });
+    RefreshStoryObjectives(options.story_objectives ? story : nullptr);
     if (!has_quest && !story && nearby.empty()) {
         return;
     }
@@ -639,6 +681,23 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             paint.Icon("star", ICON_MIDDLE - 16.f, y + row / 2.f - 16.f, 32.f, 32.f);
             paint.Text(font, TITLE, TEXT_LEFT, y + 10.f, hovered ? TEXT_COLOR : EVENT_COLOR, name, wrap);
             y += row;
+            // what is left to do on it, though it is not the active quest and nothing leads you there
+            if (options.story_objectives && !story_objectives.empty() && !options.collapsed) {
+                float line_y = y - 9.f;
+                for (const auto& objective : story_objectives) {
+                    if (!objective->completed) {
+                        line_y += paint.Text(italic, LINE, TEXT_LEFT, line_y, TEXT_COLOR, objective->text.string(), wrap) + 2.f;
+                    }
+                }
+                if (options.completed_objectives != 2) {
+                    for (const auto& objective : story_objectives) {
+                        if (objective->completed) {
+                            line_y += paint.Text(font, SMALL, INDENT, line_y, options.completed_objectives == 1 ? DONE_COLOR : SOFT_COLOR, objective->text.string(), right - INDENT) + 2.f;
+                        }
+                    }
+                }
+                y = line_y + 9.f;
+            }
         }
 
         // ---- the other quests here, nearest first ----
@@ -702,6 +761,7 @@ void QuestTracker::DrawPage()
 
     BeginCard("What it shows", ICON_FA_EYE);
     Toggle("Your story quest", &options.show_story, "Your primary quest, when another one is active.");
+    Toggle("What is left to do on it", &options.story_objectives, "Under the story quest, as for the active quest, though nothing leads you there.");
     Toggle("Other quests on this map", &options.show_area_quests, "Nearest first. Click one to make it active.");
     Toggle("Distances", &options.show_distance);
     Toggle("Arrow points to your quest", &options.arrow_points, "The arrowhead on the swirl turns towards the way to your active quest.");
