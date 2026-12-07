@@ -75,6 +75,7 @@ namespace {
 
     constexpr float WINDOW_LEFT = -300.f;
     constexpr float WINDOW_RIGHT = 533.f;
+    constexpr float WINDOW_BOTTOM = 548.f; // at least this far below the top of the model's frame
     // the hole where the game's model shows through, between the two columns of the game's own slots
     constexpr float HOLE_LEFT = 82.f;
     constexpr float HOLE_RIGHT = 173.f;
@@ -504,7 +505,8 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     const auto u = view.u;
 
     const auto min = ImVec2{std::round(model_min.x + WINDOW_LEFT * u), game_min.y};
-    const auto max = ImVec2{std::round(model_min.x + WINDOW_RIGHT * u), game_max.y};
+    // the game's window gets shorter when its bags are opened in a window of their own; ours keeps its height
+    const auto max = ImVec2{std::round(model_min.x + WINDOW_RIGHT * u), std::max(game_max.y, view.At(0.f, WINDOW_BOTTOM).y)};
     const auto hole_min = view.At(HOLE_LEFT, HOLE_TOP);
     const auto hole_max = view.At(HOLE_RIGHT, HOLE_BOTTOM);
     const auto draw_list = ImGui::GetBackgroundDrawList();
