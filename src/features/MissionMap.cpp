@@ -568,53 +568,76 @@ namespace {
         return name->string();
     }
 
-    // ---- looking at objects, to learn how a lit torch differs from an unlit one ----
-    // Notes in the log every object in range, and again whenever anything about it changes.
+    // ---- looking at braziers, to learn how a lit one differs from an unlit one ----
+    // Notes in the log the scenery at each brazier and every message that moves scenery, as they change.
 
-    std::map<uint32_t, std::string> object_seen;
+    std::map<std::string, std::string> object_seen;
     int object_lines = 0;
     GW::HookEntry probe_entry;
+
+    GW::Array<GW::MapProp*>* Props()
+    {
+        const auto context = GW::GetMapContext();
+        return context && context->props ? &context->props->propArray : nullptr;
+    }
 
     void ProbeObjects()
     {
         const auto agents = GW::Agents::GetAgentArray();
-        if (!agents) {
+        const auto props = Props();
+        if (!agents || !props) {
             return;
         }
         for (const auto agent : *agents) {
-            const auto object = agent ? agent->GetAsAgentGadget() : nullptr;
-            if (!object || object_lines > 600) {
+            if (!agent || !agent->GetIsGadgetType() || object_lines > 700) {
                 continue;
             }
             const auto encoded = GW::Agents::GetAgentEncName(agent->agent_id);
-            const auto name = encoded ? DecodedName(encoded) : std::string("(no name)");
-            if (name.empty()) {
+            if (!encoded || !ContainsWord(DecodedName(encoded), "brazier")) {
                 continue;
             }
-            const auto state = std::format("'{}' usable={} gadget={} extra=0x{:X} c4=0x{:X} c8=0x{:X} d4=0x{:X},0x{:X},0x{:X},0x{:X} props=0x{:X} at {:.0f},{:.0f}", name,
-                                           GW::Agents::GetAgentMatchesFlags(agent, GW::TargetFilter::Gadgets) ? 1 : 0, object->gadget_id, object->extra_type, object->h00C4, object->h00C8, object->h00D4[0], object->h00D4[1], object->h00D4[2],
-                                           object->h00D4[3], static_cast<uint32_t>(agent->name_properties), agent->pos.x, agent->pos.y);
-            auto& last = object_seen[agent->agent_id];
-            if (last != state) {
-                last = state;
-                object_lines++;
-                Log::Log("object %u: %s", agent->agent_id, state.c_str());
+            for (const auto prop : *props) {
+                if (!prop || std::hypot(prop->position.x - agent->pos.x, prop->position.y - agent->pos.y) > 120.f) {
+                    continue;
+                }
+                const auto key = std::format("{} {}", agent->agent_id, prop->prop_index);
+                const auto state = std::format("model={} appearance=0x{:X} animation=0x{:X} interactive={} opened={} object={}", prop->model_file_id, prop->appearance_bitmap, prop->animation_bits, prop->interactive_model ? 1 : 0,
+                                               prop->interactive_model ? prop->interactive_model->opened : 0u, prop->prop_object_info ? prop->prop_object_info->object_id : 0u);
+                auto& last = object_seen[key];
+                if (last != state) {
+                    last = state;
+                    object_lines++;
+                    Log::Log("brazier %u at %.0f,%.0f prop %u: %s", agent->agent_id, agent->pos.x, agent->pos.y, prop->prop_index, state.c_str());
+                }
             }
         }
     }
 
-    // flames and the like are put on an object as numbered effects
-    void OnObjectEffect(GW::HookStatus*, const GW::Packet::StoC::GenericValue* packet)
+    // where on the map a numbered scenery object is
+    std::string PlaceOfObject(const uint32_t object_id)
     {
-        if (packet->value_id != GW::Packet::StoC::GenericValueID::add_effect && packet->value_id != GW::Packet::StoC::GenericValueID::remove_effect) {
-            return;
+        if (const auto props = Props()) {
+            for (const auto prop : *props) {
+                if (prop && prop->prop_object_info && prop->prop_object_info->object_id == object_id) {
+                    return std::format("at {:.0f},{:.0f} model {}", prop->position.x, prop->position.y, prop->model_file_id);
+                }
+            }
         }
-        const auto agent = GW::Agents::GetAgentByID(packet->agent_id);
-        if (!agent || !agent->GetIsGadgetType() || object_lines > 600) {
-            return;
+        return "(place unknown)";
+    }
+
+    void OnMoveObject(GW::HookStatus*, const GW::Packet::StoC::ManipulateMapObject* packet)
+    {
+        if (object_lines++ < 700) {
+            Log::Log("object message: %u animation %u stage %u %s", packet->object_id, packet->animation_type, packet->animation_stage, PlaceOfObject(packet->object_id).c_str());
         }
-        object_lines++;
-        Log::Log("object %u: effect %u %s", packet->agent_id, packet->value, packet->value_id == GW::Packet::StoC::GenericValueID::add_effect ? "on" : "off");
+    }
+
+    void OnObjectState(GW::HookStatus*, const GW::Packet::StoC::ManipulateMapObject2* packet)
+    {
+        if (object_lines++ < 700) {
+            Log::Log("object message: %u state %u (%u) %s", packet->object_id, packet->state, packet->unk1, PlaceOfObject(packet->object_id).c_str());
+        }
     }
 
     void ScanAgents()
@@ -1463,7 +1486,8 @@ bool MissionMap::HasServiceAt(const float x, const float y)
 
 void MissionMap::Init()
 {
-    GW::StoC::RegisterPacketCallback<GW::Packet::StoC::GenericValue>(&probe_entry, OnObjectEffect, 0x8000);
+    GW::StoC::RegisterPacketCallback<GW::Packet::StoC::ManipulateMapObject>(&probe_entry, OnMoveObject, 0x8000);
+    GW::StoC::RegisterPacketCallback<GW::Packet::StoC::ManipulateMapObject2>(&probe_entry, OnObjectState, 0x8000);
     Settings::Register("Mission Map", &options);
     CompanionWindow::RegisterPage("Map Extras", ICON_FA_MAP_MARKED_ALT, "Extra information on the mission map", [this] { DrawPage(); }, 30.f);
     LoadPortals();
