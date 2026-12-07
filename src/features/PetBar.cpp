@@ -92,19 +92,41 @@ namespace {
         ImGui::PopStyleColor(2);
     }
 
-    // Guild Wars 2's pet health bar: flat red in a thin dark edge, a little lit along the top
-    void DrawHealthBar(ImDrawList* draw_list, const ImVec2& min, const float width, const float height, const float health, const bool dead, const float scale)
+    // The pet's health bar painted like the target frame's: a feathered grainy fill that ends like a brush stroke, over a
+    // faded track. In the proportions of Guild Wars 2's: a quarter of the height of a button.
+    void DrawHealthBar(ImDrawList* draw_list, const ImVec2& min, const float width, const float height, const float health, const bool dead)
     {
-        const ImVec2 max{min.x + width, min.y + height};
-        draw_list->AddRectFilled(min, max, IM_COL32(36, 8, 8, 255));
-        if (health > 0.f) {
-            const auto top = dead ? IM_COL32(120, 120, 120, 255) : IM_COL32(196, 26, 22, 255);
-            const auto bottom = dead ? IM_COL32(84, 84, 84, 255) : IM_COL32(150, 14, 14, 255);
-            draw_list->AddRectFilledMultiColor(min, {min.x + width * health, max.y}, top, top, bottom, bottom);
-            draw_list->AddRectFilled(min, {min.x + width * health, min.y + 1.f}, IM_COL32(255, 200, 190, 60));
+        static IDirect3DTexture9** fill = nullptr;
+        static IDirect3DTexture9** fill_end = nullptr;
+        static IDirect3DTexture9** track = nullptr;
+        if (!fill) {
+            fill = Textures::FromAsset("gw2/target/fill.png");
+            fill_end = Textures::FromAsset("gw2/target/fill_end.png");
+            track = Textures::FromAsset("gw2/target/track.png");
         }
-        const auto edge = std::max(1.f, std::floor(scale));
-        draw_list->AddRect(min, max, IM_COL32(6, 4, 4, 255), 0.f, 0, edge);
+        const ImVec2 max{min.x + width, min.y + height};
+        const ImU32 color = dead ? IM_COL32(120, 120, 120, 255) : IM_COL32(204, 30, 26, 255);
+        const ImU32 bed = IM_COL32(8, 6, 5, 175);
+        const ImU32 clear = IM_COL32(8, 6, 5, 0);
+        draw_list->AddRectFilled(min, {min.x + width * 0.9f, max.y}, bed);
+        draw_list->AddRectFilledMultiColor({min.x + width * 0.9f, min.y}, max, bed, clear, clear, bed);
+        if (track && *track) {
+            draw_list->AddImage(*track, min, {min.x + width * 1.1f, max.y});
+        }
+        if (health <= 0.f) {
+            return;
+        }
+        if (!(fill && *fill && fill_end && *fill_end)) {
+            draw_list->AddRectFilled(min, {min.x + width * health, max.y}, color);
+            return;
+        }
+        const auto end_width = std::min(width, height * 24.f / 30.f);
+        const auto reach = min.x + std::max(end_width, width * health);
+        const auto solid_end = std::max(min.x, reach - end_width * 0.6f);
+        if (solid_end > min.x) {
+            draw_list->AddImage(*fill, min, {solid_end, max.y}, {0.f, 0.f}, {(solid_end - min.x) / width, 1.f}, color);
+        }
+        draw_list->AddImage(*fill_end, {solid_end, min.y}, {solid_end + end_width, max.y}, {0.f, 0.f}, {1.f, 1.f}, color);
     }
 
     // The closest Guild Wars 2 pet for each Guild Wars species: its portrait, the head standing out of a tile
@@ -193,10 +215,13 @@ void PetBar::Draw(IDirect3DDevice9*)
     const std::string name = pet_name ? pet_name->string() : std::string();
 
     const auto draw_list = ImGui::GetBackgroundDrawList();
-    const auto button = std::round(34.f * scale);
-    const auto gap = std::round(2.f * scale);
-    const auto bar_height = std::round(18.f * scale);
-    const auto height = button + gap + bar_height;
+    // measured on Guild Wars 2's own panel, with a button as 1: the bar is 0.27 tall and sits 0.1 below the buttons,
+    // which almost touch (0.03 apart)
+    const auto button = std::round(40.f * scale);
+    const auto gap = std::max(1.f, std::round(1.5f * scale));
+    const auto bar_gap = std::round(4.f * scale);
+    const auto bar_height = std::round(11.f * scale);
+    const auto height = button + bar_gap + bar_height;
     const auto left = anchor.x;
     const auto picture_gw2 = options.gw2_portraits ? GuildWars2Picture(name) : nullptr;
     const bool gw2_portrait = picture_gw2 && *picture_gw2;
@@ -243,11 +268,11 @@ void PetBar::Draw(IDirect3DDevice9*)
     }
 
     // health, with the number in it
-    const ImVec2 bar_min{left, top + button + gap};
+    const ImVec2 bar_min{left, top + button + bar_gap};
     const auto bar_width = width - portrait - std::round(5.f * scale) - (gw2_portrait ? std::round(30.f * scale) : 0.f);
     const auto health = std::clamp(agent->hp, 0.f, 1.f);
     const bool dead = agent->GetIsDead() || agent->hp <= 0.f;
-    DrawHealthBar(draw_list, bar_min, bar_width, bar_height, health, dead, scale);
+    DrawHealthBar(draw_list, bar_min, bar_width, bar_height, health, dead);
     const auto max_hp = GameData::MaxHp(agent);
     char number[24];
     if (max_hp) {
@@ -256,7 +281,7 @@ void PetBar::Draw(IDirect3DDevice9*)
     else {
         snprintf(number, sizeof(number), "%.0f%%", std::ceil(health * 100.f));
     }
-    const auto text_size = 14.f * scale;
+    const auto text_size = 13.5f * scale;
     const auto text_width = font->CalcTextSizeA(text_size, FLT_MAX, 0.f, number).x;
     Text(draw_list, text_size, {bar_min.x + (bar_width - text_width) / 2.f, bar_min.y + (bar_height - text_size) / 2.f - 1.f}, IM_COL32(244, 232, 226, 255), number, font);
 
