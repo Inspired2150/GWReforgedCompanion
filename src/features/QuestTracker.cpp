@@ -425,8 +425,40 @@ void QuestTracker::Draw(IDirect3DDevice9*)
     std::vector<Nearby> nearby;
     if (const auto log = GW::QuestMgr::GetQuestLog()) {
         if (options.show_story) {
+            // the closest story quest: unfinished before finished, then on this map, then fewest maps to travel through
+            static GW::Constants::MapID hops_from{};
+            static std::map<uint32_t, int> hops;
+            if (hops_from != map_id) {
+                hops_from = map_id;
+                hops.clear();
+            }
+            const auto maps_away = [map_id](const GW::Quest& quest) {
+                if (quest.map_to == map_id) {
+                    return 0;
+                }
+                const auto found = hops.find(static_cast<uint32_t>(quest.quest_id));
+                if (found != hops.end()) {
+                    return found->second;
+                }
+                const auto path = WorldMap::FindMapPath(map_id, quest.map_to);
+                const auto count = path.empty() ? 1000 : static_cast<int>(path.size()) - 1;
+                hops[static_cast<uint32_t>(quest.quest_id)] = count;
+                return count;
+            };
             for (auto& quest : *log) {
-                if (quest.name && quest.quest_id != active_quest_id && quest.IsPrimary() && (!story || (!quest.IsCompleted() && const_cast<GW::Quest*>(story)->IsCompleted()))) {
+                if (!quest.name || quest.quest_id == active_quest_id || !quest.IsPrimary()) {
+                    continue;
+                }
+                if (!story) {
+                    story = &quest;
+                    continue;
+                }
+                const auto current = const_cast<GW::Quest*>(story);
+                const auto key = [&](GW::Quest& candidate) {
+                    const auto away = maps_away(candidate);
+                    return std::tuple{candidate.IsCompleted(), away, away == 0 ? std::max(0.f, distance_to(candidate)) : 0.f};
+                };
+                if (key(quest) < key(*current)) {
                     story = &quest;
                 }
             }
