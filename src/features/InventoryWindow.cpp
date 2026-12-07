@@ -209,9 +209,9 @@ namespace {
     std::mutex delayed_mutex;
     std::vector<Delayed> delayed;
 
-    void ItemTooltip(const GW::Item* item)
+    void ItemTooltip(const GW::Item* item, const char* note = nullptr)
     {
-        Tooltip([item] {
+        Tooltip([item, note] {
             const auto& name = Decoded(item->complete_name_enc);
             ImGui::PushStyleColor(ImGuiCol_Text, ItemTools::RarityColor(item));
             ImGui::TextUnformatted(name.empty() ? "Item" : name.c_str());
@@ -227,10 +227,15 @@ namespace {
             if (item->value) {
                 ImGui::TextDisabled("Value %u gold", static_cast<unsigned>(item->value));
             }
+            if (note) {
+                ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 176, 128, 255));
+                ImGui::TextUnformatted(note);
+                ImGui::PopStyleColor();
+            }
         });
     }
 
-    SlotResult Slot(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float size, const GW::Item* item, const bool highlight, const char* empty_label = nullptr, const Spot& spot = {})
+    SlotResult Slot(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float size, const GW::Item* item, const bool highlight, const char* empty_label = nullptr, const Spot& spot = {}, const char* note = nullptr)
     {
         SlotResult result;
         const auto min = view.At(dx, dy);
@@ -273,7 +278,7 @@ namespace {
                 drag = {true, false, item->item_id, ImGui::GetMousePos(), spot};
             }
             if (item && !drag.active) {
-                ItemTooltip(item);
+                ItemTooltip(item, note);
             }
         }
         return result;
@@ -544,7 +549,8 @@ namespace {
         toast_until = GetTickCount64() + 3500;
     }
 
-    // Why an item may not go into a weapon set, as the game itself would refuse it; empty when it may. `place` is 0 for
+    // Why an item may not go into a weapon set; empty when it may. The game lets a shield or focus sit beside a two-handed
+    // weapon (it only has no use there), so that is left alone and shown on the slot instead. `place` is 0 for
     // the weapon place, 1 for the offhand place and -1 when the item takes whichever fits.
     std::string WeaponSetProblem(const GW::Inventory* inventory, const int set, const GW::Item* item, const int place)
     {
@@ -556,14 +562,6 @@ namespace {
         }
         if (place == 0 && IsOffhand(item)) {
             return "A shield or a focus goes in the offhand place.";
-        }
-        const auto weapon = inventory->weapon_sets[set].weapon;
-        const auto offhand = inventory->weapon_sets[set].offhand;
-        if (IsOffhand(item) && weapon && IsTwoHanded(weapon)) {
-            return "That set holds a two-handed weapon, which takes both hands.";
-        }
-        if (IsTwoHanded(item) && offhand) {
-            return "A two-handed weapon takes both hands: take the offhand out of that set first.";
         }
         return {};
     }
@@ -890,7 +888,24 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         const bool active = inventory->active_weapon_set == static_cast<uint32_t>(set);
         const float dx = 4.f + static_cast<float>(set) * 57.f;
         const auto weapon = Slot(draw_list, view, dx, 368.f, 46.f, inventory->weapon_sets[set].weapon, active, nullptr, Spot{Spot::WeaponSet, set, 0});
-        const auto offhand = Slot(draw_list, view, dx, 418.f, 46.f, inventory->weapon_sets[set].offhand, active, nullptr, Spot{Spot::WeaponSet, set, 1});
+        const auto held = inventory->weapon_sets[set].weapon;
+        const auto offhand_item = inventory->weapon_sets[set].offhand;
+        const bool offhand_unused = held && offhand_item && IsTwoHanded(held);
+        const auto offhand = Slot(draw_list, view, dx, 418.f, 46.f, offhand_item, active, nullptr, Spot{Spot::WeaponSet, set, 1}, offhand_unused ? "Not in use: a two-handed weapon takes both hands." : nullptr);
+        if (offhand_unused) {
+            // dimmed, with the no-entry sign over it
+            const auto min_corner = view.At(dx, 418.f);
+            const auto max_corner = view.At(dx + 46.f, 464.f);
+            draw_list->AddRectFilled(min_corner, max_corner, IM_COL32(8, 7, 6, 160));
+            static IDirect3DTexture9** disabled = nullptr;
+            if (!disabled) {
+                disabled = Textures::FromAsset("gw2/inventory/disabled.png");
+            }
+            if (disabled && *disabled) {
+                const auto sign = 26.f;
+                draw_list->AddImage(*disabled, view.At(dx + 23.f - sign / 2.f, 418.f + 23.f - sign / 2.f), view.At(dx + 23.f + sign / 2.f, 418.f + 23.f + sign / 2.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 225));
+            }
+        }
         char number[4];
         snprintf(number, sizeof(number), "%d", set + 1);
         Shadow(draw_list, bold, 11.f * u, view.At(dx + 3.f, 370.f), active ? GOLD : MUTED, number);
