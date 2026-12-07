@@ -1,5 +1,7 @@
 #pragma once
 
+#include <GWCA/GameEntities/Item.h>
+
 #include "../core/Feature.h"
 
 // What you can do with items, and what their tooltips tell you: a right-click menu on any item (store it, store all like
@@ -36,6 +38,9 @@ public:
     void Update(float delta_seconds) override;
     void Draw(IDirect3DDevice9* device) override;
     void Shutdown() override;
+
+    // The colour the game names an item in: green, purple, gold, blue or white
+    static ImU32 RarityColor(const GW::Item* item);
 
 private:
     void DrawPage();

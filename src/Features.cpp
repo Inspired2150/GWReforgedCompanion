@@ -5,6 +5,7 @@
 #include "features/DamageMeter.h"
 #include "features/ExperienceBar.h"
 #include "features/FrameProbe.h"
+#include "features/InventoryWindow.h"
 #include "features/ItemTools.h"
 #include "features/LootBeams.h"
 #include "features/Minimap.h"
@@ -38,6 +39,7 @@ namespace {
             Features::Add(&UnitFrames::Instance());
             Features::Add(&DamageMeter::Instance());
             Features::Add(&Minimap::Instance());
+            Features::Add(&InventoryWindow::Instance());
             Features::Add(&ItemTools::Instance());
             Features::Add(&TravelWheel::Instance());
             Features::Add(&CompanionWindow::Instance());

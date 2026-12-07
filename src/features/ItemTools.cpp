@@ -1823,6 +1823,11 @@ namespace {
     }
 } // namespace
 
+ImU32 ItemTools::RarityColor(const GW::Item* item)
+{
+    return ::RarityColor(item);
+}
+
 void ItemTools::Init()
 {
     Settings::Register("Items", &options);
