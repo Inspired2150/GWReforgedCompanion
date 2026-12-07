@@ -19,7 +19,7 @@ bool MapIcons::Draw(ImDrawList* draw_list, const Icon icon, const ImVec2& centre
         return false;
     }
     if (!textures[index]) {
-        textures[index] = Textures::FromAsset(icon == Icon::Key ? std::string("ui/map_key.png") : std::format("gw2/map/{}.png", names[index]));
+        textures[index] = Textures::FromAsset(icon == Icon::Key ? std::string("ui/map_key.png") : icon == Icon::Shrine ? std::string("ui/map_shrine.png") : std::format("gw2/map/{}.png", names[index]));
     }
     if (!textures[index] || !*textures[index]) {
         return false;

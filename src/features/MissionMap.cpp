@@ -226,6 +226,7 @@ namespace {
     IDirect3DTexture9** terrain_texture = nullptr; // the shading outside the walkable ground
     IDirect3DTexture9** edge_texture = nullptr;    // the line and glow along its edge
     GW::Constants::MapID terrain_map = GW::Constants::MapID::None;
+    uint32_t terrain_grid_version = 0;
 
     void LoadPortals()
     {
@@ -622,6 +623,7 @@ namespace {
     {
         terrain = {};
         terrain_map = map_id;
+        terrain_grid_version = MapGrid::Version();
         const auto pathing = GW::Map::GetPathingMap();
         if (!pathing || pathing->size() == 0) {
             return;
@@ -630,10 +632,21 @@ namespace {
             float XTL, XTR, XBL, XBR, YB, YT;
         };
         std::vector<Trapezoid> trapezoids;
-        for (const auto& plane : *pathing) {
-            for (uint32_t i = 0; i < plane.trapezoid_count; i++) {
-                const auto& t = plane.trapezoids[i];
-                trapezoids.push_back({t.XTL, t.XTR, t.XBL, t.XBR, t.YB, t.YT});
+        // only what you can get to, once that has been worked out
+        if (const auto grid = MapGrid::Current(); grid && grid->map_id == map_id && grid->mesh) {
+            for (size_t i = 0; i < grid->mesh->trapezoids.size(); i++) {
+                if (grid->reachable[i]) {
+                    const auto& t = grid->mesh->trapezoids[i];
+                    trapezoids.push_back({t.xtl, t.xtr, t.xbl, t.xbr, t.yb, t.yt});
+                }
+            }
+        }
+        else {
+            for (const auto& plane : *pathing) {
+                for (uint32_t i = 0; i < plane.trapezoid_count; i++) {
+                    const auto& t = plane.trapezoids[i];
+                    trapezoids.push_back({t.XTL, t.XTR, t.XBL, t.XBR, t.YB, t.YT});
+                }
             }
         }
         if (trapezoids.empty()) {
@@ -1422,7 +1435,7 @@ void MissionMap::Update(float)
             BuildTerrain(cached_map);
         }
     }
-    if (options.show_walkable_terrain && terrain_map != cached_map) {
+    if (options.show_walkable_terrain && (terrain_map != cached_map || terrain_grid_version != MapGrid::Version())) {
         BuildTerrain(cached_map);
     }
     if (clock() - last_scan > SCAN_INTERVAL_MS) {

@@ -2,8 +2,11 @@
 
 #include <queue>
 
+#include <GWCA/Context/MapContext.h>
 #include <GWCA/GameContainers/Array.h>
+#include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Pathing.h>
+#include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 
 #include "GameDat.h"
@@ -12,6 +15,7 @@
 
 namespace {
     std::mutex mutex;
+    ULONGLONG next_check = 0;
     std::shared_ptr<const MapGrid::Grid> current;
     std::atomic<uint32_t> version{0};
     GW::Constants::MapID built_for{};
@@ -259,26 +263,105 @@ void MapGrid::Update()
         return;
     }
     const auto map_id = GW::Map::GetMapID();
-    if (built && built_for == map_id) {
+    const auto context = GW::GetMapContext();
+    const auto path = context ? context->path : nullptr;
+    const auto player = GW::Agents::GetControlledCharacter();
+    if (!path || !player) {
         return;
+    }
+    std::vector<uint8_t> closed(path->blockedPlanes.size());
+    for (size_t i = 0; i < closed.size(); i++) {
+        closed[i] = static_cast<uint8_t>(path->blockedPlanes[i] & 1);
+    }
+    const auto old = Current();
+    if (built && built_for == map_id && old && old->closed == closed) {
+        // still good, unless you have got somewhere it thinks you cannot (a teleport, say)
+        const auto now = GetTickCount64();
+        if (now < next_check || !old->mesh) {
+            return;
+        }
+        next_check = now + 1000;
+        const auto at = NavMesh::Locate(*old->mesh, {player->pos.x, player->pos.y}, static_cast<int>(player->pos.zplane));
+        if (at < 0 || old->reachable[at]) {
+            return;
+        }
     }
     const auto planes = GW::Map::GetPathingMap();
     if (!planes || planes->size() == 0) {
         return;
     }
-    auto grid = Build(Collect(*planes));
+
+    // every trapezoid of every plane, and how the game says they connect
+    std::vector<NavMesh::Trapezoid> pieces;
+    std::vector<NavMesh::Connection> connections;
+    std::unordered_map<const GW::PathingTrapezoid*, int> index;
+    int plane_number = 0;
+    for (const auto& plane : *planes) {
+        for (uint32_t i = 0; i < plane.trapezoid_count; i++) {
+            const auto& t = plane.trapezoids[i];
+            index[&t] = static_cast<int>(pieces.size());
+            pieces.push_back({t.XTL, t.XTR, t.YT, t.XBL, t.XBR, t.YB, plane_number});
+        }
+        plane_number++;
+    }
+    const auto connect = [&index, &connections](const int from, const GW::PathingTrapezoid* to, const NavMesh::Side side) {
+        if (const auto found = index.find(to); found != index.end()) {
+            connections.push_back({from, found->second, side});
+        }
+    };
+    for (const auto& plane : *planes) {
+        for (uint32_t i = 0; i < plane.trapezoid_count; i++) {
+            const auto& t = plane.trapezoids[i];
+            const auto from = index[&t];
+            for (int n = 0; n < 4; n++) {
+                if (t.adjacent[n]) {
+                    connect(from, t.adjacent[n], n < 2 ? NavMesh::Side::Above : NavMesh::Side::Below);
+                }
+            }
+            for (const auto side : {NavMesh::Side::Left, NavMesh::Side::Right}) {
+                const auto number = side == NavMesh::Side::Left ? t.portal_left : t.portal_right;
+                if (number >= plane.portal_count) {
+                    continue;
+                }
+                const auto& portal = plane.portals[number];
+                if ((portal.flags & 0x4) || !portal.pair || !portal.pair->trapezoids) {
+                    continue;
+                }
+                for (uint32_t k = 0; k < portal.pair->count; k++) {
+                    connect(from, portal.pair->trapezoids[k], side);
+                }
+            }
+        }
+    }
+    auto mesh = std::make_shared<NavMesh::Mesh>(NavMesh::Build(std::move(pieces), connections));
+    const auto start = NavMesh::Locate(*mesh, {player->pos.x, player->pos.y}, static_cast<int>(player->pos.zplane));
+    auto reachable = NavMesh::Reachable(*mesh, start, closed);
+
+    std::vector<Trapezoid> shown;
+    for (size_t i = 0; i < mesh->trapezoids.size(); i++) {
+        if (reachable[i]) {
+            const auto& t = mesh->trapezoids[i];
+            shown.push_back({t.xtl, t.xtr, t.yt, t.xbl, t.xbr, t.yb});
+        }
+    }
+    auto grid = Build(shown);
     if (!grid) {
         return;
     }
     grid->map_id = map_id;
+    const auto total = mesh->trapezoids.size();
+    grid->mesh = std::move(mesh);
+    grid->closed = std::move(closed);
+    grid->reachable = std::move(reachable);
     {
         std::scoped_lock lock(mutex);
         current = std::move(grid);
     }
     built = true;
     built_for = map_id;
+    next_check = GetTickCount64() + 5000;
     version++;
-    Log::Log("map grid built for map %u", static_cast<unsigned>(map_id));
+    Log::Log("map grid built for map %u: %zu of %zu pieces reachable", static_cast<unsigned>(map_id), shown.size(), total);
 }
 
 std::shared_ptr<const MapGrid::Grid> MapGrid::Current()
@@ -301,9 +384,23 @@ uint32_t MapGrid::Version()
     return version;
 }
 
-bool MapGrid::FindRoute(const Grid& grid, const ImVec2& from, const ImVec2& to, std::vector<ImVec2>& route)
+bool MapGrid::FindRoute(const Grid& grid, const ImVec2& from, const ImVec2& to, std::vector<ImVec2>& route, const int from_plane)
 {
     route.clear();
+    // on the map you are on, follow the real connections: a flat grid walks through walls
+    if (grid.mesh) {
+        std::vector<NavMesh::Point> way;
+        if (!NavMesh::FindRoute(*grid.mesh, {from.x, from.y}, from_plane, {to.x, to.y}, grid.closed, way)) {
+            return false;
+        }
+        for (const auto& point : way) {
+            route.push_back({point.x, point.y});
+        }
+        if (route.size() < 2) {
+            route = {from, to};
+        }
+        return true;
+    }
     const auto cell = [&](const ImVec2& point, int& x, int& y) {
         x = static_cast<int>(std::floor((point.x - grid.min_x) / grid.cell));
         y = static_cast<int>(std::floor((point.y - grid.min_y) / grid.cell));

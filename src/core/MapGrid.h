@@ -3,6 +3,8 @@
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Managers/MapMgr.h>
 
+#include "NavMesh.h"
+
 // The walkable area of the current map as a grid of cells, read from the game's own pathing data, and a route finder
 // over it. It is what the minimap draws the ground from and what navigation finds its way across.
 namespace MapGrid {
@@ -14,6 +16,12 @@ namespace MapGrid {
         int width = 0;
         int height = 0;
         std::vector<uint8_t> walkable; // width * height, row 0 is the lowest y
+
+        // For the map you are on: how its pieces connect, which planes are shut, and which pieces you can get to. Only
+        // those are in the cells above, so what is cut off shows as not walkable.
+        std::shared_ptr<const NavMesh::Mesh> mesh;
+        std::vector<uint8_t> closed;
+        std::vector<uint8_t> reachable;
 
         [[nodiscard]] float MaxX() const { return min_x + static_cast<float>(width) * cell; }
         [[nodiscard]] float MaxY() const { return min_y + static_cast<float>(height) * cell; }
@@ -43,5 +51,5 @@ namespace MapGrid {
     uint32_t Version();
 
     // The shortest walk from one point to another, as a list of points from start to goal. False if there is none.
-    bool FindRoute(const Grid& grid, const ImVec2& from, const ImVec2& to, std::vector<ImVec2>& route);
+    bool FindRoute(const Grid& grid, const ImVec2& from, const ImVec2& to, std::vector<ImVec2>& route, int from_plane = -1);
 } // namespace MapGrid

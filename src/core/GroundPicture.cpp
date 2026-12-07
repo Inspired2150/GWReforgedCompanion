@@ -18,7 +18,7 @@ namespace {
 
     std::mutex mutex;
     Built built;                           // what the two textures show
-    GW::Constants::MapID wanted{};         // the map last asked for
+    std::shared_ptr<const MapGrid::Grid> wanted; // the grid last asked for
     IDirect3DTexture9** whole = nullptr;
     IDirect3DTexture9** walkable = nullptr;
 
@@ -70,7 +70,7 @@ namespace {
         if (!file_id) {
             return; // a map we do not know the file of
         }
-        wanted = grid->map_id;
+        wanted = grid;
         if (!whole) {
             whole = Textures::NewSlot();
             walkable = Textures::NewSlot();
@@ -98,7 +98,7 @@ bool GroundPicture::Get(const std::shared_ptr<const MapGrid::Grid>& grid, Pictur
     if (!grid) {
         return false;
     }
-    if (grid->map_id != wanted) {
+    if (grid != wanted) {
         Request(grid);
     }
     std::scoped_lock lock(mutex);

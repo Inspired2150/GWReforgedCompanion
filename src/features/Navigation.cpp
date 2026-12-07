@@ -793,9 +793,10 @@ void Navigation::Update(float)
         job_id++;
     }
     const auto id = job_id;
-    Worker::Enqueue([grid, here, goal, id] {
+    const auto plane = static_cast<int>(player->pos.zplane);
+    Worker::Enqueue([grid, here, goal, id, plane] {
         std::vector<ImVec2> found;
-        const bool ok = MapGrid::FindRoute(*grid, here, goal, found);
+        const bool ok = MapGrid::FindRoute(*grid, here, goal, found, plane);
         std::scoped_lock lock(mutex);
         if (id != job_id) {
             return;

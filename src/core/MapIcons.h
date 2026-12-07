@@ -10,7 +10,7 @@ namespace MapIcons {
         Stairs,         // stairs.png 222205
         Chest,          // chest.png 155066
         ChestOpened,    // chest_opened.png 1534919
-        Shrine,         // shrine.png 157354
+        Shrine,         // ui/map_shrine.png, drawn for this project
         WeaponCrafter,  // weapon_crafter.png 1318654
         Weapons,        // weapons.png 1318657
         Armor,          // armor.png 1318660
