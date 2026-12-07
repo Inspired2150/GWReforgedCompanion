@@ -23,6 +23,8 @@ public:
         bool show_effects = true;
         bool show_numbers = true;
         bool clickable = true;
+        float hp_text_size = 20.f;    // px at the 1080p size
+        float regen_text_size = 13.f;
         bool hide_game_bars = true;  // the game's skill bar and effect icons
         bool hide_health_bar = true;
         bool hide_energy_bar = true;

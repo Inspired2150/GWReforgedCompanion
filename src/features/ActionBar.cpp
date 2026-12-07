@@ -13,6 +13,7 @@
 
 #include "../core/GameData.h"
 #include "../core/Settings.h"
+#include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "ActionBar.h"
@@ -144,7 +145,7 @@ namespace {
         const auto hp = std::clamp(player->hp, 0.f, 1.f);
         // the colour says what is wrong with you, as the game's own bar does
         ImU32 base = IM_COL32(140, 20, 14, 255);
-        ImU32 light = IM_COL32(205, 50, 30, 255);
+        ImU32 light = IM_COL32(214, 48, 30, 255);
         if (player->GetIsPoisoned()) {
             base = IM_COL32(52, 104, 22, 255);
             light = IM_COL32(100, 168, 40, 255);
@@ -158,19 +159,35 @@ namespace {
             light = IM_COL32(146, 62, 190, 255);
         }
 
-        draw_list->AddCircleFilled(centre, radius + 3.f * scale, IM_COL32(0, 0, 0, 235), 64);
-        draw_list->AddCircleFilled(centre, radius, IM_COL32(34, 8, 6, 245), 64);
+        // a thin dark edge around the globe
+        draw_list->AddCircleFilled(centre, radius + 1.5f * scale, IM_COL32(0, 0, 0, 225), 64);
+        const auto art = Textures::FromAsset("gw2/globe.png");
+        const bool textured = art && *art;
+        const ImVec2 min{centre.x - radius, centre.y - radius};
+        const ImVec2 max{centre.x + radius, centre.y + radius};
+        if (textured) {
+            draw_list->AddImage(*art, min, max, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(70, 24, 20, 255)); // the empty part
+        }
+        else {
+            draw_list->AddCircleFilled(centre, radius, IM_COL32(34, 8, 6, 245), 64);
+        }
 
         const auto level = centre.y + radius - 2.f * radius * hp;
         if (hp > 0.f) {
-            draw_list->PushClipRect({centre.x - radius, level}, {centre.x + radius, centre.y + radius}, true);
-            draw_list->AddCircleFilled(centre, radius, base, 64);
-            // a soft light from the upper left, built from circles that grow brighter towards it
-            constexpr int rings = 9;
-            for (int i = 1; i <= rings; i++) {
-                const auto t = static_cast<float>(i) / rings;
-                const ImVec2 where{centre.x - radius * 0.18f * t, centre.y - radius * 0.22f * t};
-                draw_list->AddCircleFilled(where, radius * (1.f - 0.62f * t), GwUi::Lerp(base, light, t), 48);
+            draw_list->PushClipRect({min.x, level}, max, true);
+            if (textured) {
+                // the painted, shaded globe in the colour of your health
+                draw_list->AddImage(*art, min, max, {0.f, 0.f}, {1.f, 1.f}, light);
+            }
+            else {
+                draw_list->AddCircleFilled(centre, radius, base, 64);
+                // a soft light from the upper left, built from circles that grow brighter towards it
+                constexpr int rings = 9;
+                for (int i = 1; i <= rings; i++) {
+                    const auto t = static_cast<float>(i) / rings;
+                    const ImVec2 where{centre.x - radius * 0.18f * t, centre.y - radius * 0.22f * t};
+                    draw_list->AddCircleFilled(where, radius * (1.f - 0.62f * t), GwUi::Lerp(base, light, t), 48);
+                }
             }
             draw_list->PopClipRect();
             if (hp < 1.f) {
@@ -184,8 +201,7 @@ namespace {
             draw_list->AddCircleFilled(centre, radius, IM_COL32(40, 40, 44, 230), 64);
             draw_list->PopClipRect();
         }
-        draw_list->AddCircle(centre, radius, IM_COL32(20, 4, 3, 255), 64, 2.f * scale);
-        draw_list->AddCircle(centre, radius + 3.f * scale, IM_COL32(120, 92, 52, 160), 64, std::max(1.f, scale));
+        draw_list->AddCircle(centre, radius + 0.5f, IM_COL32(24, 6, 4, 255), 64, std::max(1.f, scale));
 
         const auto max_hp = player->max_hp ? player->max_hp : GameData::MaxHp(player);
         char text[24];
@@ -195,13 +211,13 @@ namespace {
         else {
             snprintf(text, sizeof(text), "%.0f%%", hp * 100.f);
         }
-        CentredText(draw_list, 20.f * scale, centre, IM_COL32(255, 244, 236, 255), text);
+        CentredText(draw_list, options.hp_text_size * scale, centre, IM_COL32(255, 244, 236, 255), text);
 
         const auto pips = max_hp ? static_cast<int>(std::lround(player->hp_pips * static_cast<float>(max_hp) / 2.f)) : 0;
         if (pips != 0) {
             char regen[8];
             snprintf(regen, sizeof(regen), "%+d", pips);
-            CentredText(draw_list, 13.f * scale, {centre.x, centre.y + radius * 0.45f}, pips > 0 ? IM_COL32(170, 240, 150, 255) : IM_COL32(255, 160, 140, 255), regen);
+            CentredText(draw_list, options.regen_text_size * scale, {centre.x, centre.y + radius * 0.45f}, pips > 0 ? IM_COL32(170, 240, 150, 255) : IM_COL32(255, 160, 140, 255), regen);
         }
     }
 
@@ -525,6 +541,8 @@ void ActionBar::DrawPage()
     Toggle("Boons and conditions", &options.show_effects);
     Toggle("Key numbers on the skills", &options.show_numbers);
     Toggle("Click a skill to use it", &options.clickable);
+    SliderFloat("Health number size", &options.hp_text_size, 10.f, 44.f, "%.0f px");
+    SliderFloat("Regeneration number size", &options.regen_text_size, 8.f, 32.f, "%.0f px", "The +3 or -4 under your health.");
     EndCard();
 
     BeginCard("The game's own bars", ICON_FA_EYE_SLASH);
