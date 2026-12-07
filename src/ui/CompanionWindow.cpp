@@ -141,6 +141,11 @@ void CompanionWindow::Open(const char* page)
     }
 }
 
+void CompanionWindow::Close()
+{
+    settings.open = false;
+}
+
 void CompanionWindow::Draw(IDirect3DDevice9*)
 {
     Fonts::UiScale() = std::clamp(settings.ui_scale, 0.7f, 2.2f);

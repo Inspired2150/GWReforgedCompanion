@@ -31,6 +31,7 @@ public:
 
     // Show the window, optionally on a given page
     static void Open(const char* page = nullptr);
+    static void Close();
 
 private:
     void DrawButton();

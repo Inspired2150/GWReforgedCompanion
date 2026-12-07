@@ -29,6 +29,7 @@ namespace {
 
     bool held = false;
     ULONGLONG held_since = 0;
+    ULONGLONG shown_until = 0; // while set, the wheel stays open by itself and goes nowhere, for a screenshot
     ImVec2 centre{};
     bool placed = false;
     int chosen = -1;
@@ -80,6 +81,7 @@ namespace {
     {
         held = false;
         placed = false;
+        shown_until = 0;
         chosen = -1;
         std::ranges::fill(glow, 0.f);
     }
@@ -205,6 +207,14 @@ bool TravelWheel::WndProc(const UINT message, const WPARAM wparam, const LPARAM 
         }
         return true;
     }
+    if (shown_until) {
+        // held open for a screenshot: only escape ends it early, and a screenshot tool taking the focus does not
+        if (down && wparam == VK_ESCAPE) {
+            Close();
+            return true;
+        }
+        return false;
+    }
     if (message == WM_KILLFOCUS) {
         Close();
         return false;
@@ -249,10 +259,15 @@ void TravelWheel::Draw(IDirect3DDevice9*)
         Close();
         return;
     }
-    const auto shown_for = GetTickCount64() - held_since;
-    if (shown_for < kHoldBeforeShowing) {
+    if (shown_until && GetTickCount64() > shown_until) {
+        Close();
         return;
     }
+    // (held_since lies a little ahead while the companion window gets out of the way)
+    if (GetTickCount64() < held_since + kHoldBeforeShowing) {
+        return;
+    }
+    const auto shown_for = GetTickCount64() - held_since;
     const auto& io = ImGui::GetIO();
     const auto display = io.DisplaySize;
     const auto unit = display.y / 1080.f * options.size;
@@ -260,7 +275,7 @@ void TravelWheel::Draw(IDirect3DDevice9*)
     if (!placed) {
         placed = true;
         const auto reach = (kRadius + 60.f) * unit;
-        const bool known = mouse.x >= 0.f && mouse.y >= 0.f && mouse.x <= display.x && mouse.y <= display.y;
+        const bool known = !shown_until && mouse.x >= 0.f && mouse.y >= 0.f && mouse.x <= display.x && mouse.y <= display.y;
         centre = known ? ImVec2{std::clamp(mouse.x, std::min(reach, display.x / 2.f), std::max(display.x - reach, display.x / 2.f)),
                                 std::clamp(mouse.y, std::min(reach, display.y / 2.f), std::max(display.y - reach, display.y / 2.f))}
                        : ImVec2{display.x / 2.f, display.y / 2.f};
@@ -377,6 +392,14 @@ void TravelWheel::DrawPage()
     }
     SliderFloat("Size", &options.size, 0.6f, 1.6f, "%.2f");
     Toggle("Darken the screen while it is open", &options.dim);
+    if (Button("Hold it open for 20 seconds")) {
+        CompanionWindow::Close();
+        Close();
+        held = true;
+        held_since = GetTickCount64() + 400;
+        shown_until = GetTickCount64() + 20000;
+    }
+    Note("Shows the wheel in the middle of the screen, for a screenshot or to try a size. Point at a place to light it up; nothing travels. Esc ends it.");
     EndCard();
 
     BeginCard("Places on the wheel", ICON_FA_LIST);
