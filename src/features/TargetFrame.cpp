@@ -24,6 +24,7 @@
 #include "../core/SkillTooltip.h"
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
+#include "../ui/EffectIcon.h"
 #include "../ui/GwUi.h"
 #include "TargetFrame.h"
 #include "WorldMapConstants.h"
@@ -44,13 +45,14 @@ namespace {
     constexpr float HEADROOM = 24.f; // how far it reaches above the name
     constexpr float EFFECT_GAP = 5.f;
 
-    enum class Kind { Boon, Weapon, Hex, Condition };
+    using Kind = EffectIcon::Kind;
 
     struct Shown {
         GW::Constants::SkillID skill = GW::Constants::SkillID::No_Skill;
         Kind kind = Kind::Boon;
         float remaining = 0.f; // 0 when there is no timer to show
         int rank = -1;         // the caster's, which decides the numbers; below 0 when unknown
+        float total = 0.f;     // how long it lasts in all, 0 when that is not known
     };
 
     // ---- watching skills land, for the effects the game does not list on other people ----
@@ -232,7 +234,7 @@ namespace {
             });
             for (const auto& entry : found->second) {
                 const auto remaining = entry.exact && entry.duration > 0.f ? std::max(0.f, entry.duration - static_cast<float>(now - entry.start) / 1000.f) : 0.f;
-                shown.push_back({entry.skill, entry.kind, remaining, entry.rank});
+                shown.push_back({entry.skill, entry.kind, remaining, entry.rank, entry.exact ? entry.duration : 0.f});
             }
         }
         return shown;
@@ -256,7 +258,7 @@ namespace {
                                                                                      : Kind::Boon;
             const auto remaining = effect.duration > 0.f ? static_cast<float>(effect.GetTimeRemaining()) / 1000.f : 0.f;
             if (std::ranges::none_of(shown, [&effect](const Shown& other) { return other.skill == effect.skill_id; })) {
-                shown.push_back({effect.skill_id, kind, remaining, static_cast<int>(effect.attribute_level)});
+                shown.push_back({effect.skill_id, kind, remaining, static_cast<int>(effect.attribute_level), effect.duration});
             }
         }
         return true;
@@ -314,52 +316,9 @@ namespace {
         draw_list->AddImage(*fill_end, {solid_end, min.y}, {solid_end + end_width, bottom}, {0.f, 0.f}, {1.f, 1.f}, color);
     }
 
-    // One effect in Guild Wars 2's shapes: what helps points upwards like a pennant, what harms downwards like a shield
     void DrawEffect(ImDrawList* draw_list, const Shown& effect, const ImVec2& min, const ImVec2& max, const float scale)
     {
-        const auto w = max.x - min.x;
-        const auto h = max.y - min.y;
-        const bool helps = effect.kind == Kind::Boon || effect.kind == Kind::Weapon;
-        const ImVec2 up[5] = {{min.x + w / 2.f, min.y}, {max.x, min.y + h * 0.2f}, {max.x, max.y}, {min.x, max.y}, {min.x, min.y + h * 0.2f}};
-        const ImVec2 down[5] = {{min.x, min.y}, {max.x, min.y}, {max.x, min.y + h * 0.8f}, {min.x + w / 2.f, max.y}, {min.x, min.y + h * 0.8f}};
-        const auto shape = helps ? up : down;
-        const auto edge = effect.kind == Kind::Boon     ? IM_COL32(255, 218, 120, 255)
-                          : effect.kind == Kind::Weapon ? IM_COL32(110, 220, 220, 255)
-                          : effect.kind == Kind::Hex    ? IM_COL32(205, 130, 250, 255)
-                                                        : IM_COL32(240, 236, 232, 255);
-        const auto icon = GameData::SkillIcon(effect.skill);
-        draw_list->AddPolyline(shape, 5, IM_COL32(0, 0, 0, 230), ImDrawFlags_Closed, 3.5f * scale);
-        if (icon && *icon) {
-            // the skill's picture, cut to the shape
-            draw_list->PushTexture(ImTextureRef(reinterpret_cast<ImTextureID>(*icon)));
-            draw_list->PrimReserve(9, 5);
-            const auto base = draw_list->_VtxCurrentIdx;
-            for (int i = 0; i < 5; i++) {
-                draw_list->PrimWriteVtx(shape[i], {(shape[i].x - min.x) / w, (shape[i].y - min.y) / h}, IM_COL32_WHITE);
-            }
-            for (int i = 1; i < 4; i++) {
-                draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(base));
-                draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(base + i));
-                draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(base + i + 1));
-            }
-            draw_list->PopTexture();
-        }
-        else {
-            const auto fill = effect.kind == Kind::Hex ? IM_COL32(86, 40, 110, 245) : effect.kind == Kind::Condition ? IM_COL32(120, 36, 30, 245) : effect.kind == Kind::Weapon ? IM_COL32(24, 100, 110, 245) : IM_COL32(120, 90, 30, 245);
-            draw_list->AddConvexPolyFilled(shape, 5, fill); // for the moment the picture takes to load
-        }
-        draw_list->AddPolyline(shape, 5, edge, ImDrawFlags_Closed, std::max(1.f, 1.4f * scale));
-        if (effect.remaining > 0.f && effect.remaining < 100000.f) {
-            char text[12];
-            if (effect.remaining >= 60.f) {
-                snprintf(text, sizeof(text), "%.0fm", std::floor(effect.remaining / 60.f));
-            }
-            else {
-                snprintf(text, sizeof(text), "%.0f", std::ceil(effect.remaining));
-            }
-            const auto size = 13.f * scale;
-            Text(draw_list, size, {min.x + (w - TextWidth(size, text)) / 2.f, max.y - size - (helps ? 0.f : h * 0.1f)}, IM_COL32_WHITE, text);
-        }
+        EffectIcon::Draw(draw_list, {effect.skill, effect.kind, effect.remaining, effect.total, 0}, min, max, scale, true);
     }
 
     // The elite a boss is listed as carrying on this map, or else one it has been seen to use

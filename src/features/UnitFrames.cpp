@@ -27,6 +27,7 @@
 #include "../core/Text.h"
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
+#include "../ui/EffectIcon.h"
 #include "../ui/GwUi.h"
 #include "UnitFrames.h"
 
@@ -197,10 +198,6 @@ namespace {
     constexpr ImU32 LEVEL_GOLD = IM_COL32(232, 196, 96, 255);
     constexpr const char* style_names[] = {"Classic", "Guild Wars 2"};
 
-    constexpr ImU32 CONDITION_BORDER = IM_COL32(215, 95, 70, 255);
-    constexpr ImU32 HEX_BORDER = IM_COL32(165, 95, 220, 255);
-    constexpr ImU32 ENCHANTMENT_BORDER = IM_COL32(95, 190, 225, 255);
-
     std::map<std::wstring, std::unique_ptr<EncString>> names;
     std::unordered_map<uint32_t, float> displayed_health;
     bool dragged = false;
@@ -217,9 +214,10 @@ namespace {
 
     struct Aura {
         GW::Constants::SkillID skill_id;
-        ImU32 border;
+        EffectIcon::Kind kind;
         float remaining;
         int rank = -1;
+        int count = 0; // minions under this one's control
     };
 
     struct Auras {
@@ -356,12 +354,27 @@ namespace {
         return EncodedName(GW::Agents::GetAgentEncName(living->agent_id));
     }
 
+    // The minions a necromancer or ritualist controls are the one thing that stacks
+    void AddMinions(Auras& auras, const uint32_t agent_id)
+    {
+        const auto world = GW::GetWorldContext();
+        if (!settings.show_boons || !world) {
+            return;
+        }
+        for (const auto& minions : world->controlled_minion_count) {
+            if (minions.agent_id == agent_id && minions.minion_count > 0) {
+                auras.boons.push_back({GW::Constants::SkillID::Animate_Bone_Minions, EffectIcon::Kind::Boon, 0.f, -1, static_cast<int>(minions.minion_count)});
+            }
+        }
+    }
+
     Auras CollectAuras(const uint32_t agent_id)
     {
         Auras auras;
         std::vector<Aura> hexes;
         const auto effects = GW::Effects::GetAgentEffects(agent_id);
         if (!effects) {
+            AddMinions(auras, agent_id);
             return auras;
         }
         for (const auto& effect : *effects) {
@@ -372,10 +385,10 @@ namespace {
             const float remaining = effect.duration > 0.f ? static_cast<float>(effect.GetTimeRemaining()) / 1000.f : 0.f;
             switch (skill->type) {
                 case GW::Constants::SkillType::Condition:
-                    auras.harms.push_back({effect.skill_id, CONDITION_BORDER, remaining, static_cast<int>(effect.attribute_level)});
+                    auras.harms.push_back({effect.skill_id, EffectIcon::Kind::Condition, remaining, static_cast<int>(effect.attribute_level)});
                     break;
                 case GW::Constants::SkillType::Hex:
-                    hexes.push_back({effect.skill_id, HEX_BORDER, remaining, static_cast<int>(effect.attribute_level)});
+                    hexes.push_back({effect.skill_id, EffectIcon::Kind::Hex, remaining, static_cast<int>(effect.attribute_level)});
                     break;
                 case GW::Constants::SkillType::Enchantment:
                 case GW::Constants::SkillType::Stance:
@@ -387,7 +400,7 @@ namespace {
                 case GW::Constants::SkillType::WeaponSpell:
                 case GW::Constants::SkillType::EchoRefrain:
                     if (settings.show_boons) {
-                        auras.boons.push_back({effect.skill_id, ENCHANTMENT_BORDER, remaining, static_cast<int>(effect.attribute_level)});
+                        auras.boons.push_back({effect.skill_id, EffectIcon::KindOf(skill), remaining, static_cast<int>(effect.attribute_level)});
                     }
                     break;
                 default:
@@ -395,11 +408,16 @@ namespace {
             }
         }
         auras.harms.insert(auras.harms.end(), hexes.begin(), hexes.end());
+        AddMinions(auras, agent_id);
         return auras;
     }
 
     void AuraTooltip(const Aura& aura)
     {
+        if (aura.count > 0) {
+            ImGui::SetTooltip("Controlling %d minion%s", aura.count, aura.count == 1 ? "" : "s");
+            return;
+        }
         SkillTooltip::Show(aura.skill_id, aura.rank, aura.remaining > 0.5f ? aura.remaining : 0.f);
     }
 
@@ -413,6 +431,11 @@ namespace {
         }
         const auto wave = 0.5f + 0.5f * std::cos(static_cast<float>(ImGui::GetTime()) * 5.5f);
         return IM_COL32(255, 255, 255, static_cast<int>(70.f + 185.f * wave));
+    }
+
+    void DrawAuraIcon(ImDrawList* draw_list, const ImVec2& min, const float size, const Aura& aura)
+    {
+        EffectIcon::Draw(draw_list, {aura.skill_id, aura.kind, aura.remaining, 0.f, aura.count}, min, {min.x + size * 0.96f, min.y + size}, size / 20.f, false, AuraTint(aura));
     }
 
     void DrawAuras(ImDrawList* draw_list, const ImVec2& origin, const float frame_height, const Auras& all_auras, const float scale)
@@ -433,16 +456,7 @@ namespace {
             const ImVec2 min{origin.x + column * (size + gap), origin.y + row * (size + gap)};
             const ImVec2 max{min.x + size, min.y + size};
 
-            const auto tint = AuraTint(aura);
-            draw_list->AddRectFilled({min.x - 1.f, min.y - 1.f}, {max.x + 1.f, max.y + 1.f}, (aura.border & 0x00FFFFFF) | (tint & 0xFF000000));
-            const auto texture = GameData::SkillIcon(aura.skill_id);
-            if (texture && *texture) {
-                const auto uv1 = GwUi::UvCrop(*texture, {size, size});
-                draw_list->AddImage(*texture, min, max, {0.f, 0.f}, uv1, tint);
-            }
-            else {
-                draw_list->AddRectFilled(min, max, IM_COL32(30, 30, 34, 255));
-            }
+            DrawAuraIcon(draw_list, min, size, aura);
             if (mouse.x >= min.x && mouse.x <= max.x && mouse.y >= min.y && mouse.y <= max.y) {
                 AuraTooltip(aura);
             }
@@ -632,15 +646,6 @@ namespace {
         if (texture && *texture) {
             const auto uv1 = GwUi::UvCrop(*texture, {size, size});
             draw_list->AddImage(*texture, min, {min.x + size, min.y + size}, {0.f, 0.f}, uv1, tint);
-        }
-    }
-
-    void DrawAuraIcon(ImDrawList* draw_list, const ImVec2& min, const float size, const Aura& aura)
-    {
-        const auto texture = GameData::SkillIcon(aura.skill_id);
-        if (texture && *texture) {
-            const auto uv1 = GwUi::UvCrop(*texture, {size, size});
-            draw_list->AddImageRounded(*texture, min, {min.x + size, min.y + size}, {0.f, 0.f}, uv1, AuraTint(aura), 1.5f);
         }
     }
 

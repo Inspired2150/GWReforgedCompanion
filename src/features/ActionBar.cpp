@@ -1,6 +1,7 @@
 #include "../core/Common.h"
 
 #include <GWCA/Constants/Constants.h>
+#include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameContainers/Array.h>
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Skill.h>
@@ -17,6 +18,7 @@
 #include "../core/SkillTooltip.h"
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
+#include "../ui/EffectIcon.h"
 #include "../ui/GwUi.h"
 #include "ActionBar.h"
 
@@ -318,8 +320,10 @@ namespace {
         GW::Constants::SkillID skill_id{};
         float remaining = 0.f;  // seconds, 0 when it does not run out
         uint32_t upkeep_id = 0; // set for an enchantment you are maintaining
-        int kind = 0;           // 0 boon, 1 hex, 2 condition
+        EffectIcon::Kind kind = EffectIcon::Kind::Boon;
         int rank = -1;
+        float total = 0.f; // how long it lasts in all, 0 when it does not run out
+        int count = 0;     // minions you control, the one thing here that stacks
     };
 
     std::vector<Shown> CollectEffects()
@@ -328,7 +332,10 @@ namespace {
         const auto add = [&shown](const Shown& entry) {
             for (auto& existing : shown) {
                 if (existing.skill_id == entry.skill_id && !existing.upkeep_id && !entry.upkeep_id) {
-                    existing.remaining = std::max(existing.remaining, entry.remaining);
+                    if (entry.remaining > existing.remaining) {
+                        existing.remaining = entry.remaining;
+                        existing.total = entry.total;
+                    }
                     return;
                 }
             }
@@ -344,7 +351,8 @@ namespace {
                 entry.skill_id = effect.skill_id;
                 entry.rank = static_cast<int>(effect.attribute_level);
                 entry.remaining = effect.duration > 0.f ? static_cast<float>(effect.GetTimeRemaining()) / 1000.f : 0.f;
-                entry.kind = data->type == GW::Constants::SkillType::Condition ? 2 : data->type == GW::Constants::SkillType::Hex ? 1 : 0;
+                entry.total = effect.duration;
+                entry.kind = EffectIcon::KindOf(data);
                 add(entry);
             }
         }
@@ -359,6 +367,17 @@ namespace {
                 add(entry);
             }
         }
+        if (const auto world = GW::GetWorldContext()) {
+            const auto self = GW::Agents::GetControlledCharacterId();
+            for (const auto& minions : world->controlled_minion_count) {
+                if (minions.agent_id == self && minions.minion_count > 0) {
+                    Shown entry;
+                    entry.skill_id = GW::Constants::SkillID::Animate_Bone_Minions;
+                    entry.count = static_cast<int>(minions.minion_count);
+                    shown.push_back(entry);
+                }
+            }
+        }
         std::ranges::stable_sort(shown, {}, &Shown::kind); // boons first, then hexes and conditions
         return shown;
     }
@@ -367,46 +386,30 @@ namespace {
     void DrawEffects(ImDrawList* draw_list, const ImVec2& bottom_left, const float width, const float scale)
     {
         const auto effects = CollectEffects();
-        const auto size = 30.f * scale;
-        const auto gap = 4.f * scale;
-        const auto per_row = std::max(1, static_cast<int>((width + gap) / (size + gap)));
+        const auto icon_width = 30.f * scale;
+        const auto icon_height = 31.5f * scale;
+        const auto gap = 5.f * scale;
+        const auto per_row = std::max(1, static_cast<int>((width + gap) / (icon_width + gap)));
         for (size_t i = 0; i < effects.size(); i++) {
             const auto& effect = effects[i];
             const auto column = static_cast<float>(i % per_row);
             const auto row = static_cast<float>(i / per_row);
-            const ImVec2 min{bottom_left.x + column * (size + gap), bottom_left.y - size - row * (size + gap)};
-            const ImVec2 max{min.x + size, min.y + size};
-            const auto border = effect.kind == 2 ? IM_COL32(220, 70, 45, 255) : effect.kind == 1 ? IM_COL32(176, 86, 220, 255) : IM_COL32(60, 150, 170, 255);
-            draw_list->AddRectFilled({min.x - 1.5f * scale, min.y - 1.5f * scale}, {max.x + 1.5f * scale, max.y + 1.5f * scale}, IM_COL32(0, 0, 0, 225));
+            const ImVec2 min{bottom_left.x + column * (icon_width + gap), bottom_left.y - icon_height - row * (icon_height + gap)};
+            const ImVec2 max{min.x + icon_width, min.y + icon_height};
             auto tint = IM_COL32_WHITE;
             if (effect.remaining > 0.f && effect.remaining < 3.f) {
                 const auto wave = 0.5f + 0.5f * std::cos(static_cast<float>(ImGui::GetTime()) * 5.5f);
                 tint = IM_COL32(255, 255, 255, static_cast<int>(80.f + 175.f * wave));
             }
-            const auto icon = GameData::SkillIcon(effect.skill_id);
-            if (icon && *icon) {
-                draw_list->AddImage(*icon, min, max, {0.f, 0.f}, {1.f, 1.f}, tint);
-            }
-            else {
-                draw_list->AddRectFilled(min, max, IM_COL32(40, 38, 34, 230));
-            }
-            draw_list->AddRect(min, max, border, 0.f, 0, std::max(1.f, 1.5f * scale));
-            if (effect.remaining > 0.f && effect.remaining < 100000.f) {
-                char text[12];
-                if (effect.remaining >= 60.f) {
-                    snprintf(text, sizeof(text), "%.0fm", std::floor(effect.remaining / 60.f));
-                }
-                else {
-                    snprintf(text, sizeof(text), "%.0f", std::ceil(effect.remaining));
-                }
-                const auto text_size = 12.f * scale;
-                const auto extent = ImGui::GetFont()->CalcTextSizeA(text_size, FLT_MAX, 0.f, text);
-                ShadowedText(draw_list, text_size, {max.x - extent.x - 1.f, max.y - extent.y}, IM_COL32_WHITE, text);
-            }
+            EffectIcon::Draw(draw_list, {effect.skill_id, effect.kind, effect.remaining, effect.total, effect.count}, min, max, scale, true, tint);
             if (effect.upkeep_id) {
-                draw_list->AddCircleFilled({min.x + 6.f * scale, min.y + 6.f * scale}, 3.f * scale, IM_COL32(255, 226, 120, 255));
+                draw_list->AddCircleFilled({min.x + 6.f * scale, min.y + 9.f * scale}, 3.f * scale, IM_COL32(255, 226, 120, 255));
             }
             if (Hovering(min, max)) {
+                if (effect.count > 0) {
+                    ImGui::SetTooltip("Controlling %d minion%s", effect.count, effect.count == 1 ? "" : "s");
+                    continue;
+                }
                 SkillTooltip::Show(effect.skill_id, effect.rank, effect.remaining, effect.upkeep_id ? "Maintained. Double-click to stop." : nullptr);
                 if (effect.upkeep_id && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     const auto id = effect.upkeep_id;
