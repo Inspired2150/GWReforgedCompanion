@@ -14,6 +14,7 @@ public:
 
     [[nodiscard]] const char* Name() const override { return "Minimap"; }
     [[nodiscard]] const char* Icon() const override { return ICON_FA_MAP; }
+    [[nodiscard]] bool HideOnWorldMap() const override { return true; }
 
     struct Options {
         struct RangeRing {

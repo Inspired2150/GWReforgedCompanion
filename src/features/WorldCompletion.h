@@ -19,6 +19,7 @@ public:
     struct Options {
         bool visible = true;
         bool show_continent = true; // the second panel, for the continent on show
+        bool hide_interface = true; // the unit frames, action bar, minimap and the rest step aside while the world map is open
         float size = 1.f;           // 1 is the size it has on a 1080p screen
         float offset_x = 12.f;      // from the top left corner of the map, at that size
         float offset_y = 12.f;

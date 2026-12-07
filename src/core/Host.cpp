@@ -306,7 +306,11 @@ namespace {
         io.AddKeyEvent(ImGuiMod_Alt, (GetKeyState(VK_MENU) & 0x8000) != 0);
 
         if (GW::UI::GetIsUIDrawn()) {
+            const bool world_map = GW::UI::GetIsWorldMapShowing() && Features::HidesForWorldMap();
             for (const auto feature : Features::All()) {
+                if (world_map && feature->HideOnWorldMap()) {
+                    continue;
+                }
                 feature->Draw(device);
             }
         }

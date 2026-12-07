@@ -34,6 +34,7 @@ public:
     void Update(float delta) override;
     void Draw(IDirect3DDevice9*) override;
     void Shutdown() override;
+    [[nodiscard]] bool HideOnWorldMap() const override { return true; }
 
     // Where the pet bar goes: the bottom left corner of the free space above the left half of the bar (above the energy
     // diamonds), how wide that half is, and the scale the bar is drawn at

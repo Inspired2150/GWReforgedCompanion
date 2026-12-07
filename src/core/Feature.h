@@ -17,6 +17,8 @@ public:
     virtual void Draw(IDirect3DDevice9* device) { (void)device; }
     // Called just before the host shuts down.
     virtual void Shutdown() {}
+    // True for what should step aside while the world map is open, leaving it to the map's own overlays.
+    [[nodiscard]] virtual bool HideOnWorldMap() const { return false; }
     // Window messages. Return true to swallow the message.
     virtual bool WndProc(UINT message, WPARAM wparam, LPARAM lparam)
     {
@@ -28,6 +30,8 @@ public:
 };
 
 namespace Features {
+    // Whether the features that step aside do so while the world map is open (a setting of World Completion)
+    bool HidesForWorldMap();
     void Add(Feature* feature);
     const std::vector<Feature*>& All();
 } // namespace Features

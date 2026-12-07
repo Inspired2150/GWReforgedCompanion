@@ -43,6 +43,7 @@ public:
     void Update(float delta) override;
     void Draw(IDirect3DDevice9*) override;
     void Shutdown() override;
+    [[nodiscard]] bool HideOnWorldMap() const override { return true; }
 
     static void Reset();
     // Prints the current view to chat, the same summary the report button posts (/dmg, /damage).

@@ -13,6 +13,7 @@ public:
 
     [[nodiscard]] const char* Name() const override { return "Target Frame"; }
     [[nodiscard]] const char* Icon() const override { return ICON_FA_CROSSHAIRS; }
+    [[nodiscard]] bool HideOnWorldMap() const override { return true; }
 
     struct Options {
         bool visible = true;

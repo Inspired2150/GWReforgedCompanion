@@ -315,6 +315,11 @@ namespace {
     }
 } // namespace
 
+bool Features::HidesForWorldMap()
+{
+    return options.hide_interface;
+}
+
 void WorldCompletion::Init()
 {
     Settings::Register("World Completion", &options);
@@ -363,6 +368,7 @@ void WorldCompletion::DrawPage()
     BeginCard("World completion", ICON_FA_GLOBE);
     Toggle("Show it on the world map", &options.visible, "A panel in the top left corner of the world map, as Guild Wars 2 has: how far along you are.");
     Toggle("Panel for the continent on show", &options.show_continent, "Under the first, for Tyria, Cantha, Elona or the Battle Isles, whichever the map is showing.");
+    Toggle("Clear the screen for the map", &options.hide_interface, "While the world map is open, the unit frames, pet bar, action bar, minimap, damage meter, target frame and experience bar step aside. The quest tracker stays.");
     SliderFloat("Size", &options.size, 0.6f, 2.f, "%.2f");
     SliderFloat("Distance from the left", &options.offset_x, 0.f, 600.f, "%.0f px");
     SliderFloat("Distance from the top", &options.offset_y, 0.f, 400.f, "%.0f px");

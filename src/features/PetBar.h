@@ -25,6 +25,7 @@ public:
 
     void Init() override;
     void Draw(IDirect3DDevice9*) override;
+    [[nodiscard]] bool HideOnWorldMap() const override { return true; }
 
     // Whether the pet bar is showing your pet, so that the unit frames can leave it out
     static bool ReplacesUnitFrame();
