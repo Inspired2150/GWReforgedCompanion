@@ -32,9 +32,9 @@ namespace {
     constexpr Description descriptions[CategoryCount] = {
         {"Missions", "Missions completed", "gw2/completion/heart.png"},
         {"Cities", "Cities and outposts you have unlocked", "gw2/completion/waypoint.png"},
-        {"Vanquished", "Areas vanquished", "gw2/map/boss.png"},
-        {"Elite skills", "Elite skills captured", "gw2/quest/star.png"},
-        {"Bonuses", "Mission bonus objectives completed", "gw2/completion/check.png"},
+        {"Vanquished", "Areas vanquished", "gw2/completion/poi.png"},
+        {"Elite skills", "Elite skills captured", "gw2/completion/hero_point.png"},
+        {"Bonuses", "Mission bonus objectives completed", "gw2/completion/challenge.png"},
     };
 
     struct Entry {
