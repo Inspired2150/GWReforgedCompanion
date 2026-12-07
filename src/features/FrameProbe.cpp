@@ -73,13 +73,26 @@ namespace {
     }
 
     // Everything below a frame, hidden or not, after the frames above it. `up` goes that many levels up first.
-    void Tree(const uint32_t id, const int up)
+    void Tree(const uint32_t id_or_hash, const int up)
     {
-        auto root = GW::UI::GetFrameById(id);
+        // a number past the frame table is a hash: the frames of a window are made again each time it opens, with new ids
+        GW::UI::Frame* root = nullptr;
+        if (id_or_hash < 4096) {
+            root = GW::UI::GetFrameById(id_or_hash);
+        }
+        else {
+            for (uint32_t other = 1; other < 4096 && !root; other++) {
+                const auto frame = GW::UI::GetFrameById(other);
+                if (frame && frame->IsCreated() && !frame->IsBeingDestroyed() && frame->relation.frame_hash_id == id_or_hash && frame->IsVisible()) {
+                    root = frame;
+                }
+            }
+        }
         if (!root) {
-            Log::Log("probe: no frame %u", id);
+            Log::Log("probe: no visible frame %u", id_or_hash);
             return;
         }
+        const auto id = root->frame_id;
         Log::Log("probe: the frames above %u:", id);
         for (auto at = root; at; at = at->relation.GetParent()) {
             const auto top_left = at->position.GetTopLeftOnScreen(at);
@@ -119,7 +132,7 @@ namespace {
             Tree(static_cast<uint32_t>(std::wcstoul(argv[2], nullptr, 10)), argc > 3 ? static_cast<int>(std::wcstol(argv[3], nullptr, 10)) : 0);
         }
         else {
-            Log::Log("probe: use /probe mark (with the window closed), open the window, then /probe diff; or /probe tree <frame id> [levels up]");
+            Log::Log("probe: use /probe mark (with the window closed), open the window, then /probe diff; or /probe tree <frame id or hash> [levels up]");
         }
     }
 } // namespace
