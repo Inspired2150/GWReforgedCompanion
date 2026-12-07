@@ -408,6 +408,11 @@ bool GameDat::ReadFile(const uint32_t file_id, std::vector<uint8_t>& out, const 
     return !out.empty();
 }
 
+bool GameDat::ReadImage(const uint32_t file_id, std::vector<uint32_t>& argb, int& width, int& height)
+{
+    return DecodeTexture(file_id, 0, argb, width, height);
+}
+
 IDirect3DTexture9** GameDat::Texture(const uint32_t file_id, const uint32_t stream_id)
 {
     if (!file_id) {

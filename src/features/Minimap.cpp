@@ -19,12 +19,16 @@
 #include <GWCA/Packets/StoC.h>
 #include <GWCA/Utilities/Hooker.h>
 
+#include "../core/GameDat.h"
 #include "../core/GameData.h"
 #include "../core/Input.h"
 #include "../core/MapGrid.h"
 #include "../core/MarkerLibrary.h"
 #include "../core/Settings.h"
+#include "../core/TerrainBake.h"
 #include "../core/Textures.h"
+#include "../core/Worker.h"
+#include "../core/WorldMap.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "Minimap.h"
@@ -125,6 +129,73 @@ namespace {
     std::shared_ptr<const MapGrid::Grid> terrain_grid;
     IDirect3DTexture9** terrain_texture = nullptr;
     uint32_t terrain_version = 0;
+
+    // The painted ground of the zone you are in, built once per map in the background
+    struct PaintedGround {
+        GW::Constants::MapID map{};
+        float min_x = 0.f;
+        float min_y = 0.f;
+        float max_x = 0.f;
+        float max_y = 0.f;
+    };
+    std::mutex painted_mutex;
+    PaintedGround painted;                         // what the two textures show
+    GW::Constants::MapID painted_wanted{};         // the map last asked for
+    IDirect3DTexture9** painted_all = nullptr;     // the whole zone
+    IDirect3DTexture9** painted_walkable = nullptr; // only where you can walk
+
+    // The same picture, see-through wherever you cannot walk
+    std::vector<uint32_t> CutToWalkable(const TerrainBake::Image& image, const MapGrid::Grid& grid)
+    {
+        std::vector<uint32_t> out(image.pixels.size());
+        const auto step_x = (image.max_x - image.min_x) / static_cast<float>(image.width);
+        const auto step_y = (image.max_y - image.min_y) / static_cast<float>(image.height);
+        for (int y = 0; y < image.height; y++) {
+            const auto row = (image.max_y - (static_cast<float>(y) + 0.5f) * step_y - grid.min_y) / grid.cell - 0.5f;
+            const auto row0 = static_cast<int>(std::floor(row));
+            const auto ty = row - static_cast<float>(row0);
+            for (int x = 0; x < image.width; x++) {
+                const auto column = (image.min_x + (static_cast<float>(x) + 0.5f) * step_x - grid.min_x) / grid.cell - 0.5f;
+                const auto column0 = static_cast<int>(std::floor(column));
+                const auto tx = column - static_cast<float>(column0);
+                const auto cover = (grid.Walkable(column0, row0) ? (1.f - tx) * (1.f - ty) : 0.f) + (grid.Walkable(column0 + 1, row0) ? tx * (1.f - ty) : 0.f) +
+                                   (grid.Walkable(column0, row0 + 1) ? (1.f - tx) * ty : 0.f) + (grid.Walkable(column0 + 1, row0 + 1) ? tx * ty : 0.f);
+                const auto index = static_cast<size_t>(y) * image.width + x;
+                out[index] = (image.pixels[index] & 0x00FFFFFFu) | (static_cast<uint32_t>(cover * 255.f) << 24);
+            }
+        }
+        return out;
+    }
+
+    void UpdatePaintedGround(const std::shared_ptr<const MapGrid::Grid>& grid)
+    {
+        if (!grid || grid->map_id == painted_wanted) {
+            return;
+        }
+        const auto file_id = WorldMap::FileId(grid->map_id);
+        if (!file_id) {
+            return; // a map we do not know the file of
+        }
+        painted_wanted = grid->map_id;
+        if (!painted_all) {
+            painted_all = Textures::NewSlot();
+            painted_walkable = Textures::NewSlot();
+        }
+        Worker::Enqueue([grid, file_id, all = painted_all, walkable = painted_walkable] {
+            std::vector<uint8_t> file;
+            TerrainBake::Image image;
+            if (!GameDat::ReadFile(file_id, file, 1) || !TerrainBake::Bake(file.data(), file.size(), GameDat::ReadImage, image)) {
+                Log::Log("no ground picture for map %u (file %u)", static_cast<unsigned>(grid->map_id), file_id);
+                return;
+            }
+            auto cut = CutToWalkable(image, *grid);
+            std::scoped_lock lock(painted_mutex);
+            painted = {grid->map_id, image.min_x, image.min_y, image.max_x, image.max_y};
+            Textures::QueueArgb(walkable, std::move(cut), image.width, image.height);
+            Textures::QueueArgb(all, std::move(image.pixels), image.width, image.height);
+            Log::Log("ground picture for map %u: %d x %d", static_cast<unsigned>(grid->map_id), image.width, image.height);
+        });
+    }
 
     struct View {
         ImVec2 centre;      // where the player is, on the screen
@@ -482,6 +553,9 @@ void Minimap::Draw(IDirect3DDevice9*)
         return;
     }
     UpdateTerrain();
+    if (options.terrain_texture) {
+        UpdatePaintedGround(terrain_grid);
+    }
 
     const auto scale = GwUi::Scale();
     const auto display = ImGui::GetIO().DisplaySize;
@@ -538,10 +612,29 @@ void Minimap::Draw(IDirect3DDevice9*)
         const auto alpha = static_cast<int>(options.opacity * 255.f);
         draw_list->AddRectFilled(origin, max, (options.background_color.value & 0x00FFFFFFu) | (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT));
 
+        PaintedGround picture;
+        {
+            std::scoped_lock lock(painted_mutex);
+            picture = painted;
+        }
+        const bool has_picture = options.terrain_texture && terrain_grid && picture.map == terrain_grid->map_id && painted_all && *painted_all && *painted_walkable;
+        const auto draw_picture = [&](IDirect3DTexture9* texture, const float strength, const float brightness) {
+            const auto light = static_cast<int>(std::clamp(brightness, 0.f, 1.f) * 255.f);
+            const auto color = IM_COL32(light, light, light, static_cast<int>(static_cast<float>(alpha) * std::clamp(strength, 0.f, 1.f)));
+            // the picture's top row is its northern edge
+            draw_list->AddImageQuad(texture, view.ToScreen(picture.min_x, picture.max_y), view.ToScreen(picture.max_x, picture.max_y), view.ToScreen(picture.max_x, picture.min_y), view.ToScreen(picture.min_x, picture.min_y), {0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}, color);
+        };
+        if (has_picture) {
+            draw_picture(*painted_all, options.outside_texture, options.outside_brightness);
+        }
+
         if (options.show_terrain && terrain_grid && terrain_texture && *terrain_texture) {
             const auto& grid = *terrain_grid;
             const auto ground = (options.ground_color.value & 0x00FFFFFFu) | (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT);
             draw_list->AddImageQuad(*terrain_texture, view.ToScreen(grid.min_x, grid.min_y), view.ToScreen(grid.MaxX(), grid.min_y), view.ToScreen(grid.MaxX(), grid.MaxY()), view.ToScreen(grid.min_x, grid.MaxY()), {0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}, ground);
+            if (has_picture) {
+                draw_picture(*painted_walkable, options.inside_texture, options.inside_brightness);
+            }
         }
 
         if (options.show_ranges) {
@@ -761,6 +854,13 @@ void Minimap::DrawPage()
 
     BeginCard("What it shows", ICON_FA_EYE);
     Toggle("The ground", &options.show_terrain);
+    Toggle("Terrain texture", &options.terrain_texture, "The zone's own grass, dirt, rock and roads, shaded so that hills and cliffs show.");
+    if (options.terrain_texture) {
+        SliderFloat("Walkable area: texture", &options.inside_texture, 0.f, 1.f, "%.2f", "0 is the flat ground colour.");
+        SliderFloat("Walkable area: brightness", &options.inside_brightness, 0.1f, 1.f, "%.2f");
+        SliderFloat("Outside: texture", &options.outside_texture, 0.f, 1.f, "%.2f", "0 is the flat background colour.");
+        SliderFloat("Outside: brightness", &options.outside_brightness, 0.1f, 1.f, "%.2f");
+    }
     Toggle("Everyone around you", &options.show_agents);
     Toggle("Range rings", &options.show_ranges, "Earshot, spirit range and compass range around you.");
     Toggle("The line to your destination", &options.show_route);

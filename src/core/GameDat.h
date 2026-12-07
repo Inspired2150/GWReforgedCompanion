@@ -9,6 +9,9 @@ namespace GameDat {
     // The decompressed bytes of a file in the archive. stream_id picks one of the file's streams.
     bool ReadFile(uint32_t file_id, std::vector<uint8_t>& out, uint32_t stream_id = 0);
 
+    // The pixels of a texture in the archive, as 0xAARRGGBB. Takes a while, so call it from a background thread.
+    bool ReadImage(uint32_t file_id, std::vector<uint32_t>& argb, int& width, int& height);
+
     // A texture from the archive. Decoded in the background; the slot fills in when it is ready.
     IDirect3DTexture9** Texture(uint32_t file_id, uint32_t stream_id = 0);
 

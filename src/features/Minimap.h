@@ -33,6 +33,11 @@ public:
         bool lock_rotation = true;      // north stays at the top instead of turning with the camera
         bool hide_game_minimap = true;  // the game's own compass is hidden while this one is showing
         bool show_terrain = true;
+        bool terrain_texture = true;       // the zone's own ground painted over the flat colours
+        float inside_texture = 1.f;        // where you can walk: how much of it, and how bright
+        float inside_brightness = 0.95f;
+        float outside_texture = 1.f;       // and the same for everywhere else
+        float outside_brightness = 0.45f;
         bool show_agents = true;
         bool show_ranges = true;
         bool show_route = true;
