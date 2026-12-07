@@ -20,6 +20,7 @@
 #include "../core/QuestGuard.h"
 #include "../core/Fonts.h"
 #include "../core/GameData.h"
+#include "../core/Log.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
 #include "../core/WorldMap.h"
@@ -432,17 +433,27 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                 hops_from = map_id;
                 hops.clear();
             }
+            // The game only says where a quest leads to for the one that is active (the others point at a map that is not on
+            // the world map), so for those it is the map the quest was given on.
             const auto maps_away = [map_id](const GW::Quest& quest) {
-                if (quest.map_to == map_id) {
-                    return 0;
-                }
                 const auto found = hops.find(static_cast<uint32_t>(quest.quest_id));
                 if (found != hops.end()) {
                     return found->second;
                 }
-                const auto path = WorldMap::FindMapPath(map_id, quest.map_to);
-                const auto count = path.empty() ? 1000 : static_cast<int>(path.size()) - 1;
+                GW::Vec2f unused;
+                const auto target = WorldMap::MarkerPosition(quest.map_to, unused) ? quest.map_to : quest.map_from;
+                int count = 1000;
+                if (target == map_id) {
+                    count = 0;
+                }
+                else if (const auto path = WorldMap::FindMapPath(map_id, target); !path.empty()) {
+                    count = static_cast<int>(path.size()) - 1;
+                }
                 hops[static_cast<uint32_t>(quest.quest_id)] = count;
+                static std::set<uint64_t> reported;
+                if (reported.insert((static_cast<uint64_t>(map_id) << 32) | static_cast<uint32_t>(quest.quest_id)).second) {
+                    Log::Log("story quest %u: given on map %u, leads to %u, %d maps away from map %u", static_cast<unsigned>(quest.quest_id), static_cast<unsigned>(quest.map_from), static_cast<unsigned>(quest.map_to), count, static_cast<unsigned>(map_id));
+                }
                 return count;
             };
             for (auto& quest : *log) {
