@@ -1411,16 +1411,83 @@ namespace {
         ItemTools::WithdrawItem(item_id);
     }
 
-    // The Vault Box is closed with the game's own "close all windows" key, which closes the inventory too: that is given back a moment
-    // later if it was open. (The game's click on its small close button is not known yet; the log below records one.)
+    // The click the game sends its own buttons, as its log shows it: the click, with where in the button it was (the same two numbers again at the end)
+    void SendClick(GW::UI::Frame* frame)
+    {
+        const float where_x = 9.f;
+        const float where_y = 9.f;
+        uint32_t packet[8] = {};
+        std::memcpy(&packet[2], &where_x, 4);
+        std::memcpy(&packet[3], &where_y, 4);
+        packet[4] = 1;
+        packet[5] = 1;
+        std::memcpy(&packet[7], &where_x, 4);
+        GW::UI::SendFrameUIMessage(frame, GW::UI::UIMessage::kMouseClick, packet);
+    }
+
+    // The Vault Box's close button is the small button of its title bar: the click is sent to it, then to the frame that holds it, and
+    // only if the window is still there after that is the game's "close all windows" key used, which closes the inventory too (it is
+    // given back a moment later if it was open)
     void CloseVault()
     {
         const bool inventory_was_open = window_open.load();
         GW::GameThread::Enqueue([inventory_was_open] {
-            GW::UI::Keypress(GW::UI::ControlAction_CloseAllPanels);
-            if (inventory_was_open) {
-                Later(250, [] { GW::GameThread::Enqueue([] { GW::UI::Keypress(GW::UI::ControlAction_ToggleInventoryWindow); }); });
+            const auto window = FindByHash(BANK_HASH);
+            if (!window) {
+                return;
             }
+            const auto window_top = window->position.GetTopLeftOnScreen(window);
+            GW::UI::Frame* close = nullptr;
+            float furthest = -1.f;
+            for (uint32_t id = 1; id < 4096; id++) {
+                const auto frame = GW::UI::GetFrameById(id);
+                if (!Shown(frame) || frame == window || !Within(frame, window)) {
+                    continue;
+                }
+                const auto top_left = frame->position.GetTopLeftOnScreen(frame);
+                const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
+                if (!(top_left.x == top_left.x) || bottom_right.x - top_left.x > 40.f || bottom_right.y - top_left.y > 40.f || top_left.y > window_top.y + 40.f || frame->template_type != 6) {
+                    continue;
+                }
+                if (top_left.x > furthest) {
+                    furthest = top_left.x;
+                    close = frame;
+                }
+            }
+            uint32_t holder_id = 0;
+            if (close) {
+                const auto holder = close->relation.GetParent();
+                holder_id = holder ? holder->frame_id : 0u;
+                Log::Log("bank window: clicking the close button, frame %u, held by %u", close->frame_id, holder_id);
+                SendClick(close);
+            }
+            else {
+                Log::Log("bank window: no close button found");
+            }
+            Later(200, [holder_id, inventory_was_open] {
+                GW::GameThread::Enqueue([holder_id, inventory_was_open] {
+                    const auto window = FindByHash(BANK_HASH);
+                    if (!window) {
+                        return;
+                    }
+                    if (const auto holder = holder_id ? GW::UI::GetFrameById(holder_id) : nullptr; Shown(holder) && Within(holder, window)) {
+                        Log::Log("bank window: the button did not close it; clicking the frame that holds it");
+                        SendClick(holder);
+                    }
+                    Later(400, [inventory_was_open] {
+                        GW::GameThread::Enqueue([inventory_was_open] {
+                            if (!FindByHash(BANK_HASH)) {
+                                return;
+                            }
+                            Log::Log("bank window: still open; closing all windows");
+                            GW::UI::Keypress(GW::UI::ControlAction_CloseAllPanels);
+                            if (inventory_was_open) {
+                                Later(250, [] { GW::GameThread::Enqueue([] { GW::UI::Keypress(GW::UI::ControlAction_ToggleInventoryWindow); }); });
+                            }
+                        });
+                    });
+                });
+            });
         });
     }
 
@@ -1485,7 +1552,7 @@ namespace {
                 }
                 const auto top_left = frame->position.GetTopLeftOnScreen(frame);
                 const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
-                if (top_left.y > window_top.y + 45.f || bottom_right.x - top_left.x > 300.f) {
+                if (!(top_left.x == top_left.x) || top_left.y > window_top.y + 45.f || bottom_right.x - top_left.x > 300.f) {
                     continue;
                 }
                 const auto parent = frame->relation.GetParent();
