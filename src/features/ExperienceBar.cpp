@@ -126,8 +126,8 @@ namespace {
         draw_list->AddRectFilled(min, max, IM_COL32(0, 0, 0, 240), 8.f * scale, rounded_right ? ImDrawFlags_RoundCornersTopRight : ImDrawFlags_RoundCornersTopLeft);
     }
 
-    // The bar itself, as in Guild Wars 2: a dark edge, a gold fill with a brighter top and bottom line, ten parts divided
-    // by thin black lines, and a bright cap where the fill ends.
+    // The bar itself, as in Guild Wars 2: a dark edge, a yellow-gold fill with a brighter top and bottom line, as one bar, and a
+    // thin bright cap where the fill ends.
     void DrawBar(ImDrawList* draw_list, const float left, const float right, const float top, const float bottom, const float scale, const float fraction)
     {
         const auto edge_top = std::max(1.f, std::round(1.f * scale));
@@ -161,18 +161,11 @@ namespace {
                 draw_list->AddRectFilled({inner_min.x, inner_max.y - line}, {fill_right, inner_max.y}, lighter(plain, 0.12f));
             }
             // the cap: the gold brightens to white right at the end of what you have earned
-            const auto cap = std::min(12.f * scale, inner_max.x - fill_right);
+            const auto cap = std::min(std::max(3.f, std::round(5.f * scale)), inner_max.x - fill_right);
             if (cap > 1.f) {
-                const ImU32 white = IM_COL32(255, 249, 232, 255);
-                const ImU32 cap_start = IM_COL32(234, 197, 14, 255);
+                const ImU32 white = IM_COL32(253, 252, 222, 255);
+                const ImU32 cap_start = IM_COL32(250, 212, 30, 255);
                 draw_list->AddRectFilledMultiColor({fill_right, inner_min.y}, {fill_right + cap, inner_max.y}, cap_start, white, white, cap_start);
-            }
-        }
-        if (options.show_ticks) {
-            const auto width = std::max(1.f, std::round(2.f * scale));
-            for (int i = 1; i < 10; i++) {
-                const auto x = std::round(left + (right - left) * static_cast<float>(i) / 10.f - width / 2.f);
-                draw_list->AddRectFilled({x, top}, {x + width, bottom}, IM_COL32(0, 0, 0, 240));
             }
         }
     }
@@ -181,6 +174,13 @@ namespace {
 void ExperienceBar::Init()
 {
     Settings::Register("Experience Bar", &options);
+    // the tints the bar was saved with (the old default, and an orange) turn the gold orange: the texture is the yellow of Guild Wars 2's bar as it is
+    {
+        const auto rgb = options.fill_color.value | IM_COL32_A_MASK;
+        if (rgb == IM_COL32(232, 207, 40, 255) || rgb == IM_COL32(208, 150, 0, 255)) {
+            options.fill_color.value = IM_COL32(255, 255, 255, 255);
+        }
+    }
     CompanionWindow::RegisterPage("Experience Bar", ICON_FA_STAR, "A Guild Wars 2 style experience bar along the bottom of the screen", [this] { DrawPage(); }, 15.f);
 }
 
@@ -273,7 +273,6 @@ void ExperienceBar::DrawPage()
     BeginCard("What it shows", ICON_FA_EYE);
     Choice("Number on the left", &options.badge_value, badge_names, 3, "Skill points earned in total, skill points you still have to spend, or how many skills this character has unlocked.");
     Toggle("Skill point tab on the right", &options.show_label, "A tab with the skill point icon at the right end of the bar.");
-    Toggle("Ten parts", &options.show_ticks, "Thin dividers that cut the bar into ten parts.");
     Note("Hover the bar for exact experience, skill points and unlocked skills.");
     EndCard();
 

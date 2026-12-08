@@ -22,8 +22,8 @@ public:
         float size = 1.f;    // 1 is the size it has on a 1080p screen, scaled with the height of the screen
         int badge_value = 0; // 0 skill points earned in total, 1 skill points available, 2 skills unlocked
         bool show_label = true;
-        bool show_ticks = true;
-        Colors::SettingColor fill_color = IM_COL32(232, 207, 40, 255); // tints the bar's gold texture
+        bool show_ticks = false; // no longer used: the bar is one bar
+        Colors::SettingColor fill_color = IM_COL32(255, 255, 255, 255); // tints the bar's gold texture (white: as it is)
         Colors::SettingColor track_color = IM_COL32(52, 50, 38, 235);
     };
 
