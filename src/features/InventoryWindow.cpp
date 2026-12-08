@@ -1283,13 +1283,14 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         Slot(draw_list, view, 4.f, 8.f + static_cast<float>(i) * 64.f, 46.f, FirstOfType(equipped, armour[i].type), false, armour[i].label, Spot{Spot::Equipment, i, 0}, nullptr, armour[i].ghost);
     }
     constexpr Piece costume[2] = {{"Costume", GW::Constants::ItemType::Costume, "ghost_costume_body.png"}, {"Mask", GW::Constants::ItemType::Costume_Headpiece, "ghost_costume_head.png"}};
-    for (int i = 0; i < 2; i++) {
+    // heroes cannot wear costumes
+    const bool is_hero = agent_id != GW::Agents::GetControlledCharacterId();
+    for (int i = 0; i < (is_hero ? 0 : 2); i++) {
         Slot(draw_list, view, 183.f, 8.f + static_cast<float>(i) * 64.f, 46.f, FirstOfType(equipped, costume[i].type), false, costume[i].label, Spot{Spot::Equipment, 10 + i, 0}, nullptr, costume[i].ghost);
     }
 
     // ---- the four weapon sets under the figure, the one in hand lit ----
     // a hero has no weapon sets: what they hold is among what they wear, and is shown as one pair of places
-    const bool is_hero = agent_id != GW::Agents::GetControlledCharacterId();
     SectionTitle(draw_list, view, 4.f, 342.f, is_hero ? "Weapons" : "Weapon sets");
     constexpr const char* weapon_labels[4] = {"Weapon set 1: weapon", "Weapon set 2: weapon", "Weapon set 3: weapon", "Weapon set 4: weapon"};
     constexpr const char* offhand_labels[4] = {"Weapon set 1: offhand or shield", "Weapon set 2: offhand or shield", "Weapon set 3: offhand or shield", "Weapon set 4: offhand or shield"};
@@ -1615,9 +1616,12 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         }
 
         // how far along the character is
+        // how far along the character is: the player's alone
         const float progress_y = line_y + 8.f;
-        band(progress_y, "Progress");
-        if (world_context) {
+        if (!is_hero) {
+            band(progress_y, "Progress");
+        }
+        if (world_context && !is_hero) {
             const auto row = [&](const float dy, const char* label, const std::string& value) {
                 Shadow(draw_list, font, 13.f * u, view.At(252.f, dy), MUTED, label);
                 Shadow(draw_list, font, 13.f * u, {view.At(WINDOW_RIGHT - 22.f, dy).x - TextWidth(font, 13.f * u, value.c_str()), view.At(0.f, dy).y}, CREAM, value.c_str());
