@@ -20,6 +20,15 @@ namespace Fonts {
     ImFont* QuestItalic();
     ImFont* QuestBold();
 
+    // The lettering of the in-game panels (inventory window and the like): which Windows font, and how big, relative to
+    // what each panel asks for. Saved with the Companion window settings.
+    int HudFontCount();
+    const char* HudFontName(int index);
+    int& HudFont();
+    float& HudScale();
+    // Loads the chosen font if it is not yet; call before the frame starts.
+    void ApplyHudFont();
+
     // How big the whole interface is drawn, relative to the base text size. Saved with the Companion window settings.
     float& UiScale();
 

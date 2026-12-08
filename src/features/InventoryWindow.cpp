@@ -88,21 +88,21 @@ namespace {
 
     constexpr ImU32 GOLD = IM_COL32(236, 208, 140, 255);
     constexpr ImU32 CREAM = IM_COL32(240, 236, 226, 255);
-    constexpr ImU32 MUTED = IM_COL32(170, 160, 140, 255);
+    constexpr ImU32 MUTED = IM_COL32(196, 186, 164, 255);
 
     void Shadow(ImDrawList* draw_list, ImFont* font, const float size, const ImVec2& at, const ImU32 color, const char* text)
     {
         const ImVec2 pos{std::floor(at.x), std::floor(at.y)};
         for (const auto& offset : {ImVec2(-1.f, 0.f), ImVec2(1.f, 0.f), ImVec2(0.f, -1.f), ImVec2(0.f, 1.f), ImVec2(1.f, 1.f), ImVec2(-1.f, -1.f)}) {
-            draw_list->AddText(font, size, {pos.x + offset.x, pos.y + offset.y}, IM_COL32(16, 4, 2, 120), text);
+            draw_list->AddText(font, size * Fonts::HudScale(), {pos.x + offset.x, pos.y + offset.y}, IM_COL32(16, 4, 2, 120), text);
         }
-        draw_list->AddText(font, size, {pos.x + 1.f, pos.y + 2.f}, IM_COL32(0, 0, 0, 130), text);
-        draw_list->AddText(font, size, pos, color, text);
+        draw_list->AddText(font, size * Fonts::HudScale(), {pos.x + 1.f, pos.y + 2.f}, IM_COL32(0, 0, 0, 130), text);
+        draw_list->AddText(font, size * Fonts::HudScale(), pos, color, text);
     }
 
     float TextWidth(ImFont* font, const float size, const char* text)
     {
-        return font->CalcTextSizeA(size, FLT_MAX, 0.f, text).x;
+        return font->CalcTextSizeA(size * Fonts::HudScale(), FLT_MAX, 0.f, text).x;
     }
 
     bool Over(const ImVec2& min, const ImVec2& max)
@@ -261,7 +261,7 @@ namespace {
             const auto font = Fonts::Quest();
             const auto font_size = 9.5f * view.u;
             const auto width = TextWidth(font, font_size, empty_label);
-            draw_list->AddText(font, font_size, {min.x + ((max.x - min.x) - width) / 2.f, min.y + ((max.y - min.y) - font_size) / 2.f}, IM_COL32(90, 84, 72, 255), empty_label);
+            draw_list->AddText(font, font_size * Fonts::HudScale(), {min.x + ((max.x - min.x) - width) / 2.f, min.y + ((max.y - min.y) - font_size) / 2.f}, IM_COL32(90, 84, 72, 255), empty_label);
         }
         // an inset frame: dark inside, a pale line below, and the colour of the item's quality round it
         const auto quality = item ? ItemTools::RarityColor(item) : 0u;
@@ -505,7 +505,7 @@ namespace {
         draw_list->AddRect(min, max, selected ? GOLD : IM_COL32(96, 82, 54, 255));
         const auto font = Fonts::Quest();
         const auto size = 11.5f * view.u;
-        draw_list->AddText(font, size, {min.x + ((max.x - min.x) - TextWidth(font, size, label)) / 2.f, min.y + ((max.y - min.y) - size) / 2.f}, hovered || selected ? CREAM : MUTED, label);
+        draw_list->AddText(font, size * Fonts::HudScale(), {min.x + ((max.x - min.x) - TextWidth(font, size, label)) / 2.f, min.y + ((max.y - min.y) - size) / 2.f}, hovered || selected ? CREAM : MUTED, label);
         if (hovered && drag.active && spot.kind != Spot::None) {
             hovered_drop = spot;
             draw_list->AddRect(min, max, GOLD, 0.f, 0, 2.f);
@@ -1005,7 +1005,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         const auto width = std::min(TextWidth(font, size, toast.c_str()), 226.f * u);
         draw_list->AddRectFilled({at.x - 4.f, at.y - 2.f}, {at.x + width + 4.f, at.y + size + 4.f}, IM_COL32(60, 20, 16, 235));
         draw_list->PushClipRect({at.x - 4.f, at.y - 2.f}, {at.x + 228.f * u, at.y + size + 6.f}, true);
-        draw_list->AddText(font, size, at, IM_COL32(255, 196, 160, 255), toast.c_str());
+        draw_list->AddText(font, size * Fonts::HudScale(), at, IM_COL32(255, 196, 160, 255), toast.c_str());
         draw_list->PopClipRect();
     }
 
@@ -1084,22 +1084,17 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         };
         const auto world_context = GW::GetWorldContext();
         const Stat stats[3] = {
-            {"gw2/completion/heart.png", max_hp ? std::to_string(max_hp) : std::format("{:.0f}%", living->hp * 100.f), "Health"},
-            {nullptr, living->max_energy ? std::to_string(living->max_energy) : std::string("-"), "Energy"},
-            {"gw2/map/armor.png", std::to_string(armour_total), "Armour"},
+            {"gw2/inventory/stat_health.png", max_hp ? std::to_string(max_hp) : std::format("{:.0f}%", living->hp * 100.f), "Health"},
+            {"gw2/inventory/stat_energy.png", living->max_energy ? std::to_string(living->max_energy) : std::string("-"), "Energy"},
+            {"gw2/inventory/stat_armour.png", std::to_string(armour_total), "Armour"},
         };
         for (int i = 0; i < 3; i++) {
             const float cell_x = 252.f + static_cast<float>(i % 2) * 138.f;
             const float cell_y = 90.f + static_cast<float>(i / 2) * 30.f;
             const auto min_corner = view.At(cell_x, cell_y);
             const auto max_corner = view.At(cell_x + 128.f, cell_y + 26.f);
-            if (i == 1) {
-                const auto centre = view.At(cell_x + 12.f, cell_y + 13.f);
-                draw_list->AddQuadFilled({centre.x, centre.y - 9.f * u}, {centre.x + 8.f * u, centre.y}, {centre.x, centre.y + 9.f * u}, {centre.x - 8.f * u, centre.y}, IM_COL32(70, 150, 235, 255));
-                draw_list->AddQuadFilled({centre.x, centre.y - 5.f * u}, {centre.x + 4.f * u, centre.y}, {centre.x, centre.y + 5.f * u}, {centre.x - 4.f * u, centre.y}, IM_COL32(210, 236, 255, 255));
-            }
-            else if (const auto icon = Textures::FromAsset(stats[i].picture); icon && *icon) {
-                draw_list->AddImage(*icon, view.At(cell_x + 2.f, cell_y + 3.f), view.At(cell_x + 22.f, cell_y + 23.f));
+            if (const auto icon = Textures::FromAsset(stats[i].picture); icon && *icon) {
+                draw_list->AddImage(*icon, view.At(cell_x + 2.f, cell_y + 3.f), view.At(cell_x + 22.f, cell_y + 23.f), {0.f, 0.f}, {1.f, 1.f}, i == 1 ? IM_COL32(110, 170, 250, 255) : IM_COL32_WHITE);
             }
             Shadow(draw_list, font, 14.f * u, view.At(cell_x + 30.f, cell_y + 5.f), CREAM, stats[i].value.c_str());
             if (Over(min_corner, max_corner)) {

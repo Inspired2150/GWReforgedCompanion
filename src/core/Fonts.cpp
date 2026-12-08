@@ -11,6 +11,26 @@ namespace {
     ImFont* quest_italic_font = nullptr;
     ImFont* quest_bold_font = nullptr;
 
+    struct Family {
+        const char* name;
+        const wchar_t* regular;
+        const wchar_t* italic;
+        const wchar_t* bold;
+    };
+    const Family families[] = {
+        {"Trebuchet MS", L"trebuc.ttf", L"trebucit.ttf", L"trebucbd.ttf"},
+        {"Segoe UI", L"segoeui.ttf", L"segoeuii.ttf", L"segoeuib.ttf"},
+        {"Verdana", L"verdana.ttf", L"verdanai.ttf", L"verdanab.ttf"},
+        {"Tahoma", L"tahoma.ttf", L"tahoma.ttf", L"tahomabd.ttf"},
+        {"Calibri", L"calibri.ttf", L"calibrii.ttf", L"calibrib.ttf"},
+        {"Arial", L"arial.ttf", L"ariali.ttf", L"arialbd.ttf"},
+        {"Source Sans Pro", nullptr, nullptr, nullptr},
+    };
+    constexpr int family_count = static_cast<int>(std::size(families));
+    int hud_font = 0;
+    float hud_scale = 1.f;
+    int loaded_font = -1;
+
     // A font that comes with Windows, or nothing
     ImFont* SystemFont(const wchar_t* file, const float size)
     {
@@ -35,10 +55,42 @@ void Fonts::Build()
     icons.PixelSnapH = true;
     icons.GlyphMinAdvanceX = Px(Size::text);
     io.Fonts->AddFontFromMemoryCompressedTTF(fontawesome5_compressed_data, static_cast<int>(fontawesome5_compressed_size), Px(Size::text) - 1.f, &icons, icon_ranges);
-    quest_font = SystemFont(L"trebuc.ttf", Px(Size::text));
-    quest_italic_font = SystemFont(L"trebucit.ttf", Px(Size::text));
-    quest_bold_font = SystemFont(L"trebucbd.ttf", Px(Size::text));
     io.FontDefault = main_font;
+    loaded_font = -1;
+    ApplyHudFont();
+}
+
+int Fonts::HudFontCount()
+{
+    return family_count;
+}
+
+const char* Fonts::HudFontName(const int index)
+{
+    return families[std::clamp(index, 0, family_count - 1)].name;
+}
+
+int& Fonts::HudFont()
+{
+    return hud_font;
+}
+
+float& Fonts::HudScale()
+{
+    return hud_scale;
+}
+
+void Fonts::ApplyHudFont()
+{
+    const auto choice = std::clamp(hud_font, 0, family_count - 1);
+    if (choice == loaded_font) {
+        return;
+    }
+    loaded_font = choice;
+    const auto& family = families[choice];
+    quest_font = family.regular ? SystemFont(family.regular, Px(Size::text)) : nullptr;
+    quest_italic_font = family.italic ? SystemFont(family.italic, Px(Size::text)) : nullptr;
+    quest_bold_font = family.bold ? SystemFont(family.bold, Px(Size::text)) : nullptr;
 }
 
 float& Fonts::UiScale()

@@ -82,6 +82,15 @@ namespace {
         Stat("Version", GW_COMPANION_VERSION);
         Stat("Settings folder", "Documents\\GWReforgedCompanion");
         SliderFloat("Interface size", &settings.ui_scale, 0.8f, 1.8f, "%.2f", "How big text and panels are drawn, for the whole of GW Companion.");
+        {
+            const char* names[16];
+            const auto count = std::min(Fonts::HudFontCount(), 16);
+            for (int i = 0; i < count; i++) {
+                names[i] = Fonts::HudFontName(i);
+            }
+            Choice("Game panel font", &settings.hud_font, names, count, "The lettering of the panels drawn over the game, such as the inventory window. The fonts come with Windows.");
+        }
+        SliderFloat("Game panel text size", &settings.hud_scale, 0.8f, 1.8f, "%.2f", "How big the text of those panels is drawn, if it is hard to read.");
         Toggle("Show the floating button", &settings.show_button, "The compass on the screen that opens this window. Bring it back from the launcher if you hide it.");
         if (settings.show_button) {
             SliderFloat("Button size", &settings.button_size, 28.f, 96.f, "%.0f px");
@@ -149,6 +158,8 @@ void CompanionWindow::Close()
 void CompanionWindow::Draw(IDirect3DDevice9*)
 {
     Fonts::UiScale() = std::clamp(settings.ui_scale, 0.7f, 2.2f);
+    Fonts::HudScale() = std::clamp(settings.hud_scale, 0.7f, 2.2f);
+    Fonts::HudFont() = settings.hud_font;
     if (settings.show_button) {
         DrawButton();
     }

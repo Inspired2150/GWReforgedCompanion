@@ -21,6 +21,8 @@ public:
         float button_size = 48.f; // px on a 1080p screen
         bool lock_button = false;
         float ui_scale = 1.15f;
+        int hud_font = 0;        // which font the in-game panels use, see Fonts::HudFontName
+        float hud_scale = 1.15f; // how big their text is drawn
     };
 
     void Init() override;

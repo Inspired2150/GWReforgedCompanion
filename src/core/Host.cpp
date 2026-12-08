@@ -295,6 +295,7 @@ namespace {
         }
 
         ImGui::GetStyle().FontScaleMain = Fonts::UiScale();
+        Fonts::ApplyHudFont();
         ImGui_ImplDX9_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
