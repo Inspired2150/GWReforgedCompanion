@@ -45,6 +45,10 @@ public:
     // Opens the right-click menu for an item, as it would be on the game's own slots; for places that draw items themselves
     static void OpenMenu(const GW::Item* item);
 
+    // Moves what an item is, as far as it goes, into the vault (a material to its own place first, then stacks, then free places) or into the bags
+    static void DepositItem(uint32_t item_id);
+    static void WithdrawItem(uint32_t item_id);
+
 private:
     void DrawPage();
 };

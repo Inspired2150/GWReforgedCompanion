@@ -136,9 +136,11 @@ namespace {
     {
         static const std::string empty;
         static std::map<std::wstring, std::unique_ptr<EncString>> cache;
+        static std::mutex cache_mutex; // the sort asks from the game's thread, the windows from the render thread
         if (!encoded || !*encoded) {
             return empty;
         }
+        std::scoped_lock lock(cache_mutex);
         auto& entry = cache[encoded];
         if (!entry) {
             entry = std::make_unique<EncString>(encoded);
@@ -1181,66 +1183,183 @@ namespace {
         ImGui::PopStyleVar(3);
     }
 
-    // What is double-clicked in the bags while the vault is open goes into it: a material to its own place, the rest to the first free place
+    // What is double-clicked in the bags while the vault is open goes into it, as the right-click menu's Deposit does it: a material to
+    // its own place first, the rest of it to stacks with room and then to free places
     void MoveToVault(const uint32_t item_id)
     {
-        GW::GameThread::Enqueue([item_id] {
-            const auto item = GW::Items::GetItemById(item_id);
-            const auto inventory = GW::Items::GetInventory();
-            if (!item || !inventory) {
+        ItemTools::DepositItem(item_id);
+    }
+
+    // ---- sorting: the places of a set of bags or panes are put in order, one move at a time ----
+
+    struct SortPlace {
+        GW::Constants::Bag bag;
+        uint32_t slot;
+    };
+
+    struct SortJob {
+        bool active = false;
+        std::vector<SortPlace> places;
+        std::unordered_map<uint32_t, std::string> keys; // item id -> what it is ordered by
+        size_t cursor = 0;
+        ULONGLONG next = 0;
+        uint32_t waiting_item = 0;
+        SortPlace waiting_place{};
+        ULONGLONG waiting_since = 0;
+        ULONGLONG started = 0;
+        int moves = 0;
+    };
+
+    std::mutex sort_mutex;
+    SortJob sort_job;
+
+    // Weapons first, then shields and the like, armour, upgrades, things to use, materials, the rest; by name within each
+    int SortRank(const GW::Item* item)
+    {
+        using GW::Constants::ItemType;
+        switch (item->type) {
+            case ItemType::Axe:
+            case ItemType::Bow:
+            case ItemType::Hammer:
+            case ItemType::Wand:
+            case ItemType::Staff:
+            case ItemType::Sword:
+            case ItemType::Daggers:
+            case ItemType::Scythe:
+            case ItemType::Spear:
+                return 1;
+            case ItemType::Offhand:
+            case ItemType::Shield:
+                return 2;
+            case ItemType::Headpiece:
+            case ItemType::Chestpiece:
+            case ItemType::Gloves:
+            case ItemType::Leggings:
+            case ItemType::Boots:
+                return 3;
+            case ItemType::Rune_Mod:
+                return 4;
+            case ItemType::Usable:
+            case ItemType::Scroll:
+            case ItemType::Kit:
+            case ItemType::Dye:
+            case ItemType::Present:
+            case ItemType::Minipet:
+                return 5;
+            case ItemType::Materials_Zcoins:
+                return 6;
+            case ItemType::Trophy:
+                return 7;
+            case ItemType::Key:
+                return 8;
+            case ItemType::Quest_Item:
+                return 9;
+            default:
+                return 10;
+        }
+    }
+
+    bool SortActive()
+    {
+        std::scoped_lock lock(sort_mutex);
+        return sort_job.active;
+    }
+
+    // Starts putting the given places in order, or stops the sort that is going
+    void ToggleSort(std::vector<SortPlace> places)
+    {
+        std::scoped_lock lock(sort_mutex);
+        if (sort_job.active) {
+            sort_job.active = false;
+            return;
+        }
+        SortJob job;
+        job.places = std::move(places);
+        job.started = GetTickCount64();
+        job.active = true;
+        sort_job = std::move(job);
+    }
+
+    // One step a tick, on the game's thread: find the item that belongs at the first place that is not right, move it there, and wait until
+    // the game shows it there before the next move
+    void StepSort()
+    {
+        std::scoped_lock lock(sort_mutex);
+        if (!sort_job.active || GetTickCount64() < sort_job.next) {
+            return;
+        }
+        auto& job = sort_job;
+        const auto now = GetTickCount64();
+        if (job.waiting_item) {
+            const auto moved = GW::Items::GetItemById(job.waiting_item);
+            if (!moved || !moved->bag || moved->bag->bag_id() != job.waiting_place.bag || moved->slot != job.waiting_place.slot) {
+                if (now - job.waiting_since > 2500) {
+                    job.active = false;
+                    Toast("Sorting stopped: the game did not move an item.");
+                }
                 return;
             }
-            const auto material = GW::Items::GetMaterialSlot(item);
-            if (material != GW::Constants::MaterialSlot::Count && inventory->material_storage) {
-                GW::Items::MoveItem(item, inventory->material_storage->bag_id(), static_cast<uint32_t>(material), 0);
+            job.waiting_item = 0;
+            job.next = now + 120;
+            job.moves++;
+            return;
+        }
+        // what is where now; the names have to be known first, or the order would change as they arrive
+        std::vector<const GW::Item*> current(job.places.size(), nullptr);
+        bool names_missing = false;
+        for (size_t i = 0; i < job.places.size(); i++) {
+            const auto bag = GW::Items::GetBag(job.places[i].bag);
+            if (bag && bag->items.valid() && job.places[i].slot < bag->items.size()) {
+                current[i] = bag->items[job.places[i].slot];
+            }
+            if (const auto item = current[i]; item && !job.keys.contains(item->item_id)) {
+                const auto& name = Decoded(item->complete_name_enc);
+                if (name.empty() && item->complete_name_enc && now - job.started < 4000) {
+                    names_missing = true;
+                    continue;
+                }
+                char rank[8];
+                snprintf(rank, sizeof(rank), "%02d", SortRank(item));
+                job.keys[item->item_id] = std::string(rank) + Lower(name);
+            }
+        }
+        if (names_missing) {
+            job.next = now + 100;
+            return;
+        }
+        while (job.cursor < job.places.size()) {
+            // the item that comes first among the places from the cursor on
+            size_t best = SIZE_MAX;
+            for (size_t i = job.cursor; i < current.size(); i++) {
+                if (current[i] && (best == SIZE_MAX || job.keys[current[i]->item_id] < job.keys[current[best]->item_id])) {
+                    best = i;
+                }
+            }
+            if (best == SIZE_MAX) {
+                job.active = false;
+                Toast("Sorted.");
                 return;
             }
-            for (int pane = 0; pane < 14; pane++) {
-                const auto bag = StorageByPane(inventory, pane);
-                if (!bag || !bag->items.valid() || bag->items.size() == 0) {
-                    continue;
-                }
-                bool any = false;
-                for (const auto held : bag->items) {
-                    any = any || held != nullptr;
-                }
-                if (pane > 0 && !any && inventory->storage_panes_unlocked != 0 && !(inventory->storage_panes_unlocked & (1u << pane))) {
-                    continue;
-                }
-                for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
-                    if (!bag->items[slot]) {
-                        GW::Items::MoveItem(item, bag->bag_id(), slot, 0);
-                        return;
-                    }
-                }
+            const auto here = current[job.cursor];
+            if (here && job.keys[here->item_id] == job.keys[current[best]->item_id]) {
+                job.cursor++;
+                continue;
             }
-            Toast("The vault is full.");
-        });
+            const auto mover = current[best];
+            job.waiting_item = mover->item_id;
+            job.waiting_place = job.places[job.cursor];
+            job.waiting_since = now;
+            GW::Items::MoveItem(mover, job.places[job.cursor].bag, job.places[job.cursor].slot, 0);
+            return;
+        }
+        job.active = false;
+        Toast("Sorted.");
     }
 
     // The first free place in the bags, for what is double-clicked out of the vault
     void MoveToBags(const uint32_t item_id)
     {
-        GW::GameThread::Enqueue([item_id] {
-            const auto item = GW::Items::GetItemById(item_id);
-            const auto inventory = GW::Items::GetInventory();
-            if (!item || !inventory) {
-                return;
-            }
-            for (int index = 0; index < 4; index++) {
-                const auto bag = BagByIndex(inventory, index);
-                if (!bag || !bag->items.valid()) {
-                    continue;
-                }
-                for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
-                    if (!bag->items[slot]) {
-                        GW::Items::MoveItem(item, bag->bag_id(), slot, 0);
-                        return;
-                    }
-                }
-            }
-            Toast("The bags are full.");
-        });
+        ItemTools::WithdrawItem(item_id);
     }
 
     // The game's own close button, in the corner of the Vault Box's title bar. A click on it is pressed the way the game's own buttons are;
@@ -1452,7 +1571,7 @@ namespace {
         static char query[64] = "";
         {
             const auto box_min = view.At(22.f, 102.f);
-            const auto box_max = view.At(WIDTH - 38.f, 126.f);
+            const auto box_max = view.At(WIDTH - 118.f, 126.f);
             ImGui::SetNextWindowPos(box_min);
             ImGui::SetNextWindowSize({box_max.x - box_min.x, box_max.y - box_min.y});
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
@@ -1468,6 +1587,27 @@ namespace {
             ImGui::End();
             ImGui::PopStyleColor(3);
             ImGui::PopStyleVar(3);
+        }
+
+        if (Button(draw_list, view, WIDTH - 108.f, 102.f, 70.f, 24.f, SortActive() ? "Stop" : "Sort")) {
+            std::vector<SortPlace> places;
+            for (int pane = 0; pane < 14; pane++) {
+                const auto bag = StorageByPane(inventory, pane);
+                if (!bag || !bag->items.valid() || bag->items.size() == 0) {
+                    continue;
+                }
+                bool any = false;
+                for (const auto held : bag->items) {
+                    any = any || held != nullptr;
+                }
+                if (pane > 0 && !any && inventory->storage_panes_unlocked != 0 && !(inventory->storage_panes_unlocked & (1u << pane))) {
+                    continue;
+                }
+                for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
+                    places.push_back({bag->bag_id(), slot});
+                }
+            }
+            ToggleSort(std::move(places));
         }
 
         // what is to be shown: every pane as it is, or only what matches
@@ -1681,6 +1821,17 @@ namespace {
             arrow(TOP, true);
             arrow(track_bottom, false);
         }
+        // a notice, along the bottom of the window
+        if (GetTickCount64() < toast_until) {
+            const auto size = 14.f * u * Fonts::HudScale();
+            const auto text_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, toast.c_str()).x;
+            const auto pad = 10.f * u;
+            const ImVec2 box_min{std::round((min.x + max.x) / 2.f - text_width / 2.f - pad), std::round(max.y - 46.f * u)};
+            const ImVec2 box_max{std::round((min.x + max.x) / 2.f + text_width / 2.f + pad), std::round(max.y - 46.f * u + size + 2.f * pad * 0.6f)};
+            ImGui::GetForegroundDrawList()->AddRectFilled(box_min, box_max, IM_COL32(52, 20, 14, 245));
+            ImGui::GetForegroundDrawList()->AddRect(box_min, box_max, IM_COL32(220, 130, 70, 255));
+            ImGui::GetForegroundDrawList()->AddText(font, size, {box_min.x + pad, box_min.y + pad * 0.6f}, IM_COL32(255, 214, 180, 255), toast.c_str());
+        }
     }
 
 } // namespace
@@ -1693,6 +1844,7 @@ void InventoryWindow::Init()
 
 void InventoryWindow::Update(float)
 {
+    StepSort();
     {
         std::vector<std::function<void()>> due;
         {
@@ -2032,7 +2184,20 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9*)
     }
     SectionTitle(draw_list, view, -290.f, -12.f, "Bags");
     static char bag_query[64] = "";
-    SearchBox("##bag_search", view, -290.f, 16.f, 240.f, 22.f, bag_query, sizeof(bag_query), "Search the bags...");
+    SearchBox("##bag_search", view, -290.f, 16.f, 170.f, 22.f, bag_query, sizeof(bag_query), "Search the bags...");
+    if (Button(draw_list, view, -114.f, 16.f, 62.f, 22.f, SortActive() ? "Stop" : "Sort")) {
+        std::vector<SortPlace> places;
+        for (int bag_index = 0; bag_index < 4; bag_index++) {
+            const auto bag = BagByIndex(player_inventory, bag_index);
+            if (!bag || !bag->items.valid()) {
+                continue;
+            }
+            for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
+                places.push_back({bag->bag_id(), slot});
+            }
+        }
+        ToggleSort(std::move(places));
+    }
     const std::string bag_needle = Lower(bag_query);
     const auto dim_unless_found = [&](const float dx, const float dy, const GW::Item* item) {
         if (!bag_needle.empty() && !ItemMatches(item, bag_needle)) {

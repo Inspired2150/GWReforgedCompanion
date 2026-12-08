@@ -788,6 +788,28 @@ namespace {
     std::deque<QueuedMove> move_queue;
     clock_t last_move = 0;
 
+    // A bulk move is gathered again a moment after the queue empties, until nothing more will move: the game's view of what is
+    // where lags behind the moves, so a first pass can leave a stack or two that a second pass then moves.
+    std::function<std::vector<GW::Item*>()> regather;
+    bool regather_to_storage = false;
+    int regather_pass = 0;
+    size_t regather_last = 0;
+    clock_t regather_due = 0;
+
+    void Store(const std::vector<GW::Item*>& items);
+    void Withdraw(const std::vector<GW::Item*>& items);
+
+    void QueueBulk(const std::function<std::vector<GW::Item*>()>& gather, const bool to_storage)
+    {
+        const auto items = gather();
+        regather = gather;
+        regather_to_storage = to_storage;
+        regather_pass = 1;
+        regather_last = items.size();
+        regather_due = 0;
+        to_storage ? Store(items) : Withdraw(items);
+    }
+
     void Store(const std::vector<GW::Item*>& items)
     {
         for (const auto* item : items) {
@@ -806,6 +828,23 @@ namespace {
     {
         if (move_queue.empty()) {
             pending_moves.clear();
+            if (regather) {
+                if (regather_due == 0) {
+                    regather_due = clock() + CLOCKS_PER_SEC; // let the game catch up with what was moved
+                }
+                else if (clock() >= regather_due) {
+                    regather_due = 0;
+                    const auto items = regather();
+                    if (!items.empty() && regather_pass < 4 && items.size() < regather_last) {
+                        regather_last = items.size();
+                        regather_pass++;
+                        regather_to_storage ? Store(items) : Withdraw(items);
+                    }
+                    else {
+                        regather = nullptr;
+                    }
+                }
+            }
             return;
         }
         if (clock() - last_move < CLOCKS_PER_SEC / 6) {
@@ -1636,7 +1675,7 @@ namespace {
                                 return;
                             }
                             const auto same = [like](const GW::Item* other) { return IsSameItem(like, other); };
-                            inventory_item ? Store(InInventory(same)) : Withdraw(InStorage(same));
+                            QueueBulk([same, inventory_item] { return inventory_item ? InInventory(same) : InStorage(same); }, inventory_item);
                         });
                         done = true;
                     }
@@ -1644,7 +1683,7 @@ namespace {
                         if (done || !ImGui::Button(label, size)) {
                             return;
                         }
-                        OnGame([in_inventory, matches] { in_inventory ? Store(InInventory(matches)) : Withdraw(InStorage(matches)); });
+                        OnGame([in_inventory, matches] { QueueBulk([in_inventory, matches] { return in_inventory ? InInventory(matches) : InStorage(matches); }, in_inventory); });
                         done = true;
                     };
                     using GW::Constants::ItemType;
@@ -1826,6 +1865,26 @@ namespace {
 ImU32 ItemTools::RarityColor(const GW::Item* item)
 {
     return ::RarityColor(item);
+}
+
+void ItemTools::DepositItem(const uint32_t item_id)
+{
+    GW::GameThread::Enqueue([item_id] {
+        if (const auto* item = GW::Items::GetItemById(item_id)) {
+            MoveItemToStorage(item);
+        }
+        pending_moves.clear();
+    });
+}
+
+void ItemTools::WithdrawItem(const uint32_t item_id)
+{
+    GW::GameThread::Enqueue([item_id] {
+        if (const auto* item = GW::Items::GetItemById(item_id)) {
+            MoveItemToInventory(item);
+        }
+        pending_moves.clear();
+    });
 }
 
 void ItemTools::OpenMenu(const GW::Item* item)
