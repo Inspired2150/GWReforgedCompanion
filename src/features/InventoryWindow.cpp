@@ -586,21 +586,26 @@ namespace {
 
     // The armour a worn piece gives, read from the text the game builds for its tooltip
     // "Armor: 60", or "Armor: 3-60 (depends on level)" for the gear a hero starts with, which grows with their level
+    // plus every "Armor +n" line, which is what runes and insignias add
     int ArmourOf(const GW::Item* item, const int level)
     {
         const auto& info = Decoded(item->info_string);
+        int total = 0;
         const auto at = info.find("Armor:");
-        if (at == std::string::npos) {
-            return 0;
+        if (at != std::string::npos) {
+            char* end = nullptr;
+            const auto low = static_cast<int>(std::strtol(info.c_str() + at + 6, &end, 10));
+            total = low;
+            if (end && *end == '-' && info.find("depends on level") != std::string::npos) {
+                const auto high = static_cast<int>(std::strtol(end + 1, nullptr, 10));
+                const auto step = static_cast<float>(std::clamp(level, 1, 20) - 1) / 19.f;
+                total = low + static_cast<int>(std::lround(static_cast<float>(high - low) * step));
+            }
         }
-        char* end = nullptr;
-        const auto low = static_cast<int>(std::strtol(info.c_str() + at + 6, &end, 10));
-        if (end && *end == '-' && info.find("depends on level") != std::string::npos) {
-            const auto high = static_cast<int>(std::strtol(end + 1, nullptr, 10));
-            const auto step = static_cast<float>(std::clamp(level, 1, 20) - 1) / 19.f;
-            return low + static_cast<int>(std::lround(static_cast<float>(high - low) * step));
+        for (auto from = info.find("Armor +"); from != std::string::npos; from = info.find("Armor +", from + 7)) {
+            total += std::atoi(info.c_str() + from + 7);
         }
-        return low;
+        return total;
     }
 
     const std::string& AttributeName(const uint32_t name_id)
@@ -1179,11 +1184,11 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     }
 
     // ---- the four weapon sets under the figure, the one in hand lit ----
-    SectionTitle(draw_list, view, 4.f, 342.f, "Weapon sets");
+    // a hero has no weapon sets: what they hold is among what they wear, and is shown as one pair of places
+    const bool is_hero = agent_id != GW::Agents::GetControlledCharacterId();
+    SectionTitle(draw_list, view, 4.f, 342.f, is_hero ? "Weapons" : "Weapon sets");
     constexpr const char* weapon_labels[4] = {"Weapon set 1: weapon", "Weapon set 2: weapon", "Weapon set 3: weapon", "Weapon set 4: weapon"};
     constexpr const char* offhand_labels[4] = {"Weapon set 1: offhand or shield", "Weapon set 2: offhand or shield", "Weapon set 3: offhand or shield", "Weapon set 4: offhand or shield"};
-    // a hero has no weapon sets: what they hold is among what they wear, and is shown as the first set
-    const bool is_hero = agent_id != GW::Agents::GetControlledCharacterId();
     GW::Item* worn_weapon = nullptr;
     GW::Item* worn_offhand = nullptr;
     if (equipped) {
@@ -1195,18 +1200,20 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     }
     const auto set_weapon = [&](const int set) { return is_hero && set == 0 && !inventory->weapon_sets[0].weapon ? worn_weapon : inventory->weapon_sets[set].weapon; };
     const auto set_offhand = [&](const int set) { return is_hero && set == 0 && !inventory->weapon_sets[0].offhand ? worn_offhand : inventory->weapon_sets[set].offhand; };
-    for (int set = 0; set < 4; set++) {
-        const bool active = inventory->active_weapon_set == static_cast<uint32_t>(set);
+    for (int set = 0; set < (is_hero ? 1 : 4); set++) {
+        const bool active = !is_hero && inventory->active_weapon_set == static_cast<uint32_t>(set);
         const float dx = 4.f + static_cast<float>(set) * 57.f;
+        const float off_x = is_hero ? dx + 57.f : dx;
+        const float off_y = is_hero ? 368.f : 418.f;
         const auto weapon = Slot(draw_list, view, dx, 368.f, 46.f, set_weapon(set), active, weapon_labels[set], Spot{Spot::WeaponSet, set, 0}, nullptr, "ghost_weapon.png");
         const auto held = set_weapon(set);
         const auto offhand_item = set_offhand(set);
         const bool offhand_unused = held && offhand_item && IsTwoHanded(held);
-        const auto offhand = Slot(draw_list, view, dx, 418.f, 46.f, offhand_item, active, offhand_labels[set], Spot{Spot::WeaponSet, set, 1}, offhand_unused ? "Not in use: a two-handed weapon takes both hands." : nullptr, "ghost_shield.png");
+        const auto offhand = Slot(draw_list, view, off_x, off_y, 46.f, offhand_item, active, offhand_labels[set], Spot{Spot::WeaponSet, set, 1}, offhand_unused ? "Not in use: a two-handed weapon takes both hands." : nullptr, "ghost_shield.png");
         if (offhand_unused) {
             // dimmed, with the no-entry sign over it
-            const auto min_corner = view.At(dx, 418.f);
-            const auto max_corner = view.At(dx + 46.f, 464.f);
+            const auto min_corner = view.At(off_x, off_y);
+            const auto max_corner = view.At(off_x + 46.f, off_y + 46.f);
             draw_list->AddRectFilled(min_corner, max_corner, IM_COL32(8, 7, 6, 160));
             static IDirect3DTexture9** disabled = nullptr;
             if (!disabled) {
@@ -1214,11 +1221,11 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             }
             if (disabled && *disabled) {
                 const auto sign = 26.f;
-                draw_list->AddImage(*disabled, view.At(dx + 23.f - sign / 2.f, 418.f + 23.f - sign / 2.f), view.At(dx + 23.f + sign / 2.f, 418.f + 23.f + sign / 2.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 225));
+                draw_list->AddImage(*disabled, view.At(off_x + 23.f - sign / 2.f, off_y + 23.f - sign / 2.f), view.At(off_x + 23.f + sign / 2.f, off_y + 23.f + sign / 2.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 225));
             }
         }
         // a click on an empty place takes the set in hand; on an item it waits to see whether the item is being dragged
-        if (!active && ((weapon.clicked && !inventory->weapon_sets[set].weapon) || (offhand.clicked && !inventory->weapon_sets[set].offhand))) {
+        if (!is_hero && !active && ((weapon.clicked && !inventory->weapon_sets[set].weapon) || (offhand.clicked && !inventory->weapon_sets[set].offhand))) {
             ActivateWeaponSet(set);
         }
     }
@@ -1326,7 +1333,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         }
 
         // the numbers, two to a row, each with its picture
-        // every piece carries the character's whole rating: it is their average, with a shield added on top
+        // the armour of every piece worn, with what runes and insignias add, and a shield's
         int armour_total = 0;
         const int level_now = static_cast<int>(living->level);
         if (equipped) {
@@ -1336,7 +1343,6 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                 }
             }
         }
-        armour_total = static_cast<int>(std::lround(static_cast<float>(armour_total) / 5.f));
         {
             const auto set_offhand_item = inventory->weapon_sets[std::min<uint32_t>(inventory->active_weapon_set, 3u)].offhand;
             const auto held = set_offhand_item ? set_offhand_item : worn_offhand;
@@ -1383,7 +1389,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         const Stat stats[3] = {
             {"gw2/inventory/stat_health.png", max_hp ? std::to_string(max_hp) : (stood_in ? std::string("-") : std::format("{:.0f}%", living->hp * 100.f)), "Health"},
             {"gw2/inventory/stat_energy.png", living->max_energy ? std::to_string(living->max_energy) : (energy_estimate ? std::format("{} (est.)", energy_estimate) : std::string("-")), living->max_energy ? "Energy" : "Energy (estimated: the game only tells a character its own, so this is the base 20 plus what the gear gives)"},
-            {"gw2/inventory/stat_armour.png", std::to_string(armour_total), "Armour rating: the average of the five pieces worn, and a shield's on top. Runes and insignias are not counted."},
+            {"gw2/inventory/stat_armour.png", std::to_string(armour_total), "Armour: the sum over the pieces worn, with what their runes and insignias add, and a shield's. The game itself shows no total."},
         };
         for (int i = 0; i < 3; i++) {
             const float cell_x = 252.f + static_cast<float>(i % 2) * 138.f;
