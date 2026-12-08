@@ -1516,8 +1516,6 @@ namespace {
         bank_open.store(true);
 
         const auto display = ImGui::GetIO().DisplaySize;
-        constexpr float WIDTH = 564.f;
-        constexpr float HEIGHT = 720.f;
         View view;
         ImVec2 game_min{};
         ImVec2 game_max{};
@@ -1530,6 +1528,13 @@ namespace {
         // sized as the inventory window is: from the game's own window, which is 279 units wide whatever the scale of its interface
         view.u = std::max(0.5f, (game_max.x - game_min.x) / 279.f);
         const auto u = view.u;
+        // the size can be changed, a little: never smaller than the game's window under it and a tenth more, and not past the screen
+        const float min_width = 24.f + (game_max.x - game_min.x) / u * 1.1f;
+        const float min_height = 22.f + (game_max.y - game_min.y) / u * 1.1f;
+        const float max_width = std::max(min_width, std::min(1200.f, display.x / u - 40.f));
+        const float max_height = std::max(min_height, display.y / u - 40.f);
+        const float WIDTH = std::clamp(options.bank_width, min_width, max_width);
+        const float HEIGHT = std::clamp(options.bank_height, min_height, max_height);
         // the art has a ragged edge, so it starts a little outside the game's window to hide all of it
         view.origin = {std::clamp(game_min.x - 24.f * u, 0.f, std::max(0.f, display.x - WIDTH * u)), std::clamp(game_min.y - 22.f * u, 0.f, std::max(0.f, display.y - HEIGHT * u))};
         const auto min = view.origin;
@@ -1693,6 +1698,7 @@ namespace {
         constexpr float TOP = 140.f;
         constexpr float STRIDE = 48.f;
         constexpr float CELL = 46.f;
+        const int cols = std::max(5, static_cast<int>((WIDTH - 22.f - 52.f) / STRIDE));
         const float view_height = HEIGHT - TOP - 16.f;
         static float scroll = 0.f;
         static float content_height = 0.f;
@@ -1770,13 +1776,13 @@ namespace {
             y += 22.f;
             for (size_t i = 0; i < matches.size(); i++) {
                 const auto& entry = matches[i];
-                const auto result = cell(22.f + static_cast<float>(i % 10) * STRIDE, y + static_cast<float>(i / 10) * STRIDE, entry.item, Spot{Spot::StorageSlot, entry.pane, entry.slot}, entry.pane < 0);
+                const auto result = cell(22.f + static_cast<float>(i % cols) * STRIDE, y + static_cast<float>(i / cols) * STRIDE, entry.item, Spot{Spot::StorageSlot, entry.pane, entry.slot}, entry.pane < 0);
                 if (result.double_clicked) {
                     drag = {};
                     MoveToBags(entry.item->item_id);
                 }
             }
-            y += static_cast<float>((matches.size() + 9) / 10) * STRIDE + 10.f;
+            y += static_cast<float>((matches.size() + static_cast<size_t>(cols) - 1) / static_cast<size_t>(cols)) * STRIDE + 10.f;
         }
         else {
             // every pane as one grid of places, as if the vault were a single bag; a pane that is not bought has none
@@ -1800,14 +1806,14 @@ namespace {
                 }
                 for (int slot = 0; slot < static_cast<int>(bag->items.size()); slot++, position++) {
                     const auto item = bag->items[static_cast<size_t>(slot)];
-                    const auto result = cell(22.f + static_cast<float>(position % 10) * STRIDE, y + static_cast<float>(position / 10) * STRIDE, item, Spot{Spot::StorageSlot, pane, slot}, false);
+                    const auto result = cell(22.f + static_cast<float>(position % cols) * STRIDE, y + static_cast<float>(position / cols) * STRIDE, item, Spot{Spot::StorageSlot, pane, slot}, false);
                     if (item && result.double_clicked) {
                         drag = {};
                         MoveToBags(item->item_id);
                     }
                 }
             }
-            y += static_cast<float>((position + 9) / 10) * STRIDE + 14.f;
+            y += static_cast<float>((position + cols - 1) / cols) * STRIDE + 14.f;
             // the materials, as the stacks they are: they can be dragged out, and materials dropped here are stored
             if (material_bag && material_bag->items.valid()) {
                 std::vector<std::pair<const GW::Item*, int>> stacks;
@@ -1819,14 +1825,14 @@ namespace {
                 Shadow(draw_list, bold, 13.f * u, view.At(22.f, row_at(y)), CREAM, "Materials");
                 y += 22.f;
                 for (size_t i = 0; i < stacks.size(); i++) {
-                    const auto result = cell(22.f + static_cast<float>(i % 10) * STRIDE, y + static_cast<float>(i / 10) * STRIDE, stacks[i].first, Spot{Spot::StorageSlot, -1, stacks[i].second}, true);
+                    const auto result = cell(22.f + static_cast<float>(i % cols) * STRIDE, y + static_cast<float>(i / cols) * STRIDE, stacks[i].first, Spot{Spot::StorageSlot, -1, stacks[i].second}, true);
                     if (result.double_clicked) {
                         drag = {};
                         MoveToBags(stacks[i].first->item_id);
                     }
                 }
-                y += static_cast<float>((stacks.size() + 9) / 10) * STRIDE + 4.f;
-                Button(draw_list, view, 22.f, row_at(y), 10.f * STRIDE - 4.f, 28.f, "Drop materials here to store them", false, Spot{Spot::StorageSlot, -1, -1});
+                y += static_cast<float>((stacks.size() + static_cast<size_t>(cols) - 1) / static_cast<size_t>(cols)) * STRIDE + 4.f;
+                Button(draw_list, view, 22.f, row_at(y), static_cast<float>(cols) * STRIDE - 4.f, 28.f, "Drop materials here to store them", false, Spot{Spot::StorageSlot, -1, -1});
                 y += 40.f;
             }
         }
@@ -1866,6 +1872,34 @@ namespace {
             };
             arrow(TOP, true);
             arrow(track_bottom, false);
+        }
+        // a grip in the lower right corner to change the size by
+        {
+            static bool resizing = false;
+            const auto grip_min = view.At(WIDTH - 26.f, HEIGHT - 26.f);
+            const auto grip_max = view.At(WIDTH - 8.f, HEIGHT - 8.f);
+            const bool over_grip = Over(grip_min, grip_max);
+            if (over_grip || resizing) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNWSE);
+            }
+            if (over_grip && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active) {
+                resizing = true;
+            }
+            if (resizing) {
+                ImGui::SetNextFrameWantCaptureMouse(true);
+                if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                    resizing = false;
+                }
+                else {
+                    options.bank_width = std::clamp((mouse.x - view.origin.x) / u + 12.f, min_width, max_width);
+                    options.bank_height = std::clamp((mouse.y - view.origin.y) / u + 12.f, min_height, max_height);
+                }
+            }
+            const ImU32 line = (over_grip || resizing) ? IM_COL32(236, 208, 140, 220) : IM_COL32(236, 232, 222, 90);
+            for (int stripe = 0; stripe < 3; stripe++) {
+                const float offset = static_cast<float>(stripe) * 5.f * u;
+                draw_list->AddLine({grip_max.x - 3.f * u, grip_min.y + 6.f * u + offset}, {grip_min.x + 6.f * u + offset, grip_max.y - 3.f * u}, line, 1.5f);
+            }
         }
         // a notice, along the bottom of the window
         if (GetTickCount64() < toast_until) {
