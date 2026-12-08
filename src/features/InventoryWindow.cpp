@@ -584,26 +584,130 @@ namespace {
         return hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active;
     }
 
-    // The armour a worn piece gives, read from the text the game builds for its tooltip
-    // "Armor: 60", or "Armor: 3-60 (depends on level)" for the gear a hero starts with, which grows with their level
-    // plus every "Armor +n" line, which is what runes and insignias add
-    int ArmourOf(const GW::Item* item, const int level)
+    // What an item's conditions are measured against: the ranks of the one who holds it, and their health
+    struct Conditions {
+        std::vector<std::pair<std::string, uint32_t>> ranks; // attribute name in lower case, rank with bonuses
+        float health = 1.f;                                  // 0 to 1
+    };
+
+    std::string Lower(std::string text)
     {
-        const auto& info = Decoded(item->info_string);
-        int total = 0;
-        const auto at = info.find("Armor:");
-        if (at != std::string::npos) {
+        std::ranges::transform(text, text.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return text;
+    }
+
+    // Whether the condition on a line of an item's text is met: "(Requires 9 Tactics)", "while Health is above 50%". A line with
+    // a condition the game does not tell us about counts as met.
+    bool ConditionHolds(const std::string& line, const Conditions& context)
+    {
+        const auto lower = Lower(line);
+        if (const auto at = lower.find("requires "); at != std::string::npos) {
             char* end = nullptr;
-            const auto low = static_cast<int>(std::strtol(info.c_str() + at + 6, &end, 10));
-            total = low;
-            if (end && *end == '-' && info.find("depends on level") != std::string::npos) {
-                const auto high = static_cast<int>(std::strtol(end + 1, nullptr, 10));
-                const auto step = static_cast<float>(std::clamp(level, 1, 20) - 1) / 19.f;
-                total = low + static_cast<int>(std::lround(static_cast<float>(high - low) * step));
+            const auto needed = static_cast<uint32_t>(std::strtoul(lower.c_str() + at + 9, &end, 10));
+            std::string name = end ? end : "";
+            if (const auto close = name.find(')'); close != std::string::npos) {
+                name.resize(close);
+            }
+            while (!name.empty() && name.front() == ' ') {
+                name.erase(name.begin());
+            }
+            while (!name.empty() && name.back() == ' ') {
+                name.pop_back();
+            }
+            if (!name.empty()) {
+                bool known = false;
+                for (const auto& [rank_name, rank] : context.ranks) {
+                    if (!rank_name.empty() && name.find(rank_name) != std::string::npos) {
+                        known = true;
+                        if (rank < needed) {
+                            return false;
+                        }
+                    }
+                }
+                if (!known) {
+                    return false; // an attribute the one holding it has no ranks in
+                }
             }
         }
-        for (auto from = info.find("Armor +"); from != std::string::npos; from = info.find("Armor +", from + 7)) {
-            total += std::atoi(info.c_str() + from + 7);
+        if (const auto at = lower.find("health is above "); at != std::string::npos) {
+            if (context.health * 100.f <= static_cast<float>(std::atoi(lower.c_str() + at + 16))) {
+                return false;
+            }
+        }
+        if (const auto at = lower.find("health is below "); at != std::string::npos) {
+            if (context.health * 100.f >= static_cast<float>(std::atoi(lower.c_str() + at + 16))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // The lines of an item's text
+    std::vector<std::string> LinesOf(const GW::Item* item)
+    {
+        std::vector<std::string> lines;
+        const auto& info = Decoded(item->info_string);
+        size_t from = 0;
+        while (from < info.size()) {
+            auto to = info.find('\n', from);
+            if (to == std::string::npos) {
+                to = info.size();
+            }
+            lines.push_back(info.substr(from, to - from));
+            from = to + 1;
+        }
+        return lines;
+    }
+
+    // The armour a worn piece gives, read from the text the game builds for its tooltip: "Armor: 60", or
+    // "Armor: 3-60 (depends on level)" for the gear a hero starts with, which grows with their level, plus the "Armor +n" of
+    // runes and insignias. What only counts against one kind of damage ("vs. Fire damage") is left out of the sum and noted in
+    // `against`; what is not met (a requirement, a health condition) is left out too.
+    int ArmourOf(const GW::Item* item, const int level, const Conditions& context, std::map<std::string, int>* against = nullptr)
+    {
+        int total = 0;
+        for (const auto& line : LinesOf(item)) {
+            if (const auto at = line.find("Armor:"); at != std::string::npos) {
+                if (!ConditionHolds(line, context)) {
+                    continue;
+                }
+                char* end = nullptr;
+                const auto low = static_cast<int>(std::strtol(line.c_str() + at + 6, &end, 10));
+                total += low;
+                if (end && *end == '-' && line.find("depends on level") != std::string::npos) {
+                    const auto high = static_cast<int>(std::strtol(end + 1, nullptr, 10));
+                    const auto step = static_cast<float>(std::clamp(level, 1, 20) - 1) / 19.f;
+                    total += static_cast<int>(std::lround(static_cast<float>(high - low) * step));
+                }
+                continue;
+            }
+            if (const auto at = line.find("Armor +"); at != std::string::npos && ConditionHolds(line, context)) {
+                const auto amount = std::atoi(line.c_str() + at + 7);
+                if (const auto vs = line.find("(vs. "); vs != std::string::npos) {
+                    if (against) {
+                        auto kind = line.substr(vs + 5);
+                        if (const auto close = kind.find(')'); close != std::string::npos) {
+                            kind.resize(close);
+                        }
+                        (*against)[kind] += amount;
+                    }
+                }
+                else {
+                    total += amount;
+                }
+            }
+        }
+        return total;
+    }
+
+    // What the "Energy +n" lines of an item add, those whose conditions are met
+    int EnergyOf(const GW::Item* item, const Conditions& context)
+    {
+        int total = 0;
+        for (const auto& line : LinesOf(item)) {
+            if (const auto at = line.find("Energy +"); at != std::string::npos && ConditionHolds(line, context)) {
+                total += std::atoi(line.c_str() + at + 8);
+            }
         }
         return total;
     }
@@ -1334,12 +1438,30 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
 
         // the numbers, two to a row, each with its picture
         // the armour of every piece worn, with what runes and insignias add, and a shield's
+        Conditions context;
+        context.health = stood_in ? 1.f : std::clamp(living->hp, 0.f, 1.f);
+        if (const auto world = GW::GetWorldContext()) {
+            for (const auto& entry : world->attributes) {
+                if (entry.agent_id != agent_id) {
+                    continue;
+                }
+                for (const auto& attribute : entry.attribute) {
+                    if (attribute.level_base == 0 && attribute.level == 0) {
+                        continue;
+                    }
+                    if (const auto info = GW::SkillbarMgr::GetAttributeConstantData(attribute.id)) {
+                        context.ranks.emplace_back(Lower(AttributeName(info->name_id)), attribute.level > 24 ? attribute.level_base : attribute.level);
+                    }
+                }
+            }
+        }
+        std::map<std::string, int> against;
         int armour_total = 0;
         const int level_now = static_cast<int>(living->level);
         if (equipped) {
             for (const auto item : equipped->items) {
                 if (item && (item->type == GW::Constants::ItemType::Headpiece || item->type == GW::Constants::ItemType::Chestpiece || item->type == GW::Constants::ItemType::Gloves || item->type == GW::Constants::ItemType::Leggings || item->type == GW::Constants::ItemType::Boots)) {
-                    armour_total += ArmourOf(item, level_now);
+                    armour_total += ArmourOf(item, level_now, context, &against);
                 }
             }
         }
@@ -1347,7 +1469,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             const auto set_offhand_item = inventory->weapon_sets[std::min<uint32_t>(inventory->active_weapon_set, 3u)].offhand;
             const auto held = set_offhand_item ? set_offhand_item : worn_offhand;
             if (held && held->type == GW::Constants::ItemType::Shield) {
-                armour_total += ArmourOf(held, level_now);
+                armour_total += ArmourOf(held, level_now, context, &against);
             }
         }
         static uint32_t armour_logged_for = 0;
@@ -1356,7 +1478,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             Log::Log("inventory window: armour of agent %u adds up to %d", agent_id, armour_total);
             for (const auto item : equipped->items) {
                 if (item) {
-                    Log::Log("inventory window:   item %u type %u armour read %d, info: %s", item->item_id, static_cast<unsigned>(item->type), ArmourOf(item, level_now), Decoded(item->info_string).c_str());
+                    Log::Log("inventory window:   item %u type %u armour read %d, info: %s", item->item_id, static_cast<unsigned>(item->type), ArmourOf(item, level_now, context), Decoded(item->info_string).c_str());
                 }
             }
         }
@@ -1370,26 +1492,24 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         // heroes do not report their energy: the base twenty plus the "Energy +n" of what they hold is as near as it gets
         uint32_t energy_estimate = 0;
         if (!living->max_energy) {
-            const auto bonus_of = [](const GW::Item* item) {
-                if (!item) {
-                    return 0;
-                }
-                const auto& info = Decoded(item->info_string);
-                const auto at = info.find("Energy +");
-                return at == std::string::npos ? 0 : std::atoi(info.c_str() + at + 8);
-            };
             int bonus = 20;
             if (equipped) {
                 for (const auto item : equipped->items) {
-                    bonus += bonus_of(item);
+                    if (item) {
+                        bonus += EnergyOf(item, context);
+                    }
                 }
             }
             energy_estimate = static_cast<uint32_t>(std::max(bonus, 0));
         }
+        std::string armour_note = "Armour: the sum over the pieces worn, with what their runes and insignias add, and a shield's. What only counts against one kind of damage, and what is not met (a requirement), is left out.";
+        for (const auto& [kind, amount] : against) {
+            armour_note += std::format("\n+{} against {}", amount, kind);
+        }
         const Stat stats[3] = {
             {"gw2/inventory/stat_health.png", max_hp ? std::to_string(max_hp) : (stood_in ? std::string("-") : std::format("{:.0f}%", living->hp * 100.f)), "Health"},
             {"gw2/inventory/stat_energy.png", living->max_energy ? std::to_string(living->max_energy) : (energy_estimate ? std::format("{} (est.)", energy_estimate) : std::string("-")), living->max_energy ? "Energy" : "Energy (estimated: the game only tells a character its own, so this is the base 20 plus what the gear gives)"},
-            {"gw2/inventory/stat_armour.png", std::to_string(armour_total), "Armour: the sum over the pieces worn, with what their runes and insignias add, and a shield's. The game itself shows no total."},
+            {"gw2/inventory/stat_armour.png", std::to_string(armour_total), armour_note},
         };
         for (int i = 0; i < 3; i++) {
             const float cell_x = 252.f + static_cast<float>(i % 2) * 138.f;
@@ -1481,8 +1601,10 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                         const auto size = 12.f * u * Fonts::HudScale();
                         const auto at = view.At(260.f, line_y);
                         const auto wrap = right - at.x;
+                        // a line whose condition is not met is greyed: it does nothing now
+                        const bool holds = ConditionHolds(line, context);
                         draw_list->AddText(font, size, {at.x + 1.f, at.y + 1.f}, IM_COL32(0, 0, 0, 180), line.c_str(), nullptr, wrap);
-                        draw_list->AddText(font, size, at, MUTED, line.c_str(), nullptr, wrap);
+                        draw_list->AddText(font, size, at, holds ? MUTED : IM_COL32(104, 100, 92, 255), line.c_str(), nullptr, wrap);
                         line_y += font->CalcTextSizeA(size, FLT_MAX, wrap, line.c_str()).y / u + 3.f;
                     }
                     lines++;
