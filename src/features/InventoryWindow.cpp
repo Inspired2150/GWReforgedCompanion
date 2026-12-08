@@ -413,17 +413,15 @@ namespace {
                     GW::Items::UseItem(item);
                     break;
                 case ItemType::Rune_Mod:
+                    // The game's own call for using an upgrade crashes it from here (the log of that is how it was found), so the
+                    // game's bags do it: this window steps aside, and they are shown, where a double click is the game's own.
                     if (options.try_upgrades) {
-                        // the game asks for the piece to apply it to in windows of its own: this one steps aside for a while, and the
-                        // log says each step before it is taken, so that a crash can be placed
-                        Log::Log("inventory window: upgrade %u: window steps aside", item->item_id);
-                        suspended_until.store(GetTickCount64() + 30000);
-                        Log::Log("inventory window: upgrade %u: using it", item->item_id);
-                        GW::Items::UseItem(item);
-                        Log::Log("inventory window: upgrade %u: used", item->item_id);
+                        Log::Log("inventory window: upgrade %u: window steps aside for the game's bags", item->item_id);
+                        suspended_until.store(GetTickCount64() + 60000);
+                        GW::UI::SetWindowVisible(GW::UI::WindowID_InventoryBags, true);
                     }
                     else {
-                        Toast("Use upgrades from the game's own bags (B), or turn on the experiment on this window's page.");
+                        Toast("Use upgrades from the game's own bags (B).");
                     }
                     break;
                 case ItemType::Kit:
@@ -1858,7 +1856,7 @@ void InventoryWindow::DrawPage()
     BeginCard("Inventory window", ICON_FA_BOX_OPEN);
     Toggle("Replace the game's inventory window", &options.visible, "Draws a window of its own over the game's, in the manner of Guild Wars 2's Hero window. The game's window stays open underneath, which is where the character is drawn.");
     Toggle("Keep the title bar draggable", &options.drag_band, "Leaves the strip where the game's title bar is to the game, so that dragging it moves the window.");
-    Toggle("Experiment: double-click an upgrade to apply it", &options.try_upgrades, "Starts the game's own upgrade for the item, and leaves the screen to the game's windows for half a minute (closing and reopening the inventory brings this window back). It may crash the game: it did once. Every step is written to the log first.");
+    Toggle("Double-click an upgrade: hand over to the game's bags", &options.try_upgrades, "Applying an upgrade is the game's own, and its call crashes it from here. So this window steps aside for a minute and the game's bags are shown, where you double-click the upgrade as usual. Closing and reopening the inventory brings this window back sooner.");
     Toggle("Keep the game's Bags window closed", &options.hide_bags, "The game opens its bags in a window of their own (B), which would show around this one. Closing it while this window is up leaves the bags in the grid here; it comes back afterwards if it was open.");
     {
         const auto bags = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);

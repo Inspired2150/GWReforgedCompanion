@@ -19,7 +19,7 @@ public:
     struct Options {
         bool visible = true;
         bool drag_band = true; // the game's title bar stays reachable, so the window can be dragged
-        bool try_upgrades = false; // experimental: double-clicking an upgrade starts the game's own upgrade, with this window out of the way
+        bool try_upgrades = true; // double-clicking an upgrade hands the screen to the game's own bags, where it is applied
         bool hide_bags = true; // the game's separate Bags window would show around ours, so it is kept closed meanwhile
     };
 
