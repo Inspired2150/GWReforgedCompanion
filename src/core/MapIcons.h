@@ -10,7 +10,7 @@ namespace MapIcons {
         Stairs,         // stairs.png 222205
         Chest,          // chest.png 1534919, shut
         ChestOpened,    // chest_opened.png 155066
-        Shrine,         // ui/map_shrine.png, drawn for this project
+        Shrine,         // shrine.png 965718, the green cross, same as priest.png
         WeaponCrafter,  // weapon_crafter.png 1318654
         Weapons,        // weapons.png 1318657
         Armor,          // armor.png 1318660
