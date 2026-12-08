@@ -1659,6 +1659,9 @@ void MissionMap::Draw(IDirect3DDevice9*)
         }
         Minimap::DrawParty(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, view.top_left, view.bottom_right);
     }
+    if (const auto object = GameMapIcons::DrawObjects(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, view.top_left, view.bottom_right, 26.f * GwUi::Scale()); !object.empty()) {
+        tooltip = object;
+    }
     if (const auto drop = LootBeams::DrawOnMap(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, view.top_left, view.bottom_right, 19.f * GwUi::Scale()); !drop.empty()) {
         tooltip = drop;
     }

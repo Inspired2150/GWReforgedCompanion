@@ -2,9 +2,14 @@
 
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameContainers/Array.h>
+#include <GWCA/GameEntities/Agent.h>
+#include <GWCA/GameEntities/Item.h>
 #include <GWCA/GameEntities/Map.h>
+#include <GWCA/Managers/AgentMgr.h>
+#include <GWCA/Managers/ItemMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 
+#include "EncString.h"
 #include "GameDat.h"
 #include "GameMapIcons.h"
 #include "MapIcons.h"
@@ -132,6 +137,63 @@ void GameMapIcons::Draw(ImDrawList* draw_list, const ToScreen& to_screen, const 
             draw_list->AddImage(*picture, {at.x - half, at.y - half}, {at.x + half, at.y + half});
         }
     }
+}
+
+std::string GameMapIcons::DrawObjects(ImDrawList* draw_list, const ToScreen& to_screen, const ImVec2& min, const ImVec2& max, const float size)
+{
+    static std::map<std::wstring, std::unique_ptr<EncString>> names; // by the name as the game encodes it
+    static std::set<std::wstring> told;
+    std::string under_mouse;
+    const auto agents = GW::Agents::GetAgentArray();
+    if (!agents) {
+        return under_mouse;
+    }
+    const auto mouse = ImGui::GetMousePos();
+    const auto half = size / 2.f;
+    for (const auto agent : *agents) {
+        if (!agent) {
+            continue;
+        }
+        const wchar_t* encoded = nullptr;
+        if (const auto drop = agent->GetAsAgentItem()) {
+            if (const auto item = GW::Items::GetItemById(drop->item_id)) {
+                encoded = item->single_item_name && *item->single_item_name ? item->single_item_name : item->name_enc;
+            }
+        }
+        else if (agent->GetAsAgentGadget()) {
+            encoded = GW::Agents::GetAgentEncName(agent->agent_id);
+        }
+        if (!encoded || !*encoded) {
+            continue;
+        }
+        const auto at = to_screen(agent->pos.x, agent->pos.y);
+        if (at.x < min.x - half || at.x > max.x + half || at.y < min.y - half || at.y > max.y + half) {
+            continue;
+        }
+        auto& entry = names[encoded];
+        if (!entry) {
+            entry = std::make_unique<EncString>(encoded);
+        }
+        std::string name = entry->string();
+        if (name.empty()) {
+            continue;
+        }
+        std::string lower = name;
+        std::ranges::transform(lower, lower.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (lower.find("lost note") == std::string::npos && lower.find("dungeon map") == std::string::npos) {
+            continue;
+        }
+        if (told.insert(encoded).second) {
+            Log::Log("map object: \"%s\" is %s at %.0f,%.0f", name.c_str(), agent->GetAsAgentItem() ? "an item on the ground" : "an object", agent->pos.x, agent->pos.y);
+        }
+        if (!MapIcons::Draw(draw_list, MapIcons::Icon::Note, at, size)) {
+            continue;
+        }
+        if (std::abs(mouse.x - at.x) <= half && std::abs(mouse.y - at.y) <= half) {
+            under_mouse = name;
+        }
+    }
+    return under_mouse;
 }
 
 bool GameMapIcons::Near(const float x, const float y, const float distance)

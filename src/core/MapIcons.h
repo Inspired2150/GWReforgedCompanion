@@ -38,6 +38,7 @@ namespace MapIcons {
         DeadHero,       // dead_hero.png 222254, a hero who has fallen
         Skull,          // skull.png 102453, the plain red skull: an ordinary enemy
         Bank,           // bank.png 733323, storage
+        Note,           // note.png 563464, a lost note or a dungeon map
         Count
     };
 
