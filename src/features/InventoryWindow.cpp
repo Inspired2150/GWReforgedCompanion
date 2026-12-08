@@ -275,8 +275,8 @@ namespace {
         }
         else if (ghost && Art(ghost)) {
             // the shape of what goes here, faint, as the empty places of the Hero window show it
-            const auto grow = 8.f * view.u;
-            draw_list->AddImage(Art(ghost), {min.x + grow, min.y + grow}, {max.x - grow, max.y - grow}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(120, 116, 108, 120));
+            const auto grow = 7.f * view.u;
+            draw_list->AddImage(Art(ghost), {min.x + grow, min.y + grow}, {max.x - grow, max.y - grow}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 120));
         }
         (void)empty_label; // no lettering on the slots
         // an inset frame: dark inside, a pale line below, and the colour of the item's quality round it
@@ -1032,7 +1032,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         for (int i = 0; i < 4; i++) {
             const auto bag = BagByIndex(player_inventory, i + 1);
             const auto item = ItemOfBag(bag);
-            Slot(draw_list, view, -290.f + static_cast<float>(i) * 48.f, 628.f, 46.f, item, false, labels[i]);
+            Slot(draw_list, view, -290.f + static_cast<float>(i) * 48.f, 628.f, 46.f, item, false, labels[i], Spot{}, nullptr, "ghost_bag.png");
         }
     }
 
@@ -1051,14 +1051,15 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     struct Piece {
         const char* label;
         GW::Constants::ItemType type;
+        const char* ghost; // the faint shape shown while the place is empty
     };
-    constexpr Piece armour[5] = {{"Head", GW::Constants::ItemType::Headpiece}, {"Chest", GW::Constants::ItemType::Chestpiece}, {"Hands", GW::Constants::ItemType::Gloves}, {"Legs", GW::Constants::ItemType::Leggings}, {"Feet", GW::Constants::ItemType::Boots}};
+    constexpr Piece armour[5] = {{"Head", GW::Constants::ItemType::Headpiece, "ghost_head.png"}, {"Chest", GW::Constants::ItemType::Chestpiece, "ghost_chest.png"}, {"Hands", GW::Constants::ItemType::Gloves, "ghost_hands.png"}, {"Legs", GW::Constants::ItemType::Leggings, "ghost_legs.png"}, {"Feet", GW::Constants::ItemType::Boots, "ghost_feet.png"}};
     for (int i = 0; i < 5; i++) {
-        Slot(draw_list, view, 4.f, 8.f + static_cast<float>(i) * 64.f, 46.f, FirstOfType(equipped, armour[i].type), false, armour[i].label, Spot{Spot::Equipment, i, 0}, nullptr, i == 0 ? "ghost_head.png" : (i == 2 ? "ghost_hands.png" : nullptr));
+        Slot(draw_list, view, 4.f, 8.f + static_cast<float>(i) * 64.f, 46.f, FirstOfType(equipped, armour[i].type), false, armour[i].label, Spot{Spot::Equipment, i, 0}, nullptr, armour[i].ghost);
     }
-    constexpr Piece costume[2] = {{"Costume", GW::Constants::ItemType::Costume}, {"Mask", GW::Constants::ItemType::Costume_Headpiece}};
+    constexpr Piece costume[2] = {{"Costume", GW::Constants::ItemType::Costume, "ghost_costume_body.png"}, {"Mask", GW::Constants::ItemType::Costume_Headpiece, "ghost_costume_head.png"}};
     for (int i = 0; i < 2; i++) {
-        Slot(draw_list, view, 183.f, 8.f + static_cast<float>(i) * 64.f, 46.f, FirstOfType(equipped, costume[i].type), false, costume[i].label, Spot{Spot::Equipment, 10 + i, 0});
+        Slot(draw_list, view, 183.f, 8.f + static_cast<float>(i) * 64.f, 46.f, FirstOfType(equipped, costume[i].type), false, costume[i].label, Spot{Spot::Equipment, 10 + i, 0}, nullptr, costume[i].ghost);
     }
 
     // ---- the four weapon sets under the figure, the one in hand lit ----
@@ -1066,7 +1067,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     for (int set = 0; set < 4; set++) {
         const bool active = inventory->active_weapon_set == static_cast<uint32_t>(set);
         const float dx = 4.f + static_cast<float>(set) * 57.f;
-        const auto weapon = Slot(draw_list, view, dx, 368.f, 46.f, inventory->weapon_sets[set].weapon, active, nullptr, Spot{Spot::WeaponSet, set, 0});
+        const auto weapon = Slot(draw_list, view, dx, 368.f, 46.f, inventory->weapon_sets[set].weapon, active, nullptr, Spot{Spot::WeaponSet, set, 0}, nullptr, "ghost_weapon.png");
         const auto held = inventory->weapon_sets[set].weapon;
         const auto offhand_item = inventory->weapon_sets[set].offhand;
         const bool offhand_unused = held && offhand_item && IsTwoHanded(held);
