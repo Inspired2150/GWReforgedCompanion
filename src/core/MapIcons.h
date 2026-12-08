@@ -18,7 +18,7 @@ namespace MapIcons {
         RareMaterial,   // rare_material.png 1313344
         Material,       // material.png 1318659
         Scroll,         // scroll.png 222595
-        Rune,           // rune.png 1313342
+        Rune,           // rune.png 1302771
         Dye,            // dye.png 223133
         Merchant,       // merchant.png 733322
         Trader,         // trader.png 1228921, collectors
