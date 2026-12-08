@@ -1502,7 +1502,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             }
             energy_estimate = static_cast<uint32_t>(std::max(bonus, 0));
         }
-        std::string armour_note = "Armour: the sum over the pieces worn, with what their runes and insignias add, and a shield's. What only counts against one kind of damage, and what is not met (a requirement), is left out.";
+        std::string armour_note = "Armour: all pieces, runes and insignias.";
         for (const auto& [kind, amount] : against) {
             armour_note += std::format("\n+{} against {}", amount, kind);
         }
