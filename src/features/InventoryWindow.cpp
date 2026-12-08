@@ -1064,6 +1064,15 @@ namespace {
                     return;
                 }
                 uint32_t slot = static_cast<uint32_t>(to.b);
+                if (to.kind == Spot::StorageSlot && to.a == -1) {
+                    // the material storage has a place for each material: the one the item belongs to
+                    const auto material = GW::Items::GetMaterialSlot(item);
+                    if (material == GW::Constants::MaterialSlot::Count) {
+                        Toast("That is not a material.");
+                        return;
+                    }
+                    slot = static_cast<uint32_t>(material);
+                }
                 if (to.kind == Spot::BagTab) {
                     slot = UINT32_MAX;
                     for (uint32_t i = 0; i < bag->items.size(); i++) {
@@ -1132,6 +1141,9 @@ namespace {
 
     GW::Bag* StorageByPane(GW::Inventory* inventory, int pane)
     {
+        if (inventory && pane == -1) {
+            return inventory->material_storage;
+        }
         if (!inventory || pane < 0 || pane > 13) {
             return nullptr;
         }
@@ -1211,7 +1223,8 @@ namespace {
             game_min = {top_left.x, top_left.y};
             game_max = {bottom_right.x, bottom_right.y};
         }
-        view.origin = {std::clamp(game_min.x, 0.f, std::max(0.f, display.x - WIDTH * u)), std::clamp(game_min.y, 0.f, std::max(0.f, display.y - HEIGHT * u))};
+        // the art has a ragged edge, so it starts a little outside the game's window to hide all of it
+        view.origin = {std::clamp(game_min.x - 24.f * u, 0.f, std::max(0.f, display.x - WIDTH * u)), std::clamp(game_min.y - 22.f * u, 0.f, std::max(0.f, display.y - HEIGHT * u))};
         const auto min = view.origin;
         const auto max = view.At(WIDTH, HEIGHT);
         bank_rect[0].store(static_cast<int>(min.x));
@@ -1245,7 +1258,38 @@ namespace {
             draw_list->AddLine({close_min.x + pad, close_min.y + pad}, {close_max.x - pad, close_max.y - pad}, IM_COL32(240, 236, 226, 255), 2.f);
             draw_list->AddLine({close_max.x - pad, close_min.y + pad}, {close_min.x + pad, close_max.y - pad}, IM_COL32(240, 236, 226, 255), 2.f);
             if (close_hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active) {
-                GW::GameThread::Enqueue([] { GW::UI::SetWindowVisible(GW::UI::WindowID_VaultBox, false); });
+                // the game's own close button, in the corner of its title bar: the small button furthest to the right
+                GW::GameThread::Enqueue([] {
+                    const auto window = FindByHash(BANK_HASH);
+                    if (!window) {
+                        return;
+                    }
+                    const auto window_top = window->position.GetTopLeftOnScreen(window);
+                    GW::UI::Frame* close = nullptr;
+                    float furthest = -1.f;
+                    for (uint32_t id = 1; id < 4096; id++) {
+                        const auto frame = GW::UI::GetFrameById(id);
+                        if (!Shown(frame) || frame == window || !Within(frame, window)) {
+                            continue;
+                        }
+                        const auto top_left = frame->position.GetTopLeftOnScreen(frame);
+                        const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
+                        if (bottom_right.x - top_left.x > 40.f || bottom_right.y - top_left.y > 40.f || top_left.y > window_top.y + 40.f) {
+                            continue;
+                        }
+                        Log::Log("bank window: title bar frame %u template %u rect %.0f,%.0f-%.0f,%.0f", frame->frame_id, frame->template_type, top_left.x, top_left.y, bottom_right.x, bottom_right.y);
+                        if (top_left.x > furthest) {
+                            furthest = top_left.x;
+                            close = frame;
+                        }
+                    }
+                    if (close) {
+                        GW::UI::ButtonClick(close);
+                    }
+                    else {
+                        Log::Log("bank window: no close button found");
+                    }
+                });
             }
         }
 
@@ -1361,48 +1405,55 @@ namespace {
             y += static_cast<float>((matches.size() + 9) / 10) * STRIDE + 10.f;
         }
         else {
-            // the panes two by two, each of five columns
-            for (int pane = 0; pane < 14; pane += 2) {
-                float row_height = 0.f;
-                for (int side = 0; side < 2; side++) {
-                    const auto bag = StorageByPane(inventory, pane + side);
-                    if (!bag || !bag->items.valid() || bag->items.size() == 0) {
-                        continue;
-                    }
-                    const float x0 = 22.f + static_cast<float>(side) * (5.f * STRIDE + 16.f);
-                    char label[24];
-                    snprintf(label, sizeof(label), "Storage %d", pane + side + 1);
-                    Shadow(draw_list, bold, 13.f * u, view.At(x0, row_at(y)), CREAM, label);
-                    const int count = static_cast<int>(bag->items.size());
-                    for (int slot = 0; slot < count; slot++) {
-                        const auto item = bag->items[static_cast<size_t>(slot)];
-                        const auto result = cell(x0 + static_cast<float>(slot % 5) * STRIDE, y + 22.f + static_cast<float>(slot / 5) * STRIDE, item, Spot{Spot::StorageSlot, pane + side, slot}, false);
-                        if (item && result.double_clicked) {
-                            drag = {};
-                            MoveToBags(item->item_id);
-                        }
-                    }
-                    row_height = std::max(row_height, 22.f + static_cast<float>((count + 4) / 5) * STRIDE);
+            // every pane as one grid of places, as if the vault were a single bag; a pane that is not bought has none
+            static bool logged_panes = false;
+            if (!logged_panes) {
+                logged_panes = true;
+                Log::Log("bank window: panes unlocked 0x%X", static_cast<unsigned>(inventory->storage_panes_unlocked));
+            }
+            int position = 0;
+            for (int pane = 0; pane < 14; pane++) {
+                const auto bag = StorageByPane(inventory, pane);
+                if (!bag || !bag->items.valid() || bag->items.size() == 0) {
+                    continue;
                 }
-                if (row_height > 0.f) {
-                    y += row_height + 14.f;
+                bool any = false;
+                for (const auto item : bag->items) {
+                    any = any || item != nullptr;
+                }
+                if (pane > 0 && !any && inventory->storage_panes_unlocked != 0 && !(inventory->storage_panes_unlocked & (1u << pane))) {
+                    continue;
+                }
+                for (int slot = 0; slot < static_cast<int>(bag->items.size()); slot++, position++) {
+                    const auto item = bag->items[static_cast<size_t>(slot)];
+                    const auto result = cell(22.f + static_cast<float>(position % 10) * STRIDE, y + static_cast<float>(position / 10) * STRIDE, item, Spot{Spot::StorageSlot, pane, slot}, false);
+                    if (item && result.double_clicked) {
+                        drag = {};
+                        MoveToBags(item->item_id);
+                    }
                 }
             }
-            // the materials, as the stacks they are
+            y += static_cast<float>((position + 9) / 10) * STRIDE + 14.f;
+            // the materials, as the stacks they are: they can be dragged out, and materials dropped here are stored
             if (material_bag && material_bag->items.valid()) {
-                std::vector<const GW::Item*> stacks;
-                for (const auto item : material_bag->items) {
-                    if (item) {
-                        stacks.push_back(item);
+                std::vector<std::pair<const GW::Item*, int>> stacks;
+                for (uint32_t slot = 0; slot < material_bag->items.size(); slot++) {
+                    if (const auto item = material_bag->items[slot]) {
+                        stacks.emplace_back(item, static_cast<int>(slot));
                     }
                 }
-                if (!stacks.empty()) {
-                    Shadow(draw_list, bold, 13.f * u, view.At(22.f, row_at(y)), CREAM, "Materials");
-                    for (size_t i = 0; i < stacks.size(); i++) {
-                        cell(22.f + static_cast<float>(i % 10) * STRIDE, y + 22.f + static_cast<float>(i / 10) * STRIDE, stacks[i], Spot{}, true);
+                Shadow(draw_list, bold, 13.f * u, view.At(22.f, row_at(y)), CREAM, "Materials");
+                y += 22.f;
+                for (size_t i = 0; i < stacks.size(); i++) {
+                    const auto result = cell(22.f + static_cast<float>(i % 10) * STRIDE, y + static_cast<float>(i / 10) * STRIDE, stacks[i].first, Spot{Spot::StorageSlot, -1, stacks[i].second}, true);
+                    if (result.double_clicked) {
+                        drag = {};
+                        MoveToBags(stacks[i].first->item_id);
                     }
-                    y += 22.f + static_cast<float>((stacks.size() + 9) / 10) * STRIDE + 14.f;
                 }
+                y += static_cast<float>((stacks.size() + 9) / 10) * STRIDE + 4.f;
+                Button(draw_list, view, 22.f, row_at(y), 10.f * STRIDE - 4.f, 28.f, "Drop materials here to store them", false, Spot{Spot::StorageSlot, -1, -1});
+                y += 40.f;
             }
         }
         content_height = y - TOP;
