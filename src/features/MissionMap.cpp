@@ -33,6 +33,7 @@
 #include "../core/GroundPicture.h"
 #include "../core/MapGrid.h"
 #include "../core/MapIcons.h"
+#include "../core/WorldMap.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "LootBeams.h"
@@ -124,6 +125,7 @@ namespace {
         GW::Constants::MapID destination = GW::Constants::MapID::None;
         bool dungeon = false;
         bool via_npc = false;
+        bool approximate = false; // placed from where the world map puts the dungeon's icon, not from a known entrance
     };
 
     struct LevelQuad {
@@ -441,9 +443,18 @@ namespace {
         return {(trapezoid.XTL + trapezoid.XTR + trapezoid.XBL + trapezoid.XBR) / 4.f, (trapezoid.YT + trapezoid.YB) / 2.f};
     }
 
+    // A dungeon level is entered from a place that is not one, or from the level above: down is further in
+    bool IsDungeonEntrance(const GW::Constants::MapID map_id, const GW::Constants::MapID destination)
+    {
+        return IsDungeon(destination) && (!IsDungeon(map_id) || static_cast<uint32_t>(destination) > static_cast<uint32_t>(map_id));
+    }
+
+    size_t markers_from_connections = 0; // how many connections the markers were made from: more may arrive after the map loads
+
     void BuildMarkers(const GW::Constants::MapID map_id)
     {
         markers.clear();
+        markers_from_connections = WorldMap::Connections().size();
         const auto add = [map_id](const GW::Vec2f& world, const GW::Constants::MapID destination, const bool dungeon, const bool via_npc) {
             if (destination == map_id || destination == GW::Constants::MapID::None) {
                 return;
@@ -454,19 +465,46 @@ namespace {
             if (known) {
                 return;
             }
-            markers.push_back({world, destination, dungeon, via_npc});
+            markers.push_back({world, destination, dungeon, via_npc, false});
         };
-        for (const auto& connection : portals) {
-            if (connection.no_draw) {
+        // the connections as the world map has them: with the entrances that are filed under a town moved to the area (Arbor Bay's way into the
+        // Shards of Orr is filed under Vlox's Falls). Those to a dungeon are kept even where the data says not to draw them: that flag is
+        // how the data keeps them off the world map's route lines.
+        for (const auto& connection : WorldMap::Connections()) {
+            const bool to_dungeon = IsDungeon(connection.to);
+            const bool from_dungeon = IsDungeon(connection.from);
+            if (connection.no_draw && !to_dungeon && !from_dungeon) {
                 continue;
             }
-            if (connection.from_map == static_cast<uint32_t>(map_id) && connection.to_map != 0) {
-                const auto destination = static_cast<GW::Constants::MapID>(connection.to_map);
-                add({connection.from_wm_x, connection.from_wm_y}, destination, IsDungeon(destination) && !IsDungeon(map_id), connection.from_type == 2);
+            if (connection.from == map_id && connection.to != GW::Constants::MapID::None) {
+                add(connection.from_world, connection.to, IsDungeonEntrance(map_id, connection.to), connection.from_type == 2);
             }
-            if (!connection.one_way && connection.to_map == static_cast<uint32_t>(map_id) && connection.from_map != 0) {
-                const auto destination = static_cast<GW::Constants::MapID>(connection.from_map);
-                add({connection.to_wm_x, connection.to_wm_y}, destination, IsDungeon(destination) && !IsDungeon(map_id), connection.to_type == 2);
+            if (!connection.one_way && connection.to == map_id && connection.from != GW::Constants::MapID::None) {
+                add(connection.to_world, connection.from, IsDungeonEntrance(map_id, connection.from), connection.to_type == 2);
+            }
+        }
+        // The data knows few dungeons. Every dungeon has an icon on the world map, which stands where its entrance is, so a dungeon whose icon
+        // is inside this map and has no entrance known near it gets one there, marked as a guess.
+        const auto here = GW::Map::GetMapInfo(map_id);
+        ImVec2 bounds_min{};
+        ImVec2 bounds_max{};
+        if (here && !IsDungeon(map_id) && WorldMap::Bounds(map_id, bounds_min, bounds_max)) {
+            for (uint32_t id = 1; id < 900; id++) {
+                const auto dungeon = static_cast<GW::Constants::MapID>(id);
+                const auto info = GW::Map::GetMapInfo(dungeon);
+                GW::Vec2f world{};
+                if (!info || info->type != GW::RegionType::Dungeon || info->continent != here->continent || !WorldMap::MarkerPosition(dungeon, world)) {
+                    continue;
+                }
+                if (world.x < bounds_min.x || world.x > bounds_max.x || world.y < bounds_min.y || world.y > bounds_max.y) {
+                    continue;
+                }
+                const bool near_known = std::ranges::any_of(markers, [&world](const Marker& marker) { return marker.dungeon && DistanceSquared(marker.world, world) < 110.f * 110.f; });
+                if (near_known) {
+                    continue;
+                }
+                markers.push_back({world, dungeon, true, false, true});
+                Log::Log("mission map: a dungeon icon of the world map falls in this map: %u at %.0f,%.0f", id, world.x, world.y);
             }
         }
     }
@@ -1019,6 +1057,9 @@ namespace {
 
     void DrawExits(ImDrawList* draw_list, const View& view)
     {
+        if (cached_map == GW::Map::GetMapID() && WorldMap::Connections().size() != markers_from_connections) {
+            BuildMarkers(cached_map);
+        }
         const auto scale = GwUi::Scale() * ICON_SCALE;
         const auto radius = 9.f * scale;
         for (const auto& marker : markers) {
@@ -1035,7 +1076,7 @@ namespace {
                 Badge(draw_list, pos, radius, marker.dungeon ? ICON_FA_DUNGEON : ICON_FA_SIGN_OUT_ALT, color, scale);
             }
             Label(draw_list, {pos.x, pos.y + radius}, name, color);
-            Hover(pos, radius, std::format("{}{}{}", name, marker.via_npc ? "\nTravel by talking to an NPC" : "", marker.dungeon ? "\nDungeon entrance" : ""));
+            Hover(pos, radius, std::format("{}{}{}{}", name, marker.via_npc ? "\nTravel by talking to an NPC" : "", marker.dungeon ? "\nDungeon entrance" : "", marker.approximate ? " (about here)" : ""));
         }
     }
 
@@ -1417,6 +1458,9 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
     std::string under_mouse;
     if (cached_map != GW::Map::GetMapID()) {
         return under_mouse;
+    }
+    if (WorldMap::Connections().size() != markers_from_connections) {
+        BuildMarkers(cached_map);
     }
     const auto scale = GwUi::Scale();
     const auto radius = 8.f * scale;

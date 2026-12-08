@@ -3,6 +3,7 @@
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameContainers/Array.h>
 #include <GWCA/GameEntities/Map.h>
+#include <GWCA/Managers/MapMgr.h>
 
 #include "GameDat.h"
 #include "GameMapIcons.h"
@@ -43,7 +44,12 @@ namespace {
             case 302777: icon = MapIcons::Icon::Key; return true;        // a key
             case 302781: icon = MapIcons::Icon::Scroll; return true;     // a scroll
             case 302783: icon = MapIcons::Icon::StairsUp; return true;   // to the level above
-            case 302784: icon = MapIcons::Icon::StairsDown; return true; // to the level below
+            case 302784: {
+                // to the level below: inside a dungeon that is the way into its next level, drawn as the dungeon's icon
+                const auto info = GW::Map::GetMapInfo(GW::Map::GetMapID());
+                icon = info && info->type == GW::RegionType::Dungeon ? MapIcons::Icon::Dungeon : MapIcons::Icon::StairsDown;
+                return true;
+            }
             default: return false;
         }
     }
