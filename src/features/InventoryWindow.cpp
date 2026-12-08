@@ -1489,7 +1489,6 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             std::string value;
             std::string name;
         };
-        const auto world_context = GW::GetWorldContext();
         // heroes do not report their energy: the base twenty plus the "Energy +n" of what they hold is as near as it gets
         uint32_t energy_estimate = 0;
         if (!living->max_energy) {
@@ -1615,21 +1614,41 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             draw_list->PopClipRect();
         }
 
-        // how far along the character is
-        // how far along the character is: the player's alone
-        const float progress_y = line_y + 8.f;
-        if (!is_hero) {
-            band(progress_y, "Progress");
-        }
-        if (world_context && !is_hero) {
-            const auto row = [&](const float dy, const char* label, const std::string& value) {
-                Shadow(draw_list, font, 13.f * u, view.At(252.f, dy), MUTED, label);
-                Shadow(draw_list, font, 13.f * u, {view.At(WINDOW_RIGHT - 22.f, dy).x - TextWidth(font, 13.f * u, value.c_str()), view.At(0.f, dy).y}, CREAM, value.c_str());
-            };
-            row(progress_y + 32.f, "Experience", std::to_string(world_context->experience));
-            row(progress_y + 52.f, "Skill points", std::format("{} unspent, {} earned", world_context->current_skill_points, world_context->total_earned_skill_points));
-            row(progress_y + 72.f, "Kurzick / Luxon", std::format("{} / {}", world_context->current_kurzick, world_context->current_luxon));
-            row(progress_y + 92.f, "Imperial / Balthazar", std::format("{} / {}", world_context->current_imperial, world_context->current_balth));
+        // the armour worn, piece by piece: what each gives, and what its runes and insignias add (greyed when it does nothing now)
+        const float armour_y = line_y + 8.f;
+        band(armour_y, "Armor");
+        {
+            float armour_line_y = armour_y + 34.f;
+            const auto left = view.At(252.f, 0.f).x;
+            const auto right = view.At(WINDOW_RIGHT - 22.f, 0.f).x;
+            draw_list->PushClipRect({left, view.At(0.f, armour_y + 28.f).y}, {right + 8.f * u, view.At(0.f, WINDOW_BOTTOM - 4.f).y}, true);
+            for (const auto& piece : armour) {
+                const auto item = FirstOfType(equipped, piece.type);
+                if (!item) {
+                    continue;
+                }
+                const auto& piece_name = Decoded(item->complete_name_enc);
+                Shadow(draw_list, font, 13.f * u, view.At(252.f, armour_line_y), ItemTools::RarityColor(item), piece_name.empty() ? piece.label : piece_name.c_str());
+                const auto value = std::to_string(ArmourOf(item, level_now, context));
+                Shadow(draw_list, bold, 13.f * u, {view.At(WINDOW_RIGHT - 42.f, 0.f).x - TextWidth(bold, 13.f * u, value.c_str()), view.At(0.f, armour_line_y).y}, CREAM, value.c_str());
+                armour_line_y += 17.f * Fonts::HudScale();
+                int shown_lines = 0;
+                for (const auto& line : LinesOf(item)) {
+                    if (shown_lines >= 3 || line.find_first_not_of(" 	") == std::string::npos || line.find("Armor:") != std::string::npos) {
+                        continue;
+                    }
+                    const auto size = 12.f * u * Fonts::HudScale();
+                    const auto at = view.At(260.f, armour_line_y);
+                    const auto wrap = right - at.x;
+                    const bool holds = ConditionHolds(line, context);
+                    draw_list->AddText(font, size, {at.x + 1.f, at.y + 1.f}, IM_COL32(0, 0, 0, 180), line.c_str(), nullptr, wrap);
+                    draw_list->AddText(font, size, at, holds ? MUTED : IM_COL32(104, 100, 92, 255), line.c_str(), nullptr, wrap);
+                    armour_line_y += font->CalcTextSizeA(size, FLT_MAX, wrap, line.c_str()).y / u + 2.f;
+                    shown_lines++;
+                }
+                armour_line_y += 3.f;
+            }
+            draw_list->PopClipRect();
         }
     }
 
