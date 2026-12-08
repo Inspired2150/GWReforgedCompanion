@@ -3,6 +3,7 @@
 #include <GWCA/Managers/ChatMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 #include <GWCA/Managers/ItemMgr.h>
+#include <GWCA/Managers/GameThreadMgr.h>
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/GameEntities/Item.h>
 
@@ -139,7 +140,7 @@ namespace {
             return false;
         }
         return info.State == MEM_COMMIT && (info.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY)) && !(info.Protect & PAGE_GUARD)
-            && reinterpret_cast<uintptr_t>(pointer) + 16 <= reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize;
+            && reinterpret_cast<uintptr_t>(pointer) + 32 <= reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize;
     }
 
     // Messages that come over and over (every frame, every mouse move) are written only the first few times, so that what you do stands out
@@ -163,8 +164,43 @@ namespace {
         }
     }
 
+    int frame_message_lines = 0;
+
+    // The messages the game's frames get from the mouse: which frame, and what it is told
+    void OnWatchedFrameMessage(GW::HookStatus*, const GW::UI::Frame* frame, const GW::UI::UIMessage message, void* wparam, void* lparam)
+    {
+        if (!frame || frame_message_lines > 300) {
+            return;
+        }
+        const auto id = static_cast<uint32_t>(message);
+        const auto parent = frame->relation.GetParent();
+        if ((message == GW::UI::UIMessage::kMouseClick2 || message == GW::UI::UIMessage::kMouseAction) && Readable(wparam)) {
+            const auto packet = static_cast<const GW::UI::UIPacket::kMouseAction*>(wparam);
+            if (packet->current_state == 0) {
+                return;
+            }
+            frame_message_lines++;
+            Log::Log("probe: frame %u (hash %u child %u, parent %u hash %u) got 0x%X: frame %u child 0x%X state %u wparam %p lparam %p", frame->frame_id, frame->relation.frame_hash_id, frame->child_offset_id, parent ? parent->frame_id : 0u,
+                     parent ? parent->relation.frame_hash_id : 0u, id, packet->frame_id, packet->child_offset_id, static_cast<uint32_t>(packet->current_state), packet->wparam, packet->lparam);
+            return;
+        }
+        frame_message_lines++;
+        if (Readable(wparam)) {
+            const auto words = static_cast<const uint32_t*>(wparam);
+            Log::Log("probe: frame %u (hash %u child %u, parent hash %u) got 0x%X wparam %p [%08X %08X %08X %08X %08X %08X %08X %08X] lparam %p", frame->frame_id, frame->relation.frame_hash_id, frame->child_offset_id, parent ? parent->relation.frame_hash_id : 0u, id, wparam,
+                     words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7], lparam);
+        }
+        else {
+            Log::Log("probe: frame %u (hash %u child %u, parent hash %u) got 0x%X wparam %p lparam %p", frame->frame_id, frame->relation.frame_hash_id, frame->child_offset_id, parent ? parent->relation.frame_hash_id : 0u, id, wparam, lparam);
+        }
+    }
+
     void StartWatch()
     {
+        frame_message_lines = 0;
+        for (const auto message : {GW::UI::UIMessage::kMouseClick, GW::UI::UIMessage::kMouseCoordsClick, GW::UI::UIMessage::kMouseUp, GW::UI::UIMessage::kMouseClick2, GW::UI::UIMessage::kMouseAction}) {
+            GW::UI::RegisterFrameUIMessageCallback(&watch_entry, message, OnWatchedFrameMessage, 0x8000);
+        }
         watched.clear();
         message_counts.clear();
         for (uint32_t id = 1; id < 4096; id++) {
@@ -187,6 +223,7 @@ namespace {
     void StopWatch()
     {
         GW::UI::RemoveUIMessageCallback(&watch_entry);
+        GW::UI::RemoveFrameUIMessageCallback(&watch_entry);
         watching = false;
         Log::Log("probe: stopped watching");
     }
@@ -249,6 +286,47 @@ namespace {
         Log::Log("probe: %zu upgrades in the bags", found);
     }
 
+    // /probe apply <upgrade item id> <slot hash> [mode]: the game's own double-click, then a click on one of the slots of its inventory window
+    uint32_t pending_item_id = 0;
+    uint32_t pending_slot_hash = 0;
+    uint32_t pending_mode = 0;
+    ULONGLONG pending_due = 0;
+
+    GW::UI::Frame* FindVisible(uint32_t hash, const GW::UI::Frame* inside);
+
+    void FinishApply()
+    {
+        const auto window = FindVisible(2874675009u, nullptr);
+        const auto slot = window ? FindVisible(pending_slot_hash, window) : nullptr;
+        if (!slot) {
+            Log::Log("probe: no slot with hash %u in the inventory window", pending_slot_hash);
+            return;
+        }
+        Log::Log("probe: clicking slot frame %u (child %u) in mode %u", slot->frame_id, slot->child_offset_id, pending_mode);
+        if (pending_mode == 0) {
+            GW::UI::ButtonClick(slot);
+        }
+        else if (pending_mode == 2) {
+            // what the game itself sends the slot when an item is held and the mouse goes up over it: where, what is held (0xB = an item), and which
+            struct {
+                float x;
+                float y;
+                uint32_t kind;
+                uint32_t item_id;
+            } packet{22.f, 28.f, 0xB, pending_item_id};
+            GW::UI::SendFrameUIMessage(slot, GW::UI::UIMessage::kMouseUp, &packet);
+        }
+        else {
+            GW::UI::UIPacket::kMouseAction packet{slot->frame_id, slot->child_offset_id, GW::UI::UIPacket::ActionState::MouseDown, nullptr, nullptr};
+            GW::UI::SendFrameUIMessage(slot, GW::UI::UIMessage::kMouseClick2, &packet);
+            packet.current_state = GW::UI::UIPacket::ActionState::MouseUp;
+            GW::UI::SendFrameUIMessage(slot, GW::UI::UIMessage::kMouseClick2, &packet);
+            packet.current_state = GW::UI::UIPacket::ActionState::MouseClick;
+            GW::UI::SendFrameUIMessage(slot, GW::UI::UIMessage::kMouseClick2, &packet);
+        }
+        Log::Log("probe: clicked");
+    }
+
     // ---- an experiment for the inventory window ----
     // The window's frame and the frame of the character model in it have hashes that stay the same; their ids do not.
     constexpr uint32_t INVENTORY_HASH = 2874675009u;
@@ -256,7 +334,7 @@ namespace {
     bool cover = false;
     bool central = false; // a hole for the figure only, between the two columns of slots
 
-    GW::UI::Frame* FindVisible(const uint32_t hash, const GW::UI::Frame* inside = nullptr)
+    GW::UI::Frame* FindVisible(const uint32_t hash, const GW::UI::Frame* inside)
     {
         for (uint32_t id = 1; id < 4096; id++) {
             const auto frame = GW::UI::GetFrameById(id);
@@ -270,7 +348,7 @@ namespace {
     // Moves or resizes the model's frame to see whether the game follows
     void Nudge(const float dx, const float dy, const float dw, const float dh)
     {
-        const auto window = FindVisible(INVENTORY_HASH);
+        const auto window = FindVisible(INVENTORY_HASH, nullptr);
         const auto model = window ? FindVisible(MODEL_HASH, window) : nullptr;
         if (!model) {
             Log::Log("probe: the inventory is not open");
@@ -312,6 +390,15 @@ namespace {
             GW::UI::SendUIMessage(GW::UI::UIMessage::kSendUseItem, reinterpret_cast<void*>(static_cast<uintptr_t>(id)));
             Log::Log("probe: sent");
         }
+        else if (what == L"apply" && argc > 3) {
+            const auto id = static_cast<uint32_t>(std::wcstoul(argv[2], nullptr, 10));
+            pending_item_id = id;
+            pending_slot_hash = static_cast<uint32_t>(std::wcstoul(argv[3], nullptr, 10));
+            pending_mode = argc > 4 ? static_cast<uint32_t>(std::wcstoul(argv[4], nullptr, 10)) : 0;
+            Log::Log("probe: apply %u: use message, then the slot %u", id, pending_slot_hash);
+            GW::UI::SendUIMessage(GW::UI::UIMessage::kSendUseItem, reinterpret_cast<void*>(static_cast<uintptr_t>(id)));
+            pending_due = GetTickCount64() + 250;
+        }
         else if (what == L"cover") {
             cover = !cover;
             Log::Log("probe: cover %s", cover ? "on" : "off");
@@ -340,6 +427,10 @@ void FrameProbe::Init()
 
 void FrameProbe::Draw(IDirect3DDevice9*)
 {
+    if (pending_due && GetTickCount64() >= pending_due) {
+        pending_due = 0;
+        GW::GameThread::Enqueue([] { FinishApply(); });
+    }
     if (watching && GetTickCount64() - last_scan > 100) {
         last_scan = GetTickCount64();
         Scan();
@@ -347,7 +438,7 @@ void FrameProbe::Draw(IDirect3DDevice9*)
     if (!cover) {
         return;
     }
-    const auto window = FindVisible(INVENTORY_HASH);
+    const auto window = FindVisible(INVENTORY_HASH, nullptr);
     const auto model = window ? FindVisible(MODEL_HASH, window) : nullptr;
     if (!window || !model) {
         return;

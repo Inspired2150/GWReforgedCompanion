@@ -43,6 +43,8 @@ namespace {
     std::atomic<uint32_t> inventory_agent = 0;
     std::atomic<ULONGLONG> suspended_until = 0; // while it is later than now, the window leaves the screen to the game's own
     std::atomic<ULONGLONG> suspended_since = 0;
+    std::atomic<ULONGLONG> upgrade_busy_until = 0; // the game is asking about an upgrade: leave its windows alone
+    std::atomic<uint32_t> upgrade_pending = 0; // an upgrade the player has picked up, waiting to be given to a piece
     std::atomic<int> window_rect[4] = {0, 0, 0, 0}; // where the window is on the screen, for the game thread
     int selected_bag = 0;
 
@@ -337,7 +339,7 @@ namespace {
                 hovered_drop = spot;
                 draw_list->AddRect(min, max, GOLD, 0.f, 0, 2.f);
             }
-            if (result.clicked && item && spot.kind != Spot::None && !drag.active) {
+            if (result.clicked && item && spot.kind != Spot::None && !drag.active && !upgrade_pending.load()) {
                 drag = {true, false, item->item_id, ImGui::GetMousePos(), spot};
             }
             if (item && !drag.active) {
@@ -414,17 +416,9 @@ namespace {
                     GW::Items::UseItem(item);
                     break;
                 case ItemType::Rune_Mod:
-                    // The game's own call for using an upgrade crashes it from here (the log of that is how it was found), so the
-                    // game's bags do it: this window steps aside, and they are shown, where a double click is the game's own.
                     if (options.try_upgrades) {
-                        Log::Log("inventory window: upgrade %u: window steps aside for the game's bags", item->item_id);
-                        suspended_since.store(GetTickCount64());
-                        suspended_until.store(GetTickCount64() + 60000);
-                        // the game's own key for its bags: showing the window by its id did nothing
-                        const auto bags_now = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);
-                        if (!bags_now || !bags_now->visible()) {
-                            GW::UI::Keypress(GW::UI::ControlAction_ToggleAllBags);
-                        }
+                        // the game asks for the piece to upgrade: it is picked here, among the slots of this window
+                        upgrade_pending.store(item->item_id);
                     }
                     else {
                         Toast("Use upgrades from the game's own bags (B).");
@@ -509,6 +503,51 @@ namespace {
             else {
                 Log::Log("inventory window: no game button with hash %u", hash);
             }
+        });
+    }
+
+    // Slots of the game's inventory window, by the hashes of their frames; the same for the player and for heroes
+    constexpr uint32_t ARMOUR_SLOT_HASH[5] = {909677054u, 264345319u, 4218247576u, 1499215508u, 1350418320u}; // head, chest, hands, legs, feet
+    constexpr uint32_t WEAPON_SLOT_HASH = 2636735823u;
+    constexpr uint32_t OFFHAND_SLOT_HASH = 754574595u;
+
+    void Later(ULONGLONG milliseconds, std::function<void()> action);
+
+    // The game's own way of giving an upgrade to a piece, as it was seen in its log: it is told the upgrade is used, which holds it
+    // on the cursor, and the slot of the piece is then told the mouse went up over it with that upgrade held. The game then asks
+    // "Your <upgrade> will be applied to <piece>. Would you like to perform this upgrade?" in its own window, where the answer is given.
+    void GiveUpgradeTo(const uint32_t upgrade_id, const uint32_t slot_hash)
+    {
+        GW::GameThread::Enqueue([upgrade_id, slot_hash] {
+            if (!GW::Items::GetItemById(upgrade_id)) {
+                return;
+            }
+            Log::Log("inventory window: giving upgrade %u to the slot %u", upgrade_id, slot_hash);
+            upgrade_busy_until.store(GetTickCount64() + 8000);
+            GW::UI::SendUIMessage(GW::UI::UIMessage::kSendUseItem, reinterpret_cast<void*>(static_cast<uintptr_t>(upgrade_id)));
+            Log::Log("inventory window: the game has been told the upgrade is used");
+            Later(250, [upgrade_id, slot_hash] {
+                GW::GameThread::Enqueue([upgrade_id, slot_hash] {
+                    Log::Log("inventory window: finding the slot");
+                    const auto window = FindByHash(WINDOW_HASH);
+                    const auto slot = window ? FindByHash(slot_hash, window) : nullptr;
+                    if (!slot) {
+                        Log::Log("inventory window: no slot of the game's with hash %u", slot_hash);
+                        return;
+                    }
+                    // the game reads more than the four words seen in its log: the rest is zero, not whatever the stack held
+                    struct {
+                        float x;
+                        float y;
+                        uint32_t kind;
+                        uint32_t item_id;
+                        uint32_t rest[28];
+                    } packet{22.f, 28.f, 0xB, upgrade_id, {}};
+                    Log::Log("inventory window: telling slot frame %u the mouse went up with the upgrade held", slot->frame_id);
+                    GW::UI::SendFrameUIMessage(slot, GW::UI::UIMessage::kMouseUp, &packet);
+                    Log::Log("inventory window: told");
+                });
+            });
         });
     }
 
@@ -1117,7 +1156,7 @@ void InventoryWindow::Update(float)
         if (const auto handle = GW::MemoryMgr::GetGWWindowHandle()) {
             ScreenToClient(handle, &cursor);
         }
-        if (cursor.x >= window_rect[0].load() && cursor.x < window_rect[2].load() && cursor.y >= window_rect[1].load() && cursor.y < window_rect[3].load()) {
+        if (GetTickCount64() >= upgrade_busy_until.load() && cursor.x >= window_rect[0].load() && cursor.x < window_rect[2].load() && cursor.y >= window_rect[1].load() && cursor.y < window_rect[3].load()) {
             for (uint32_t id = 1; id < 4096; id++) {
                 const auto frame = GW::UI::GetFrameById(id);
                 if (!frame || !frame->IsVisible() || frame->template_type != 2 || frame->child_offset_id != 0xFFFFFFFFu) {
@@ -1427,8 +1466,14 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         const char* ghost; // the faint shape shown while the place is empty
     };
     constexpr Piece armour[5] = {{"Head", GW::Constants::ItemType::Headpiece, "ghost_head.png"}, {"Chest", GW::Constants::ItemType::Chestpiece, "ghost_chest.png"}, {"Hands", GW::Constants::ItemType::Gloves, "ghost_hands.png"}, {"Legs", GW::Constants::ItemType::Leggings, "ghost_legs.png"}, {"Feet", GW::Constants::ItemType::Boots, "ghost_feet.png"}};
+    const auto waiting_upgrade = upgrade_pending.load();
     for (int i = 0; i < 5; i++) {
-        Slot(draw_list, view, 4.f, 8.f + static_cast<float>(i) * 64.f, 46.f, FirstOfType(equipped, armour[i].type), false, armour[i].label, Spot{Spot::Equipment, i, 0}, nullptr, armour[i].ghost);
+        const auto worn = FirstOfType(equipped, armour[i].type);
+        const auto piece = Slot(draw_list, view, 4.f, 8.f + static_cast<float>(i) * 64.f, 46.f, worn, waiting_upgrade && worn, armour[i].label, Spot{Spot::Equipment, i, 0}, nullptr, armour[i].ghost);
+        if (waiting_upgrade && worn && piece.clicked) {
+            GiveUpgradeTo(waiting_upgrade, ARMOUR_SLOT_HASH[i]);
+            upgrade_pending.store(0);
+        }
     }
     constexpr Piece costume[2] = {{"Costume", GW::Constants::ItemType::Costume, "ghost_costume_body.png"}, {"Mask", GW::Constants::ItemType::Costume_Headpiece, "ghost_costume_head.png"}};
     // heroes cannot wear costumes
@@ -1458,11 +1503,21 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         const float dx = 4.f + static_cast<float>(set) * 57.f;
         const float off_x = is_hero ? dx + 57.f : dx;
         const float off_y = is_hero ? 368.f : 418.f;
-        const auto weapon = Slot(draw_list, view, dx, 368.f, 46.f, set_weapon(set), active, weapon_labels[set], Spot{Spot::WeaponSet, set, 0}, nullptr, "ghost_weapon.png");
+        const auto weapon = Slot(draw_list, view, dx, 368.f, 46.f, set_weapon(set), active || (waiting_upgrade && set_weapon(set)), weapon_labels[set], Spot{Spot::WeaponSet, set, 0}, nullptr, "ghost_weapon.png");
         const auto held = set_weapon(set);
         const auto offhand_item = set_offhand(set);
         const bool offhand_unused = held && offhand_item && IsTwoHanded(held);
-        const auto offhand = Slot(draw_list, view, off_x, off_y, 46.f, offhand_item, active, offhand_labels[set], Spot{Spot::WeaponSet, set, 1}, offhand_unused ? "Not in use: a two-handed weapon takes both hands." : nullptr, "ghost_shield.png");
+        const auto offhand = Slot(draw_list, view, off_x, off_y, 46.f, offhand_item, active || (waiting_upgrade && offhand_item), offhand_labels[set], Spot{Spot::WeaponSet, set, 1}, offhand_unused ? "Not in use: a two-handed weapon takes both hands." : nullptr, "ghost_shield.png");
+        // the game's own window shows the weapons in hand, so those are the ones an upgrade can be given to from here
+        if (waiting_upgrade && ((weapon.clicked && set_weapon(set)) || (offhand.clicked && offhand_item))) {
+            if (is_hero || active) {
+                GiveUpgradeTo(waiting_upgrade, weapon.clicked ? WEAPON_SLOT_HASH : OFFHAND_SLOT_HASH);
+                upgrade_pending.store(0);
+            }
+            else {
+                Toast("Make that weapon set the one in hand first.");
+            }
+        }
         if (offhand_unused) {
             // dimmed, with the no-entry sign over it
             const auto min_corner = view.At(off_x, off_y);
@@ -1480,6 +1535,37 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         // a click on an empty place takes the set in hand; on an item it waits to see whether the item is being dragged
         if (!is_hero && !active && ((weapon.clicked && !inventory->weapon_sets[set].weapon) || (offhand.clicked && !inventory->weapon_sets[set].offhand))) {
             ActivateWeaponSet(set);
+        }
+    }
+
+    // an upgrade is waiting for a piece: say so, with a way out
+    if (waiting_upgrade) {
+        const auto upgrade = GW::Items::GetItemById(waiting_upgrade);
+        if (!upgrade) {
+            upgrade_pending.store(0);
+        }
+        else {
+            const auto size = 14.f * u * Fonts::HudScale();
+            const auto& upgrade_name = Decoded(upgrade->complete_name_enc);
+            const std::string text = "Click the piece to give " + (upgrade_name.empty() ? std::string("the upgrade") : upgrade_name) + " to";
+            const auto text_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str()).x;
+            const auto cancel_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, "Cancel").x + 16.f * u;
+            const auto pad = 10.f * u;
+            const auto total = text_width + pad * 3.f + cancel_width;
+            const ImVec2 box_min{std::round((min.x + max.x) / 2.f - total / 2.f), std::round(max.y - 92.f * u)};
+            const ImVec2 box_max{std::round((min.x + max.x) / 2.f + total / 2.f), std::round(max.y - 92.f * u + size + pad * 1.4f)};
+            draw_list->AddRectFilled(box_min, box_max, IM_COL32(30, 28, 22, 248));
+            draw_list->AddRect(box_min, box_max, GOLD);
+            draw_list->AddText(font, size, {box_min.x + pad, box_min.y + pad * 0.7f}, CREAM, text.c_str());
+            const ImVec2 cancel_min{box_max.x - cancel_width - pad * 0.5f, box_min.y + pad * 0.35f};
+            const ImVec2 cancel_max{box_max.x - pad * 0.5f, box_max.y - pad * 0.35f};
+            const bool over_cancel = Over(cancel_min, cancel_max);
+            draw_list->AddRectFilled(cancel_min, cancel_max, over_cancel ? IM_COL32(86, 72, 46, 255) : IM_COL32(54, 46, 32, 255));
+            draw_list->AddRect(cancel_min, cancel_max, IM_COL32(236, 208, 140, 200));
+            draw_list->AddText(font, size, {cancel_min.x + 8.f * u, cancel_min.y + (cancel_max.y - cancel_min.y - size) / 2.f}, CREAM, "Cancel");
+            if (over_cancel && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                upgrade_pending.store(0);
+            }
         }
     }
 
@@ -1790,7 +1876,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                     }
                     auto line = info.substr(from, to - from);
                     from = to + 1;
-                    if (line.find_first_not_of(" 	") == std::string::npos) {
+                    if (line.find_first_not_of(" \t\r\n") == std::string::npos) {
                         continue;
                     }
                     // what is not about how it fights: its price, who it was made for, what it is made of
@@ -1890,7 +1976,7 @@ void InventoryWindow::DrawPage()
     BeginCard("Inventory window", ICON_FA_BOX_OPEN);
     Toggle("Replace the game's inventory window", &options.visible, "Draws a window of its own over the game's, in the manner of Guild Wars 2's Hero window. The game's window stays open underneath, which is where the character is drawn.");
     Toggle("Keep the title bar draggable", &options.drag_band, "Leaves the strip where the game's title bar is to the game, so that dragging it moves the window.");
-    Toggle("Double-click an upgrade: hand over to the game's bags", &options.try_upgrades, "Applying an upgrade is the game's own, and its call crashes it from here. So this window steps aside for a minute and the game's bags are shown, where you double-click the upgrade as usual. Closing and reopening the inventory brings this window back sooner.");
+    Toggle("Double-click an upgrade: choose the piece in this window", &options.try_upgrades, "Double-click a rune, insignia or inscription in the bags, then click the armour piece or weapon to give it to. The game then asks you to confirm in its own window, as it does when you do this in the game's bags.");
     Toggle("Keep the game's Bags window closed", &options.hide_bags, "The game opens its bags in a window of their own (B), which would show around this one. Closing it while this window is up leaves the bags in the grid here; it comes back afterwards if it was open.");
     {
         const auto bags = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);
