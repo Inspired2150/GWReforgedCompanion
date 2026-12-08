@@ -1266,6 +1266,20 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     const auto player_inventory = GW::Items::GetInventory();
 
     // ---- the bags ----
+    // the darker well the slots sit in, as in the Hero window's list: a flat dark plate with a fine edge
+    {
+        const auto well_min = view.At(-300.f, -22.f);
+        const auto well_max = view.At(-40.f, 690.f);
+        if (const auto well = Art("well.png")) {
+            draw_list->AddImage(well, well_min, well_max, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 235));
+        }
+        else {
+            draw_list->AddRectFilled(well_min, well_max, IM_COL32(39, 39, 39, 235));
+        }
+        draw_list->AddRect(well_min, well_max, IM_COL32(0, 0, 0, 230));
+        draw_list->AddLine({well_min.x + 1.f, well_min.y + 1.f}, {well_max.x - 1.f, well_min.y + 1.f}, IM_COL32(255, 245, 225, 22));
+        draw_list->AddLine({well_min.x + 1.f, well_min.y + 1.f}, {well_min.x + 1.f, well_max.y - 1.f}, IM_COL32(255, 245, 225, 14));
+    }
     SectionTitle(draw_list, view, -290.f, -12.f, "Bags");
     // one grid for the pack, the belt pouch and the two bags, as if they were a single bag
     {
