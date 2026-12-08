@@ -1,46 +1,56 @@
 # GW Companion
 
-A companion overlay for **Guild Wars 1**: clean, Guild Wars 2 flavoured interface pieces that sit on top of the game.
-It is a standalone project. It has its own launcher, its own settings and its own copy of the game library, and it
-runs on its own or side by side with GWToolbox++ (see [NOTICE.md](NOTICE.md) for credits; GW Companion is not a fork).
+GW Companion is an overlay for Guild Wars 1 that gives the game's interface a Guild Wars 2 look. The health bars,
+action bar, minimap, inventory and a few other pieces are replaced with cleaner versions drawn on top of the game, and
+a handful of things the game never had are added along the way, like a proper vault window and a damage meter.
 
-## What is in it
+It runs on its own, with its own launcher and settings, and it happily sits next to GWToolbox++ if you use that too.
+It started from a copy of GWToolbox++'s code but is a separate project now (credits are in [NOTICE.md](NOTICE.md)).
 
-- **Unit Frames**: party, heroes, henchmen and pets in separate, draggable groups, with portraits and a choice of
-  classic or Guild Wars 2 style health bars. Effects sit in three rows as in Guild Wars 2: temporary buffs, lasting
-  buffs, then conditions and hexes.
-- **Experience Bar** with skill points earned.
-- **Action Bar**: the Guild Wars 2 bottom bar, with a health globe, your skills split to either side, energy and effects.
-- **Pet Bar**: for your own pet, above the left half of the action bar: fight, guard and avoid combat buttons, its health,
-  and the Guild Wars 2 pet portrait that looks most like it.
-- **Quest Tracker**: your active quest, the closest story quest with what is left to do on it, and the other quests on
-  the map, laid out like Guild Wars 2's.
-- **Damage Meter**: bars per player in the style of the minimap and target frame, with per-second, percentage and
-  compact number options, a breakdown per skill and target, and sizes you can tune.
-- **Loot Beams**: pillars of light over drops worth picking up, coloured by quality, with a price filter for valuables.
-- **Fast Travel**: hold a key for a wheel of your cities and let go to travel there.
-- **Target Frame**: your target's name, level and health, with the conditions, hexes and enchantments on them. The outline
-  of each effect runs out as the effect does.
-- **Navigation**: place a marker (or follow your active quest) and a line leads you there on the minimap, the mission
-  map, the world map and on the ground in front of you, through other zones when it has to. For a destination on
-  another continent it leads to the boat.
-- **Minimap** and **Mission Map** overlays with the walkable terrain, markers, and your own pins. The minimap can paint
-  that terrain with the zone's own ground textures, read from your Gw.dat.
-- **Inventory** (I), **Bags** (B) and **Vault**: your own windows in place of the game's, drawn like Guild Wars 2's. The
-  inventory shows the character or hero you pick, with their equipment, attributes and gear details, and you can apply a
-  rune, insignia, inscription or staff wrapping to the character's or a hero's gear from the window. The bag window has
-  a search box, a sort, your gold at the bottom, and the equipment pack as its own category. The vault is one resizable window for all
-  your storage panes, with search, drag and drop between it and your bags, deposit and withdraw gold, materials you can
-  drag out of, and a sort that groups by kind.
-- **Items**: a right-click menu on any item (deposit or withdraw it and everything like it, open its wiki page, destroy
-  it, identify or salvage everything of a quality from a kit), and tooltip extras: salvage materials, trader prices for
-  runes, insignias, dyes and materials, and the quest a quest item belongs to, inside square-cornered tooltips.
-- **World map**: quest exclamation points you can hover and right-click (make a quest active), and routes across zones.
-- **World Completion**: in the top left corner of the world map, as in Guild Wars 2: your progress overall and on the
-  continent shown, from what the game reports (missions, unlocked cities and outposts, vanquishes, elite skills, mission
-  bonus objectives). The rest of the interface steps aside while the map is open.
+## What you get
 
-Everything is configured from the GW Companion window (its own floating button, or the launcher).
+**Your party and the fight**
+- Party, hero, henchman and pet frames, in groups you can drag around. Health bars come in the classic style or the
+  Guild Wars 2 one, and effects are laid out the way Guild Wars 2 does it: short buffs, long buffs, then conditions
+  and hexes.
+- A bottom action bar with a health globe, your skills split to either side and your energy shown as gems. If you
+  have a pet, its bar sits above it with fight, guard and avoid combat buttons.
+- A target frame with name, level and health, and the conditions, hexes and enchantments on your target. Each
+  effect's outline runs down as the effect runs out.
+- An experience bar, with the skill points you have earned.
+- A damage meter with a bar per player and a breakdown by skill and target. It keeps counting across zones until you
+  reset it yourself.
+- Loot beams: a pillar of light over drops worth picking up, coloured by quality. You can also set a price above which
+  a drop counts as valuable.
+
+**Maps and getting around**
+- A minimap and a mission map overlay that show the ground you can actually walk on. The minimap can paint it with the
+  zone's own ground textures, read from your Gw.dat.
+- Exits and dungeon entrances are marked, and pointing at one tells you where it leads. Shrines, chests, merchants,
+  collectors, storage, rune vendors and the like get their own icons, enemies show up as skulls, and fallen heroes
+  are marked so you can find them.
+- Navigation: set a marker, or follow your active quest, and a line leads you there on the minimap, the mission map,
+  the world map and on the ground in front of you. It goes through other zones when it has to, and to the boat if the
+  place is on another continent.
+- Fast travel: hold a key to open a wheel of your cities and let go to travel there.
+- On the world map you can hover and right-click quest markers to make a quest active, and the top left corner shows
+  how much of the world you have completed (missions, cities and outposts, vanquishes, elite skills, bonus
+  objectives), taken from what the game reports.
+- A quest tracker that shows your active quest, the closest story quest with what is left on it, and the other quests
+  in the zone.
+
+**Inventory, bags and vault**
+- The Inventory (I) shows the character or hero you pick, with their gear, attributes and weapon details. You can put
+  a rune, insignia, inscription or staff wrapping onto a character's or hero's gear from the window.
+- The Bags window (B) has a search box, a sort, your gold at the bottom, and your equipment pack as a section of its
+  own.
+- The vault is one resizable window for all your storage panes. You can search it, drag items between it and your bags,
+  deposit and withdraw gold, drag materials out, and sort everything by kind.
+- A right-click menu on any item: deposit or withdraw it and everything like it, open its wiki page, destroy it, or
+  identify or salvage everything of a quality with a kit. Tooltips also show salvage materials, trader prices for
+  runes, insignias, dyes and materials, and which quest a quest item belongs to.
+
+Everything is set up from the GW Companion window, which has its own floating button, or from the launcher.
 
 ## Screenshots
 
