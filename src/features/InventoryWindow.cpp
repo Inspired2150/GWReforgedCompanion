@@ -1619,16 +1619,16 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         }
 
         // the places an item has for upgrades, filled or empty: nothing about what could go in them
-        const auto upgrade_rows = [&](const GW::Item* item, float& row_line_y, const float right_edge, const bool weapon) {
+        const auto upgrade_rows = [&](const GW::Item* item, float& row_line_y, const float right_edge, const bool weapon, const bool rune_overlaps = false) {
             const auto upgrades = UpgradesOf(item);
             const auto size = 12.f * u * Fonts::HudScale();
-            const auto row = [&](const bool has_slot, const std::string& what, const char* kind, const char* missing) {
+            const auto row = [&](const bool has_slot, const std::string& what, const char* kind, const char* missing, const bool overlaps = false) {
                 if (!has_slot) {
                     return;
                 }
                 const auto at = view.At(260.f, row_line_y);
                 const auto text = what.empty() ? std::string(missing) : std::format("{}: {}", kind, what);
-                const auto colour = what.empty() ? IM_COL32(104, 100, 92, 255) : MUTED;
+                const auto colour = what.empty() ? IM_COL32(104, 100, 92, 255) : (overlaps ? IM_COL32(255, 160, 60, 255) : MUTED);
                 draw_list->AddText(font, size, {at.x + 1.f, at.y + 1.f}, IM_COL32(0, 0, 0, 180), text.c_str(), nullptr, right_edge - at.x);
                 draw_list->AddText(font, size, at, colour, text.c_str(), nullptr, right_edge - at.x);
                 row_line_y += 15.f * Fonts::HudScale();
@@ -1652,7 +1652,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             }
             else {
                 row(upgrades.insignia_slot, upgrades.insignia, "Insignia", "No insignia");
-                row(upgrades.rune_slot, upgrades.rune, "Rune", "No rune");
+                row(upgrades.rune_slot, upgrades.rune, "Rune", "No rune", rune_overlaps);
             }
         };
 
@@ -1712,6 +1712,31 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             const auto left = view.At(252.f, 0.f).x;
             const auto right = view.At(WINDOW_RIGHT - 22.f, 0.f).x;
             draw_list->PushClipRect({left, view.At(0.f, armour_y + 28.f).y}, {right + 8.f * u, view.At(0.f, WINDOW_BOTTOM - 4.f).y}, true);
+            // runes whose effect does not stack: what each worn piece gives of it, so that a second one of the same shows
+            const auto non_stacking_keys = [&](const GW::Item* piece_item) {
+                std::vector<std::string> keys;
+                for (const auto& line : LinesOf(piece_item)) {
+                    if (line.find("Non-stacking") == std::string::npos) {
+                        continue;
+                    }
+                    auto key = line.substr(0, line.find_first_of("+-"));
+                    while (!key.empty() && key.back() == ' ') {
+                        key.pop_back();
+                    }
+                    if (!key.empty() && std::ranges::find(keys, key) == keys.end()) {
+                        keys.push_back(key);
+                    }
+                }
+                return keys;
+            };
+            std::map<std::string, int> non_stacking_count;
+            for (const auto& piece : armour) {
+                if (const auto item = FirstOfType(equipped, piece.type)) {
+                    for (const auto& key : non_stacking_keys(item)) {
+                        non_stacking_count[key]++;
+                    }
+                }
+            }
             for (const auto& piece : armour) {
                 const auto item = FirstOfType(equipped, piece.type);
                 if (!item) {
@@ -1730,7 +1755,11 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                 Shadow(draw_list, font, 13.f * u, view.At(252.f, armour_line_y), ItemTools::RarityColor(item), piece_name.c_str());
                 armour_line_y += 17.f * Fonts::HudScale();
                 // only what is fitted to the piece: its insignia and its rune, or that there is none
-                upgrade_rows(item, armour_line_y, right, false);
+                bool overlaps = false;
+                for (const auto& key : non_stacking_keys(item)) {
+                    overlaps = overlaps || non_stacking_count[key] > 1;
+                }
+                upgrade_rows(item, armour_line_y, right, false, overlaps);
                 armour_line_y += 1.f;
             }
             draw_list->PopClipRect();
