@@ -919,13 +919,13 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
 
     // the mouse is ours everywhere on the window except the hole, and the strip where the game's title bar is, which
     // stays the game's so that the window can still be dragged
-    const ImVec2 band_min{game_min.x, game_min.y};
-    const ImVec2 band_max{game_max.x, game_min.y + 35.f * u};
     const auto mouse = ImGui::GetMousePos();
     const bool in_window = mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y;
     const bool in_hole = mouse.x >= hole_min.x && mouse.x < hole_max.x && mouse.y >= hole_min.y && mouse.y < hole_max.y;
-    const bool in_band = options.drag_band && mouse.x >= band_min.x && mouse.x < band_max.x && mouse.y >= band_min.y && mouse.y < band_max.y;
-    if (in_window && !in_hole && !in_band) {
+    // (the game's own title bar is not left to the game any more: part of it was a dead strip that let clicks through to the
+    // world; the whole top of the window is dragged by us instead, below)
+    const bool in_band = false;
+    if (in_window && !in_hole) {
         ImGui::SetNextFrameWantCaptureMouse(true);
     }
 
