@@ -659,13 +659,15 @@ namespace {
         return lines;
     }
 
-    // The names of the upgrades on a piece, cut out of its full name: the game marks them in it (0xA30 an insignia alone, 0xA33 a rune
-    // alone, 0xA31 both), each as text between a lead character and the next 0x1. The pieces can be upgraded unless the bits say not.
+    // The upgrades on an item, read from its name as the player sees it: what stands before the item's own name is its insignia
+    // (or a weapon's prefix), what follows is its rune (or a weapon's suffix). Cutting the pieces out of the encoded name breaks
+    // on names that carry an attribute, so the decoded names are compared. Whether there is a place for them comes from the item.
     struct Upgrades {
+        bool known = false; // the names have been decoded
         bool insignia_slot = false;
         bool rune_slot = false;
-        std::wstring insignia;
-        std::wstring rune;
+        std::string insignia;
+        std::string rune;
     };
 
     Upgrades UpgradesOf(const GW::Item* item)
@@ -673,41 +675,29 @@ namespace {
         Upgrades result;
         result.insignia_slot = ((item->interaction >> 14) & 1) == 0;
         result.rune_slot = ((item->interaction >> 15) & 1) == 0;
-        const std::wstring name = item->complete_name_enc ? item->complete_name_enc : L"";
-        const auto between = [&](const size_t from, const wchar_t lead) -> std::wstring {
-            const auto start = name.find(lead, from);
-            if (start == std::wstring::npos) {
-                return {};
+        const auto& full = Decoded(item->complete_name_enc);
+        const auto& base = Decoded(item->name_enc);
+        if (full.empty() || base.empty()) {
+            return result;
+        }
+        result.known = true;
+        const auto at = full.find(base);
+        if (at == std::string::npos) {
+            return result;
+        }
+        const auto trimmed = [](std::string text) {
+            while (!text.empty() && text.front() == ' ') {
+                text.erase(text.begin());
             }
-            const auto end = name.find(static_cast<wchar_t>(0x1), start);
-            return name.substr(start + 1, end == std::wstring::npos ? std::wstring::npos : end - start - 1);
+            while (!text.empty() && text.back() == ' ') {
+                text.pop_back();
+            }
+            return text;
         };
-        if (name.empty()) {
-            return result;
-        }
-        static int logged = 0;
-        if (logged < 12) {
-            logged++;
-            std::string codes;
-            for (const auto c : name) {
-                codes += std::format("{:X} ", static_cast<unsigned>(c));
-            }
-            Log::Log("inventory window: name of item %u as codes: %s", item->item_id, codes.c_str());
-        }
-        // the marker is somewhere in the name, not necessarily at its start
-        const auto marker = name.find_first_of(std::wstring{static_cast<wchar_t>(0xA30), static_cast<wchar_t>(0xA31), static_cast<wchar_t>(0xA33)});
-        if (marker == std::wstring::npos) {
-            return result;
-        }
-        if (name[marker] == 0xA31) {
-            result.insignia = between(marker, static_cast<wchar_t>(0x10B));
-            result.rune = between(marker, static_cast<wchar_t>(0x10C));
-        }
-        else if (name[marker] == 0xA30) {
-            result.insignia = between(marker, static_cast<wchar_t>(0x10B));
-        }
-        else {
-            result.rune = between(marker, static_cast<wchar_t>(0x10B));
+        result.insignia = trimmed(full.substr(0, at));
+        result.rune = trimmed(full.substr(at + base.size()));
+        if (result.rune.rfind("of ", 0) == 0) {
+            result.rune.erase(0, 3);
         }
         return result;
     }
@@ -1581,6 +1571,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         // the profession's attributes and their ranks, as the game keeps them
         band(124.f, "Attributes");
         float row_y = 160.f;
+        std::vector<std::string> shown_attributes;
         if (const auto world = GW::GetWorldContext()) {
             for (const auto& entry : world->attributes) {
                 if (entry.agent_id != agent_id) {
@@ -1596,6 +1587,13 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                         continue;
                     }
                     const auto& attribute_name = AttributeName(info->name_id);
+                    // an attribute can be on the list twice, under two ids: once is enough
+                    if (!attribute_name.empty()) {
+                        if (std::ranges::find(shown_attributes, attribute_name) != shown_attributes.end()) {
+                            continue;
+                        }
+                        shown_attributes.push_back(attribute_name);
+                    }
                     Shadow(draw_list, font, 13.f * u, view.At(252.f, row_y), CREAM, attribute_name.empty() ? "..." : attribute_name.c_str());
                     // the rank, with what runes and the like add (green) or take away (red)
                     char rank[24];
@@ -1635,10 +1633,12 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                 draw_list->AddText(font, size, at, colour, text.c_str(), nullptr, right_edge - at.x);
                 row_line_y += 15.f * Fonts::HudScale();
             };
-            const auto decode = [](const std::wstring& encoded) { return encoded.empty() ? std::string() : Decoded(encoded.c_str()); };
+            if (!upgrades.known) {
+                return; // the names are still being decoded: say nothing rather than something wrong
+            }
             if (weapon) {
-                row(upgrades.insignia_slot, decode(upgrades.insignia), "Prefix", "No prefix");
-                row(upgrades.rune_slot, decode(upgrades.rune), "Suffix", "No suffix");
+                row(upgrades.insignia_slot, upgrades.insignia, "Prefix", "No prefix");
+                row(upgrades.rune_slot, upgrades.rune, "Suffix", "No suffix");
                 if (item->GetIsInscribable()) {
                     std::string inscription;
                     for (const auto& line : LinesOf(item)) {
@@ -1651,8 +1651,8 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                 }
             }
             else {
-                row(upgrades.insignia_slot, decode(upgrades.insignia), "Insignia", "No insignia");
-                row(upgrades.rune_slot, decode(upgrades.rune), "Rune", "No rune");
+                row(upgrades.insignia_slot, upgrades.insignia, "Insignia", "No insignia");
+                row(upgrades.rune_slot, upgrades.rune, "Rune", "No rune");
             }
         };
 
