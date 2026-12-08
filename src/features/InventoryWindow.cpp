@@ -659,6 +659,45 @@ namespace {
         return lines;
     }
 
+    // The names of the upgrades on a piece, cut out of its full name: the game marks them in it (0xA30 an insignia alone, 0xA33 a rune
+    // alone, 0xA31 both), each as text between a lead character and the next 0x1. The pieces can be upgraded unless the bits say not.
+    struct Upgrades {
+        bool insignia_slot = false;
+        bool rune_slot = false;
+        std::wstring insignia;
+        std::wstring rune;
+    };
+
+    Upgrades UpgradesOf(const GW::Item* item)
+    {
+        Upgrades result;
+        result.insignia_slot = ((item->interaction >> 14) & 1) == 0;
+        result.rune_slot = ((item->interaction >> 15) & 1) == 0;
+        const std::wstring name = item->complete_name_enc ? item->complete_name_enc : L"";
+        const auto between = [&](const size_t from, const wchar_t lead) -> std::wstring {
+            const auto start = name.find(lead, from);
+            if (start == std::wstring::npos) {
+                return {};
+            }
+            const auto end = name.find(static_cast<wchar_t>(0x1), start);
+            return name.substr(start + 1, end == std::wstring::npos ? std::wstring::npos : end - start - 1);
+        };
+        if (name.empty()) {
+            return result;
+        }
+        if (name[0] == 0xA31) {
+            result.insignia = between(0, static_cast<wchar_t>(0x10B));
+            result.rune = between(0, static_cast<wchar_t>(0x10C));
+        }
+        else if (name[0] == 0xA30) {
+            result.insignia = between(0, static_cast<wchar_t>(0x10B));
+        }
+        else if (name[0] == 0xA33) {
+            result.rune = between(0, static_cast<wchar_t>(0x10B));
+        }
+        return result;
+    }
+
     // The armour a worn piece gives, read from the text the game builds for its tooltip: "Armor: 60", or
     // "Armor: 3-60 (depends on level)" for the gear a hero starts with, which grows with their level, plus the "Armor +n" of
     // runes and insignias. What only counts against one kind of damage ("vs. Fire damage") is left out of the sum and noted in
@@ -1567,6 +1606,42 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             }
         }
 
+        // the places an item has for upgrades, filled or empty: nothing about what could go in them
+        const auto upgrade_rows = [&](const GW::Item* item, float& row_line_y, const float right_edge, const bool weapon) {
+            const auto upgrades = UpgradesOf(item);
+            const auto size = 12.f * u * Fonts::HudScale();
+            const auto row = [&](const bool has_slot, const std::string& what, const char* kind, const char* missing) {
+                if (!has_slot) {
+                    return;
+                }
+                const auto at = view.At(260.f, row_line_y);
+                const auto text = what.empty() ? std::string(missing) : std::format("{}: {}", kind, what);
+                const auto colour = what.empty() ? IM_COL32(104, 100, 92, 255) : MUTED;
+                draw_list->AddText(font, size, {at.x + 1.f, at.y + 1.f}, IM_COL32(0, 0, 0, 180), text.c_str(), nullptr, right_edge - at.x);
+                draw_list->AddText(font, size, at, colour, text.c_str(), nullptr, right_edge - at.x);
+                row_line_y += 15.f * Fonts::HudScale();
+            };
+            const auto decode = [](const std::wstring& encoded) { return encoded.empty() ? std::string() : Decoded(encoded.c_str()); };
+            if (weapon) {
+                row(upgrades.insignia_slot, decode(upgrades.insignia), "Prefix", "No prefix");
+                row(upgrades.rune_slot, decode(upgrades.rune), "Suffix", "No suffix");
+                if (item->GetIsInscribable()) {
+                    std::string inscription;
+                    for (const auto& line : LinesOf(item)) {
+                        if (line.rfind("Inscription:", 0) == 0) {
+                            inscription = line.substr(12);
+                            inscription.erase(0, inscription.find_first_not_of(' '));
+                        }
+                    }
+                    row(true, inscription, "Inscription", "No inscription");
+                }
+            }
+            else {
+                row(upgrades.insignia_slot, decode(upgrades.insignia), "Insignia", "No insignia");
+                row(upgrades.rune_slot, decode(upgrades.rune), "Rune", "No rune");
+            }
+        };
+
         // what is in the hands: the game's own description of each, which has the damage and what it asks for
         const float weapons_y = row_y + 10.f;
         float line_y = weapons_y + 32.f;
@@ -1609,6 +1684,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                     }
                     lines++;
                 }
+                upgrade_rows(held, line_y, right, true);
                 line_y += 4.f;
             }
             draw_list->PopClipRect();
@@ -1639,28 +1715,8 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                 }
                 Shadow(draw_list, font, 13.f * u, view.At(252.f, armour_line_y), ItemTools::RarityColor(item), piece_name.c_str());
                 armour_line_y += 17.f * Fonts::HudScale();
-                // what the runes and insignias do, on one line: what counts now, then (greyed) what does not
-                std::string active_text;
-                std::string inactive_text;
-                for (const auto& line : LinesOf(item)) {
-                    if (line.find_first_not_of(" 	") == std::string::npos || line.find("Armor:") != std::string::npos || (line.find("Armor +") != std::string::npos && line.find("(vs.") != std::string::npos)) {
-                        continue;
-                    }
-                    auto& text = ConditionHolds(line, context) ? active_text : inactive_text;
-                    text += text.empty() ? "" : ", ";
-                    text += line;
-                }
-                for (const auto& [text, colour] : {std::pair<const std::string&, ImU32>{active_text, MUTED}, std::pair<const std::string&, ImU32>{inactive_text, IM_COL32(104, 100, 92, 255)}}) {
-                    if (text.empty()) {
-                        continue;
-                    }
-                    const auto size = 12.f * u * Fonts::HudScale();
-                    const auto at = view.At(260.f, armour_line_y);
-                    const auto wrap = right - at.x;
-                    draw_list->AddText(font, size, {at.x + 1.f, at.y + 1.f}, IM_COL32(0, 0, 0, 180), text.c_str(), nullptr, wrap);
-                    draw_list->AddText(font, size, at, colour, text.c_str(), nullptr, wrap);
-                    armour_line_y += font->CalcTextSizeA(size, FLT_MAX, wrap, text.c_str()).y / u + 2.f;
-                }
+                // only what is fitted to the piece: its insignia and its rune, or that there is none
+                upgrade_rows(item, armour_line_y, right, false);
                 armour_line_y += 3.f;
             }
             draw_list->PopClipRect();
