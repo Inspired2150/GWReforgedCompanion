@@ -1425,9 +1425,10 @@ namespace {
         GW::UI::SendFrameUIMessage(frame, GW::UI::UIMessage::kMouseClick, packet);
     }
 
-    // The Vault Box's close button is the small button of its title bar: the click is sent to it, then to the frame that holds it, and
-    // only if the window is still there after that is the game's "close all windows" key used, which closes the inventory too (it is
-    // given back a moment later if it was open)
+    // The Vault Box's close button is the small button of its title bar. Messages sent to it are ignored, so it is pressed as the player
+    // would press it: the mouse is moved onto it, clicked, and put back. (Our window leaves the game's title strip to the game, so the
+    // click reaches it.) If the window is still there afterwards, the game's "close all windows" key is the last resort, which closes the
+    // inventory too; that is given back a moment later if it was open.
     void CloseVault()
     {
         const bool inventory_was_open = window_open.load();
@@ -1454,38 +1455,33 @@ namespace {
                     close = frame;
                 }
             }
-            uint32_t holder_id = 0;
             if (close) {
-                const auto holder = close->relation.GetParent();
-                holder_id = holder ? holder->frame_id : 0u;
-                Log::Log("bank window: clicking the close button, frame %u, held by %u", close->frame_id, holder_id);
-                SendClick(close);
+                const auto top_left = close->position.GetTopLeftOnScreen(close);
+                const auto bottom_right = close->position.GetBottomRightOnScreen(close);
+                POINT target{static_cast<LONG>((top_left.x + bottom_right.x) / 2.f), static_cast<LONG>((top_left.y + bottom_right.y) / 2.f)};
+                const auto handle = GW::MemoryMgr::GetGWWindowHandle();
+                ClientToScreen(handle, &target);
+                POINT before{};
+                GetCursorPos(&before);
+                Log::Log("bank window: pressing the close button with the mouse at %ld,%ld", target.x, target.y);
+                SetCursorPos(target.x, target.y);
+                Later(80, [] { mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0); });
+                Later(150, [] { mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0); });
+                Later(230, [before] { SetCursorPos(before.x, before.y); });
             }
             else {
                 Log::Log("bank window: no close button found");
             }
-            Later(200, [holder_id, inventory_was_open] {
-                GW::GameThread::Enqueue([holder_id, inventory_was_open] {
-                    const auto window = FindByHash(BANK_HASH);
-                    if (!window) {
+            Later(700, [inventory_was_open] {
+                GW::GameThread::Enqueue([inventory_was_open] {
+                    if (!FindByHash(BANK_HASH)) {
                         return;
                     }
-                    if (const auto holder = holder_id ? GW::UI::GetFrameById(holder_id) : nullptr; Shown(holder) && Within(holder, window)) {
-                        Log::Log("bank window: the button did not close it; clicking the frame that holds it");
-                        SendClick(holder);
+                    Log::Log("bank window: still open; closing all windows");
+                    GW::UI::Keypress(GW::UI::ControlAction_CloseAllPanels);
+                    if (inventory_was_open) {
+                        Later(250, [] { GW::GameThread::Enqueue([] { GW::UI::Keypress(GW::UI::ControlAction_ToggleInventoryWindow); }); });
                     }
-                    Later(400, [inventory_was_open] {
-                        GW::GameThread::Enqueue([inventory_was_open] {
-                            if (!FindByHash(BANK_HASH)) {
-                                return;
-                            }
-                            Log::Log("bank window: still open; closing all windows");
-                            GW::UI::Keypress(GW::UI::ControlAction_CloseAllPanels);
-                            if (inventory_was_open) {
-                                Later(250, [] { GW::GameThread::Enqueue([] { GW::UI::Keypress(GW::UI::ControlAction_ToggleInventoryWindow); }); });
-                            }
-                        });
-                    });
                 });
             });
         });
