@@ -167,7 +167,9 @@ void WorldMap::Build()
         const auto from = twin.find(entry.from_map);
         const auto to = twin.find(entry.to_map);
         const bool link = (from != twin.end() && from->second == entry.to_map) || (to != twin.end() && to->second == entry.from_map);
-        if (link) {
+        // The way out of the Vloxen Excavations names Vlox's Falls: its entrance is in the town itself, not in Arbor Bay around it
+        const bool stays_in_town = entry.from_map == static_cast<uint32_t>(GW::Constants::MapID::Vloxs_Falls) && entry.to_map == static_cast<uint32_t>(GW::Constants::MapID::Vloxen_Excavations_Level_1);
+        if (link || stays_in_town) {
             continue;
         }
         if (from != twin.end()) {
