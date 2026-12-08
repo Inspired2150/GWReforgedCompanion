@@ -1433,14 +1433,16 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         }
     }
 
+    // a notice, along the bottom of the window where it can be read in full
     if (GetTickCount64() < toast_until) {
-        const auto size = 12.f * u;
-        const auto at = view.At(4.f, 468.f);
-        const auto width = std::min(TextWidth(font, size, toast.c_str()), 226.f * u);
-        draw_list->AddRectFilled({at.x - 4.f, at.y - 2.f}, {at.x + width + 4.f, at.y + size + 4.f}, IM_COL32(60, 20, 16, 235));
-        draw_list->PushClipRect({at.x - 4.f, at.y - 2.f}, {at.x + 228.f * u, at.y + size + 6.f}, true);
-        draw_list->AddText(font, size * Fonts::HudScale(), at, IM_COL32(255, 196, 160, 255), toast.c_str());
-        draw_list->PopClipRect();
+        const auto size = 14.f * u * Fonts::HudScale();
+        const auto text_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, toast.c_str()).x;
+        const auto pad = 10.f * u;
+        const ImVec2 box_min{std::round((min.x + max.x) / 2.f - text_width / 2.f - pad), std::round(max.y - 46.f * u)};
+        const ImVec2 box_max{std::round((min.x + max.x) / 2.f + text_width / 2.f + pad), std::round(max.y - 46.f * u + size + 2.f * pad * 0.6f)};
+        draw_list->AddRectFilled(box_min, box_max, IM_COL32(52, 20, 14, 245));
+        draw_list->AddRect(box_min, box_max, IM_COL32(220, 130, 70, 255));
+        draw_list->AddText(font, size, {box_min.x + pad, box_min.y + pad * 0.6f}, IM_COL32(255, 214, 180, 255), toast.c_str());
     }
 
     // ---- gold, and the identify button, which is the game's own ----
