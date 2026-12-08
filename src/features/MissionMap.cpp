@@ -1287,6 +1287,8 @@ namespace {
             return;
         }
         const auto scale = GwUi::Scale() * ICON_SCALE;
+        // the bosses are drawn after everyone else, so that no other enemy's dot is over their skull
+        std::vector<ImVec2> bosses;
         for (const auto agent : *agents) {
             const auto living = agent ? agent->GetAsAgentLiving() : nullptr;
             if (!living || living->allegiance != GW::Constants::Allegiance::Enemy || !living->GetIsAlive()) {
@@ -1296,16 +1298,22 @@ namespace {
             if (!view.Contains(pos)) {
                 continue;
             }
-            const bool boss = living->GetHasBossGlow();
-            if (boss && MapIcons::Draw(draw_list, MapIcons::Icon::Boss, pos, 21.f * scale)) {
+            if (living->GetHasBossGlow()) {
+                bosses.push_back(pos);
                 continue;
             }
-            const auto radius = (boss ? 5.f : 3.5f) * scale;
+            const auto radius = 3.5f * scale;
             draw_list->AddCircleFilled(pos, radius, MOB_COLOR);
             draw_list->AddCircle(pos, radius, IM_COL32(25, 5, 5, 220), 0, 1.2f * scale);
-            if (boss) {
-                draw_list->AddCircle(pos, radius + 2.f * scale, BOSS_COLOR, 0, 1.4f * scale);
+        }
+        for (const auto& pos : bosses) {
+            if (MapIcons::Draw(draw_list, MapIcons::Icon::Boss, pos, 21.f * scale)) {
+                continue;
             }
+            const auto radius = 5.f * scale;
+            draw_list->AddCircleFilled(pos, radius, MOB_COLOR);
+            draw_list->AddCircle(pos, radius, IM_COL32(25, 5, 5, 220), 0, 1.2f * scale);
+            draw_list->AddCircle(pos, radius + 2.f * scale, BOSS_COLOR, 0, 1.4f * scale);
         }
     }
 

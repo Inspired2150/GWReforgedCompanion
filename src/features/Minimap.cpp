@@ -671,6 +671,12 @@ void Minimap::Draw(IDirect3DDevice9*)
         const GW::AgentLiving* nearest_to_mouse = nullptr;
         float nearest_distance = 12.f * 12.f;
         const auto mouse = ImGui::GetMousePos();
+        // a boss's skull is drawn after everyone else, so that no other enemy's dot is over it
+        struct DeferredBoss {
+            ImVec2 at;
+            bool targeted;
+        };
+        std::vector<DeferredBoss> deferred_bosses;
         if (options.show_agents) {
             if (const auto agents = GW::Agents::GetAgentArray()) {
                 for (const auto agent : *agents) {
@@ -699,13 +705,17 @@ void Minimap::Draw(IDirect3DDevice9*)
                     // someone with a service gets their icon instead of a dot
                     const bool has_icon = options.show_townspeople && living->login_number == 0 && living->allegiance != GW::Constants::Allegiance::Enemy && MissionMap::HasServiceAt(living->pos.x, living->pos.y);
                     const bool boss = living->allegiance == GW::Constants::Allegiance::Enemy && living->GetIsAlive() && living->GetHasBossGlow();
-                    const bool drawn_boss = boss && MapIcons::Draw(draw_list, MapIcons::Icon::Boss, at, 22.f * scale);
-                    if (!has_icon && !drawn_boss) {
-                        draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
-                        draw_list->AddCircleFilled(at, radius, color);
+                    if (boss) {
+                        deferred_bosses.push_back({at, living->agent_id == target_id});
                     }
-                    if (living->agent_id == target_id) {
-                        draw_list->AddCircle(at, has_icon || drawn_boss ? 11.f * scale : radius + 3.f, IM_COL32(255, 235, 120, 220), 0, 1.6f);
+                    else {
+                        if (!has_icon) {
+                            draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
+                            draw_list->AddCircleFilled(at, radius, color);
+                        }
+                        if (living->agent_id == target_id) {
+                            draw_list->AddCircle(at, has_icon ? 11.f * scale : radius + 3.f, IM_COL32(255, 235, 120, 220), 0, 1.6f);
+                        }
                     }
                     if (hovered) {
                         const auto distance = (mouse.x - at.x) * (mouse.x - at.x) + (mouse.y - at.y) * (mouse.y - at.y);
@@ -715,6 +725,18 @@ void Minimap::Draw(IDirect3DDevice9*)
                         }
                     }
                 }
+            }
+        }
+
+        for (const auto& boss : deferred_bosses) {
+            const bool drawn_boss = MapIcons::Draw(draw_list, MapIcons::Icon::Boss, boss.at, 22.f * scale);
+            if (!drawn_boss) {
+                const auto radius = options.agent_size * (boss.targeted ? 1.35f : 1.f);
+                draw_list->AddCircleFilled(boss.at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
+                draw_list->AddCircleFilled(boss.at, radius, IM_COL32(205, 70, 60, 255));
+            }
+            if (boss.targeted) {
+                draw_list->AddCircle(boss.at, drawn_boss ? 11.f * scale : options.agent_size * 1.35f + 3.f, IM_COL32(255, 235, 120, 220), 0, 1.6f);
             }
         }
 
