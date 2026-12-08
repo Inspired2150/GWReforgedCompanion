@@ -20,6 +20,7 @@ public:
         bool visible = true;
         bool drag_band = true; // the game's title bar stays reachable, so the window can be dragged
         bool try_upgrades = true; // double-clicking an upgrade hands the screen to the game's own bags, where it is applied
+        bool bank_window = true; // the vault box is covered by one window with all its panes and a search
         bool hide_bags = true; // the game's separate Bags window would show around ours, so it is kept closed meanwhile
     };
 
@@ -29,5 +30,6 @@ public:
     void Draw(IDirect3DDevice9*) override;
 
 private:
+    void DrawInventory(IDirect3DDevice9*);
     void DrawPage();
 };

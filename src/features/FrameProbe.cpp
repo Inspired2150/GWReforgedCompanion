@@ -317,6 +317,35 @@ namespace {
         Log::Log("probe: clicked");
     }
 
+    // /probe at <x> <y>: the smallest frame on screen holding the point, and the frames above it
+    void At(const float x, const float y)
+    {
+        GW::UI::Frame* best = nullptr;
+        float best_area = 1e30f;
+        for (uint32_t id = 1; id < 4096; id++) {
+            const auto frame = GW::UI::GetFrameById(id);
+            if (!Shown(frame)) {
+                continue;
+            }
+            const auto a = frame->position.GetTopLeftOnScreen(frame);
+            const auto b = frame->position.GetBottomRightOnScreen(frame);
+            if (x >= a.x && x < b.x && y >= a.y && y < b.y && (b.x - a.x) * (b.y - a.y) < best_area && (b.x - a.x) * (b.y - a.y) > 4.f) {
+                best = frame;
+                best_area = (b.x - a.x) * (b.y - a.y);
+            }
+        }
+        if (!best) {
+            Log::Log("probe: nothing at %.0f,%.0f", x, y);
+            return;
+        }
+        Log::Log("probe: the frames at %.0f,%.0f, smallest first:", x, y);
+        for (auto at = best; at; at = at->relation.GetParent()) {
+            const auto a = at->position.GetTopLeftOnScreen(at);
+            const auto b = at->position.GetBottomRightOnScreen(at);
+            Log::Log("probe:   %4u depth %2d hash %10u child %u type %u/%u rect %.0f,%.0f-%.0f,%.0f", at->frame_id, Depth(at), at->relation.frame_hash_id, at->child_offset_id, at->type, at->template_type, a.x, a.y, b.x, b.y);
+        }
+    }
+
     // /probe peek <hex address>: what is there, and which module it belongs to
     void Peek(const uintptr_t address)
     {
@@ -406,6 +435,9 @@ namespace {
             Log::Log("probe: apply %u: use message, then the slot %u", id, pending_slot_hash);
             GW::UI::SendUIMessage(GW::UI::UIMessage::kSendUseItem, reinterpret_cast<void*>(static_cast<uintptr_t>(id)));
             pending_due = GetTickCount64() + 250;
+        }
+        else if (what == L"at" && argc > 3) {
+            At(std::wcstof(argv[2], nullptr), std::wcstof(argv[3], nullptr));
         }
         else if (what == L"peek" && argc > 2) {
             Peek(static_cast<uintptr_t>(std::wcstoull(argv[2], nullptr, 16)));

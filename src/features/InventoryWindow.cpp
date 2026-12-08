@@ -43,6 +43,8 @@ namespace {
     std::atomic<uint32_t> inventory_agent = 0;
     std::atomic<ULONGLONG> suspended_until = 0; // while it is later than now, the window leaves the screen to the game's own
     std::atomic<ULONGLONG> suspended_since = 0;
+    std::atomic<bool> bank_open = false;
+    std::atomic<int> bank_rect[4] = {0, 0, 0, 0}; // where the vault window is on the screen, for the game thread
     std::atomic<ULONGLONG> upgrade_busy_until = 0; // the game is asking about an upgrade: leave its windows alone
     std::atomic<uint32_t> upgrade_pending = 0; // an upgrade the player has picked up, waiting to be given to a piece
     std::atomic<int> window_rect[4] = {0, 0, 0, 0}; // where the window is on the screen, for the game thread
@@ -196,7 +198,7 @@ namespace {
     // ---- dragging: pick an item up on a slot, carry it, let go over another ----
 
     struct Spot {
-        enum Kind { None, BagSlot, BagTab, Equipment, WeaponSet } kind = None;
+        enum Kind { None, BagSlot, BagTab, Equipment, WeaponSet, StorageSlot } kind = None;
         int a = 0; // the bag, or the weapon set
         int b = 0; // the slot in the bag
     };
@@ -211,6 +213,12 @@ namespace {
 
     Drag drag;
     Spot hovered_drop; // where the mouse is over a place to let go, as seen this frame
+    // what ending a drag needs from the inventory window, handed over once both windows have been drawn
+    bool finish_pending = false;
+    uint32_t finish_agent = 0;
+    GW::Inventory* finish_player = nullptr;
+    GW::Inventory* finish_worn = nullptr;
+    uint32_t finish_set = 0;
 
     struct Delayed {
         ULONGLONG due;
@@ -877,6 +885,8 @@ namespace {
         return entry->string();
     }
 
+    GW::Bag* StorageByPane(GW::Inventory* inventory, int pane);
+
     GW::Bag* BagByIndex(GW::Inventory* inventory, const int index)
     {
         if (!inventory) {
@@ -1040,10 +1050,16 @@ namespace {
             return;
         }
         switch (to.kind) {
+            case Spot::StorageSlot:
+                if (from_worn) {
+                    Toast("Put it in the bags first.");
+                    break;
+                }
+                [[fallthrough]];
             case Spot::BagSlot:
             case Spot::BagTab: {
-                // into a bag: to the slot let go over, or the first free one when it was a tab
-                const auto bag = BagByIndex(player_inventory, to.a);
+                // into a bag, or a pane of the vault: to the slot let go over, or the first free one when it was a tab
+                const auto bag = to.kind == Spot::StorageSlot ? StorageByPane(player_inventory, to.a) : BagByIndex(player_inventory, to.a);
                 if (!bag) {
                     return;
                 }
@@ -1109,6 +1125,290 @@ namespace {
         }
         return nullptr;
     }
+    // ---- the vault (Xunlai storage): its panes in one window, with a search ----
+
+    // The Vault Box window's frame hash, to anchor to the game's own window; unknown until the probe has found it (0: ours is put at a fixed place)
+    constexpr uint32_t BANK_HASH = 0;
+
+    GW::Bag* StorageByPane(GW::Inventory* inventory, int pane)
+    {
+        if (!inventory || pane < 0 || pane > 13) {
+            return nullptr;
+        }
+        GW::Bag* const all[14] = {inventory->storage1, inventory->storage2, inventory->storage3, inventory->storage4, inventory->storage5, inventory->storage6, inventory->storage7,
+                                  inventory->storage8, inventory->storage9, inventory->storage10, inventory->storage11, inventory->storage12, inventory->storage13, inventory->storage14};
+        return all[pane];
+    }
+
+    struct VaultItem {
+        const GW::Item* item;
+        int pane; // -1: the material storage
+        int slot;
+    };
+
+    // The first free place in the bags, for what is double-clicked out of the vault
+    void MoveToBags(const uint32_t item_id)
+    {
+        GW::GameThread::Enqueue([item_id] {
+            const auto item = GW::Items::GetItemById(item_id);
+            const auto inventory = GW::Items::GetInventory();
+            if (!item || !inventory) {
+                return;
+            }
+            for (int index = 0; index < 4; index++) {
+                const auto bag = BagByIndex(inventory, index);
+                if (!bag || !bag->items.valid()) {
+                    continue;
+                }
+                for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
+                    if (!bag->items[slot]) {
+                        GW::Items::MoveItem(item, bag->bag_id(), slot, 0);
+                        return;
+                    }
+                }
+            }
+            Toast("The bags are full.");
+        });
+    }
+
+    void DrawBank()
+    {
+        bank_open.store(false);
+        if (!options.bank_window || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
+            return;
+        }
+        const auto position = GW::UI::GetWindowPosition(GW::UI::WindowID_VaultBox);
+        if (!position || !position->visible()) {
+            return;
+        }
+        const auto inventory = GW::Items::GetInventory();
+        if (!inventory) {
+            return;
+        }
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            Log::Log("bank window: the vault box is shown (storage open %d, window %.0f,%.0f-%.0f,%.0f state 0x%X)", GW::Items::GetIsStorageOpen() ? 1 : 0, position->p1.x, position->p1.y, position->p2.x, position->p2.y, static_cast<unsigned>(position->state));
+        }
+        bank_open.store(true);
+
+        const auto display = ImGui::GetIO().DisplaySize;
+        constexpr float WIDTH = 508.f;
+        constexpr float HEIGHT = 660.f;
+        View view;
+        view.u = std::max(0.9f, display.y / 1080.f);
+        const auto u = view.u;
+        ImVec2 game_min{display.x * 0.28f, display.y * 0.08f};
+        ImVec2 game_max{game_min.x, game_min.y};
+        if (BANK_HASH) {
+            if (const auto frame = FindByHash(BANK_HASH)) {
+                const auto top_left = frame->position.GetTopLeftOnScreen(frame);
+                const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
+                game_min = {top_left.x, top_left.y};
+                game_max = {bottom_right.x, bottom_right.y};
+            }
+        }
+        view.origin = {std::clamp(game_min.x, 0.f, std::max(0.f, display.x - WIDTH * u)), std::clamp(game_min.y, 0.f, std::max(0.f, display.y - HEIGHT * u))};
+        const auto min = view.origin;
+        const auto max = view.At(WIDTH, HEIGHT);
+        bank_rect[0].store(static_cast<int>(min.x));
+        bank_rect[1].store(static_cast<int>(min.y));
+        bank_rect[2].store(static_cast<int>(max.x));
+        bank_rect[3].store(static_cast<int>(max.y));
+
+        const auto mouse = ImGui::GetMousePos();
+        const bool in_window = mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y;
+        if (in_window) {
+            ImGui::SetNextFrameWantCaptureMouse(true);
+        }
+        const auto draw_list = ImGui::GetBackgroundDrawList();
+        const ImVec2 off_screen{max.x + 40.f, max.y + 40.f};
+        DrawPanelBackdrop(draw_list, min, max, off_screen, off_screen, u);
+        const auto font = Fonts::Quest();
+        const auto bold = Fonts::QuestBold();
+
+        // header, with a way to close
+        Shadow(draw_list, bold, 22.f * u, view.At(22.f, 14.f), CREAM, "Vault");
+        {
+            const auto close_min = view.At(WIDTH - 52.f, 16.f);
+            const auto close_max = view.At(WIDTH - 28.f, 40.f);
+            const bool close_hover = Over(close_min, close_max);
+            draw_list->AddRectFilled(close_min, close_max, close_hover ? IM_COL32(52, 48, 42, 250) : IM_COL32(14, 13, 12, 250));
+            draw_list->AddRect(close_min, close_max, IM_COL32(170, 164, 152, 255), 0.f, 0, 1.5f);
+            const auto pad = 7.f * u;
+            draw_list->AddLine({close_min.x + pad, close_min.y + pad}, {close_max.x - pad, close_max.y - pad}, IM_COL32(240, 236, 226, 255), 2.f);
+            draw_list->AddLine({close_max.x - pad, close_min.y + pad}, {close_min.x + pad, close_max.y - pad}, IM_COL32(240, 236, 226, 255), 2.f);
+            if (close_hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active) {
+                GW::GameThread::Enqueue([] { GW::UI::SetWindowVisible(GW::UI::WindowID_VaultBox, false); });
+            }
+        }
+
+        // gold: what is in the vault and what is carried, and the game's own way of moving it
+        {
+            char gold_text[96];
+            snprintf(gold_text, sizeof(gold_text), "In the vault: %u gold     Carried: %u gold", GW::Items::GetGoldAmountInStorage(), GW::Items::GetGoldAmountOnCharacter());
+            Shadow(draw_list, font, 13.f * u, view.At(22.f, 52.f), MUTED, gold_text);
+            if (Button(draw_list, view, WIDTH - 232.f, 48.f, 96.f, 24.f, "Deposit gold")) {
+                GW::GameThread::Enqueue([] { GW::Items::DepositGold(0); });
+            }
+            if (Button(draw_list, view, WIDTH - 130.f, 48.f, 98.f, 24.f, "Withdraw gold")) {
+                GW::GameThread::Enqueue([] { GW::Items::WithdrawGold(0); });
+            }
+        }
+
+        // the search: a real text box, so that typing, pasting and deleting are the game's and ImGui's usual
+        static char query[64] = "";
+        {
+            const auto box_min = view.At(22.f, 84.f);
+            const auto box_max = view.At(WIDTH - 32.f, 108.f);
+            ImGui::SetNextWindowPos(box_min);
+            ImGui::SetNextWindowSize({box_max.x - box_min.x, box_max.y - box_min.y});
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {6.f * u, 4.f * u});
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(12, 11, 10, 235));
+            ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(96, 82, 54, 255));
+            if (ImGui::Begin("##bank_search", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar)) {
+                ImGui::SetNextItemWidth(box_max.x - box_min.x);
+                ImGui::InputTextWithHint("##query", "Search the vault: a name, a stat, a rune...", query, sizeof(query));
+            }
+            ImGui::End();
+            ImGui::PopStyleColor(3);
+            ImGui::PopStyleVar(3);
+        }
+
+        // what is to be shown: every pane as it is, or only what matches
+        const std::string needle = Lower(query);
+        const bool searching = !needle.empty();
+        std::vector<VaultItem> matches;
+        const auto material_bag = inventory->material_storage;
+        const auto matches_search = [&](const GW::Item* item) {
+            const auto& name = Decoded(item->complete_name_enc);
+            if (Lower(name).find(needle) != std::string::npos) {
+                return true;
+            }
+            return Lower(Decoded(item->info_string)).find(needle) != std::string::npos;
+        };
+        if (searching) {
+            for (int pane = 0; pane < 14; pane++) {
+                const auto bag = StorageByPane(inventory, pane);
+                if (!bag || !bag->items.valid()) {
+                    continue;
+                }
+                for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
+                    if (const auto item = bag->items[slot]; item && matches_search(item)) {
+                        matches.push_back({item, pane, static_cast<int>(slot)});
+                    }
+                }
+            }
+            if (material_bag && material_bag->items.valid()) {
+                for (uint32_t slot = 0; slot < material_bag->items.size(); slot++) {
+                    if (const auto item = material_bag->items[slot]; item && matches_search(item)) {
+                        matches.push_back({item, -1, static_cast<int>(slot)});
+                    }
+                }
+            }
+        }
+
+        // the scrolling part
+        constexpr float TOP = 120.f;
+        constexpr float STRIDE = 44.f;
+        constexpr float CELL = 40.f;
+        const float view_height = HEIGHT - TOP - 16.f;
+        static float scroll = 0.f;
+        static float content_height = 0.f;
+        const ImVec2 clip_min = view.At(10.f, TOP);
+        const ImVec2 clip_max = view.At(WIDTH - 10.f, HEIGHT - 16.f);
+        const bool over_content = mouse.x >= clip_min.x && mouse.x < clip_max.x && mouse.y >= clip_min.y && mouse.y < clip_max.y;
+        if (over_content && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow)) {
+            scroll -= ImGui::GetIO().MouseWheel * 3.f * STRIDE;
+        }
+        scroll = std::clamp(scroll, 0.f, std::max(0.f, content_height - view_height));
+        draw_list->PushClipRect(clip_min, clip_max, true);
+        // anything drawn outside the clip must not take the mouse
+        const auto row_at = [&](const float y) { return y - scroll; };
+        float y = TOP + 4.f;
+        const auto cell = [&](const float x, const float row_y, const GW::Item* item, const Spot& spot, const bool is_material) {
+            const auto at = row_at(row_y);
+            if (at + CELL < TOP - 2.f || at > HEIGHT) {
+                return SlotResult{};
+            }
+            const bool visible_cell = at >= TOP - 2.f && at + CELL <= HEIGHT - 14.f;
+            auto result = Slot(draw_list, view, x, at, CELL, item, false, nullptr, visible_cell ? spot : Spot{});
+            (void)is_material;
+            return result;
+        };
+        if (searching) {
+            char found[64];
+            snprintf(found, sizeof(found), "%zu found", matches.size());
+            Shadow(draw_list, bold, 13.f * u, view.At(22.f, row_at(y)), CREAM, found);
+            y += 22.f;
+            for (size_t i = 0; i < matches.size(); i++) {
+                const auto& entry = matches[i];
+                const auto result = cell(22.f + static_cast<float>(i % 10) * STRIDE, y + static_cast<float>(i / 10) * STRIDE, entry.item, entry.pane >= 0 ? Spot{Spot::StorageSlot, entry.pane, entry.slot} : Spot{}, entry.pane < 0);
+                if (entry.pane >= 0 && result.double_clicked) {
+                    drag = {};
+                    MoveToBags(entry.item->item_id);
+                }
+            }
+            y += static_cast<float>((matches.size() + 9) / 10) * STRIDE + 10.f;
+        }
+        else {
+            // the panes two by two, each of five columns
+            for (int pane = 0; pane < 14; pane += 2) {
+                float row_height = 0.f;
+                for (int side = 0; side < 2; side++) {
+                    const auto bag = StorageByPane(inventory, pane + side);
+                    if (!bag || !bag->items.valid() || bag->items.size() == 0) {
+                        continue;
+                    }
+                    const float x0 = 22.f + static_cast<float>(side) * (5.f * STRIDE + 16.f);
+                    char label[24];
+                    snprintf(label, sizeof(label), "Storage %d", pane + side + 1);
+                    Shadow(draw_list, bold, 13.f * u, view.At(x0, row_at(y)), CREAM, label);
+                    const int count = static_cast<int>(bag->items.size());
+                    for (int slot = 0; slot < count; slot++) {
+                        const auto item = bag->items[static_cast<size_t>(slot)];
+                        const auto result = cell(x0 + static_cast<float>(slot % 5) * STRIDE, y + 22.f + static_cast<float>(slot / 5) * STRIDE, item, Spot{Spot::StorageSlot, pane + side, slot}, false);
+                        if (item && result.double_clicked) {
+                            drag = {};
+                            MoveToBags(item->item_id);
+                        }
+                    }
+                    row_height = std::max(row_height, 22.f + static_cast<float>((count + 4) / 5) * STRIDE);
+                }
+                if (row_height > 0.f) {
+                    y += row_height + 14.f;
+                }
+            }
+            // the materials, as the stacks they are
+            if (material_bag && material_bag->items.valid()) {
+                std::vector<const GW::Item*> stacks;
+                for (const auto item : material_bag->items) {
+                    if (item) {
+                        stacks.push_back(item);
+                    }
+                }
+                if (!stacks.empty()) {
+                    Shadow(draw_list, bold, 13.f * u, view.At(22.f, row_at(y)), CREAM, "Materials");
+                    for (size_t i = 0; i < stacks.size(); i++) {
+                        cell(22.f + static_cast<float>(i % 10) * STRIDE, y + 22.f + static_cast<float>(i / 10) * STRIDE, stacks[i], Spot{}, true);
+                    }
+                    y += 22.f + static_cast<float>((stacks.size() + 9) / 10) * STRIDE + 14.f;
+                }
+            }
+        }
+        content_height = y - TOP;
+        draw_list->PopClipRect();
+        // a thin bar for the scrolling
+        if (content_height > view_height) {
+            const float bar_height = std::max(24.f, view_height * view_height / content_height);
+            const float bar_top = TOP + (view_height - bar_height) * (scroll / std::max(1.f, content_height - view_height));
+            draw_list->AddRectFilled(view.At(WIDTH - 20.f, bar_top), view.At(WIDTH - 14.f, bar_top + bar_height), IM_COL32(236, 208, 140, 120));
+        }
+    }
+
 } // namespace
 
 void InventoryWindow::Init()
@@ -1167,7 +1467,7 @@ void InventoryWindow::Update(float)
         bags_were_open = false;
     }
     // asking the game which hero's inventory is shown has to happen on the game's thread
-    if (!window_open.load()) {
+    if (!window_open.load() && !bank_open.load()) {
         return;
     }
     // The game still reads the mouse under our window and raises tooltips for its own slots there; they would show over ours
@@ -1177,7 +1477,9 @@ void InventoryWindow::Update(float)
         if (const auto handle = GW::MemoryMgr::GetGWWindowHandle()) {
             ScreenToClient(handle, &cursor);
         }
-        if (GetTickCount64() >= upgrade_busy_until.load() && cursor.x >= window_rect[0].load() && cursor.x < window_rect[2].load() && cursor.y >= window_rect[1].load() && cursor.y < window_rect[3].load()) {
+        const bool in_inventory = window_open.load() && cursor.x >= window_rect[0].load() && cursor.x < window_rect[2].load() && cursor.y >= window_rect[1].load() && cursor.y < window_rect[3].load();
+        const bool in_bank = bank_open.load() && cursor.x >= bank_rect[0].load() && cursor.x < bank_rect[2].load() && cursor.y >= bank_rect[1].load() && cursor.y < bank_rect[3].load();
+        if (GetTickCount64() >= upgrade_busy_until.load() && (in_inventory || in_bank)) {
             for (uint32_t id = 1; id < 4096; id++) {
                 const auto frame = GW::UI::GetFrameById(id);
                 if (!frame || !frame->IsVisible() || frame->template_type != 2 || frame->child_offset_id != 0xFFFFFFFFu) {
@@ -1201,7 +1503,25 @@ void InventoryWindow::Shutdown()
     window_open.store(false);
 }
 
-void InventoryWindow::Draw(IDirect3DDevice9*)
+void InventoryWindow::Draw(IDirect3DDevice9* device)
+{
+    hovered_drop = {};
+    finish_pending = false;
+    DrawInventory(device);
+    DrawBank();
+    if (finish_pending) {
+        FinishDrag(finish_agent, finish_player, finish_worn, finish_set);
+    }
+    else if (bank_open.load()) {
+        const auto inventory = GW::Items::GetInventory();
+        FinishDrag(GW::Agents::GetControlledCharacterId(), inventory, inventory, 0);
+    }
+    else if (!window_open.load()) {
+        drag = {};
+    }
+}
+
+void InventoryWindow::DrawInventory(IDirect3DDevice9*)
 {
     visible = options.visible;
     window_open.store(false);
@@ -1247,7 +1567,6 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         return;
     }
     window_open.store(true);
-    hovered_drop = {};
 
     const auto game_min = window->position.GetTopLeftOnScreen(window);
     const auto game_max = window->position.GetBottomRightOnScreen(window);
@@ -2010,7 +2329,11 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         }
     }
 
-    FinishDrag(agent_id, player_inventory, inventory, inventory->active_weapon_set);
+    finish_agent = agent_id;
+    finish_player = player_inventory;
+    finish_worn = inventory;
+    finish_set = inventory->active_weapon_set;
+    finish_pending = true;
 }
 
 void InventoryWindow::DrawPage()
@@ -2018,6 +2341,7 @@ void InventoryWindow::DrawPage()
     using namespace GwUi;
     BeginCard("Inventory window", ICON_FA_BOX_OPEN);
     Toggle("Replace the game's inventory window", &options.visible, "Draws a window of its own over the game's, in the manner of Guild Wars 2's Hero window. The game's window stays open underneath, which is where the character is drawn.");
+    Toggle("Replace the game's Vault Box with one window", &options.bank_window, "All the panes of the vault in one scrolling window, with a search box for names and stats. Double-click an item to send it to the bags; drag items between the vault and the bags. The game's Vault Box stays open underneath.");
     Toggle("Keep the title bar draggable", &options.drag_band, "Leaves the strip where the game's title bar is to the game, so that dragging it moves the window.");
     Toggle("Double-click an upgrade: choose the piece in this window", &options.try_upgrades, "Double-click a rune, insignia or inscription in the bags, then click the armour piece or weapon to give it to. The game then asks you to confirm in its own window, as it does when you do this in the game's bags.");
     Toggle("Keep the game's Bags window closed", &options.hide_bags, "The game opens its bags in a window of their own (B), which would show around this one. Closing it while this window is up leaves the bags in the grid here; it comes back afterwards if it was open.");
