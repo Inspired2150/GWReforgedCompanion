@@ -43,6 +43,9 @@ namespace {
     std::atomic<uint32_t> inventory_agent = 0;
     std::atomic<ULONGLONG> suspended_until = 0; // while it is later than now, the window leaves the screen to the game's own
     std::atomic<ULONGLONG> suspended_since = 0;
+    std::atomic<bool> bags_open = false;  // our Bags window is up (the game's own key B toggles it)
+    std::atomic<bool> bags_shown = false; // and was drawn this frame
+    std::atomic<int> bags_rect[4] = {0, 0, 0, 0};
     std::atomic<bool> bank_open = false;
     std::atomic<int> bank_rect[4] = {0, 0, 0, 0}; // where the vault window is on the screen, for the game thread
     std::atomic<ULONGLONG> upgrade_busy_until = 0; // the game is asking about an upgrade: leave its windows alone
@@ -1516,6 +1519,7 @@ namespace {
         // sized as the inventory window is: from the game's own window, which is 279 units wide whatever the scale of its interface
         view.u = std::max(0.5f, (game_max.x - game_min.x) / 279.f);
         const auto u = view.u;
+        options.ui_scale = u;
         // the size can be changed, a little: never smaller than the game's window under it and a tenth more, and not past the screen
         const float min_width = 24.f + (game_max.x - game_min.x) / u * 1.1f;
         const float min_height = 22.f + (game_max.y - game_min.y) / u * 1.1f;
@@ -1913,6 +1917,313 @@ namespace {
         }
     }
 
+    // ---- the Bags window (B): one window of all the bags, in the manner of Guild Wars 2's Inventory ----
+
+    std::string Grouped(const uint32_t number)
+    {
+        auto digits = std::to_string(number);
+        for (int at = static_cast<int>(digits.size()) - 3; at > 0; at -= 3) {
+            digits.insert(static_cast<size_t>(at), ",");
+        }
+        return digits;
+    }
+
+    void DrawBags()
+    {
+        bags_shown.store(false);
+        if (!options.bags_window || !bags_open.load() || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
+            return;
+        }
+        const auto inventory = GW::Items::GetInventory();
+        if (!inventory) {
+            return;
+        }
+        bags_shown.store(true);
+        constexpr int COLS = 12;
+        constexpr float STRIDE = 50.f;
+        constexpr float CELL = 46.f;
+        constexpr float RAIL = 64.f; // the column of bags down the left, and the margin after it
+
+        const auto display = ImGui::GetIO().DisplaySize;
+        View view;
+        view.u = std::clamp(options.ui_scale, 0.6f, 3.f);
+        const auto u = view.u;
+
+        // which bags there are, and what is in them
+        struct BagRef {
+            int index;
+            GW::Bag* bag;
+        };
+        std::vector<BagRef> all;
+        for (int index = 0; index < 5; index++) {
+            if (const auto bag = BagByIndex(inventory, index); bag && bag->items.valid() && bag->items.size() > 0) {
+                all.push_back({index, bag});
+            }
+        }
+        static int only_bag = -1; // a bag chosen on the rail: only its places are shown
+        std::vector<BagRef> shown;
+        for (const auto& entry : all) {
+            if (only_bag < 0 || entry.index == only_bag) {
+                shown.push_back(entry);
+            }
+        }
+        if (shown.empty()) {
+            only_bag = -1;
+            shown = all;
+        }
+        size_t places = 0;
+        size_t used = 0;
+        for (const auto& entry : shown) {
+            places += entry.bag->items.size();
+            for (const auto item : entry.bag->items) {
+                used += item != nullptr;
+            }
+        }
+        const int rows = std::max(4, static_cast<int>((places + COLS - 1) / COLS));
+        const float WIDTH = RAIL + static_cast<float>(COLS) * STRIDE + 22.f;
+        const float HEIGHT = 124.f + static_cast<float>(rows) * STRIDE + 70.f;
+
+        // where it is: dragged by its header, and kept on the screen
+        static bool moving = false;
+        static ImVec2 grab{};
+        const auto mouse = ImGui::GetMousePos();
+        ImVec2 origin{options.bags_x * display.x, options.bags_y * display.y};
+        origin.x = std::clamp(origin.x, 0.f, std::max(0.f, display.x - WIDTH * u));
+        origin.y = std::clamp(origin.y, 0.f, std::max(0.f, display.y - HEIGHT * u));
+        if (moving) {
+            ImGui::SetNextFrameWantCaptureMouse(true);
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+            if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                moving = false;
+            }
+            else {
+                origin = {std::clamp(mouse.x - grab.x, 0.f, std::max(0.f, display.x - WIDTH * u)), std::clamp(mouse.y - grab.y, 0.f, std::max(0.f, display.y - HEIGHT * u))};
+                options.bags_x = origin.x / display.x;
+                options.bags_y = origin.y / display.y;
+            }
+        }
+        view.origin = origin;
+        const auto min = origin;
+        const auto max = view.At(WIDTH, HEIGHT);
+        bags_rect[0].store(static_cast<int>(min.x));
+        bags_rect[1].store(static_cast<int>(min.y));
+        bags_rect[2].store(static_cast<int>(max.x));
+        bags_rect[3].store(static_cast<int>(max.y));
+        if (mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y) {
+            ImGui::SetNextFrameWantCaptureMouse(true);
+        }
+
+        const auto draw_list = ImGui::GetBackgroundDrawList();
+        const auto font = Fonts::Quest();
+        const auto bold = Fonts::QuestBold();
+
+        // the warm dark slate, with the painted soft edge, and a stained brown bar along the bottom
+        {
+            static IDirect3DTexture9** paint = nullptr;
+            if (!paint) {
+                paint = Textures::FromAsset("gw2/completion/backdrop.png");
+            }
+            const auto ring = std::round(14.f * u);
+            draw_list->AddRectFilled({min.x + ring, min.y + ring}, {max.x - ring, max.y - ring}, IM_COL32(33, 27, 24, 244));
+            if (paint && *paint) {
+                const auto bleed = std::round(8.f * u);
+                NineSlice(draw_list, *paint, {min.x - bleed, min.y - bleed}, {max.x + bleed, max.y + bleed}, 0.09f, 0.12f, std::round(44.f * u), IM_COL32(255, 222, 190, 250));
+            }
+            const auto bar_min = view.At(14.f, HEIGHT - 58.f);
+            const auto bar_max = view.At(WIDTH - 14.f, HEIGHT - 16.f);
+            draw_list->AddRectFilledMultiColor(bar_min, bar_max, IM_COL32(104, 74, 52, 250), IM_COL32(104, 74, 52, 250), IM_COL32(56, 38, 28, 250), IM_COL32(56, 38, 28, 250));
+            draw_list->AddRectFilled(bar_min, {bar_max.x, bar_min.y + 1.f}, IM_COL32(176, 140, 100, 150));
+        }
+
+        // header: the badge with a bag in it, the title, how full the bags are, and a way to close
+        {
+            const ImVec2 centre = view.At(40.f, 36.f);
+            const float radius = 25.f * u;
+            draw_list->AddCircleFilled(centre, radius, IM_COL32(24, 21, 19, 255), 32);
+            draw_list->AddCircle(centre, radius, IM_COL32(214, 206, 192, 255), 32, std::max(2.f, 3.f * u));
+            if (const auto bag_picture = Art("ghost_bag.png")) {
+                draw_list->AddImage(bag_picture, {centre.x - radius * 0.7f, centre.y - radius * 0.7f}, {centre.x + radius * 0.7f, centre.y + radius * 0.7f}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 235));
+            }
+        }
+        Shadow(draw_list, bold, 26.f * u, view.At(76.f, 14.f), CREAM, "Inventory");
+        Shadow(draw_list, font, 12.f * u, {view.At(76.f, 0.f).x + TextWidth(bold, 26.f * u, "Inventory") + 8.f * u, view.At(0.f, 26.f).y}, MUTED, "[B]");
+        {
+            char count_text[32];
+            snprintf(count_text, sizeof(count_text), "%zu/%zu", used, places);
+            Shadow(draw_list, font, 13.f * u, view.At(RAIL, 58.f), CREAM, count_text);
+        }
+        {
+            const auto close_min = view.At(WIDTH - 46.f, 18.f);
+            const auto close_max = view.At(WIDTH - 22.f, 42.f);
+            const bool close_hover = Over(close_min, close_max);
+            draw_list->AddRectFilled(close_min, close_max, close_hover ? IM_COL32(52, 48, 42, 250) : IM_COL32(14, 13, 12, 250));
+            draw_list->AddRect(close_min, close_max, IM_COL32(170, 164, 152, 255), 0.f, 0, 1.5f);
+            draw_list->AddRect({close_min.x + 2.f, close_min.y + 2.f}, {close_max.x - 2.f, close_max.y - 2.f}, IM_COL32(0, 0, 0, 160));
+            const auto pad = 7.f * u;
+            draw_list->AddLine({close_min.x + pad, close_min.y + pad}, {close_max.x - pad, close_max.y - pad}, IM_COL32(240, 236, 226, 255), 2.f);
+            draw_list->AddLine({close_max.x - pad, close_min.y + pad}, {close_min.x + pad, close_max.y - pad}, IM_COL32(240, 236, 226, 255), 2.f);
+            if (close_hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active) {
+                bags_open.store(false);
+            }
+            // the header takes the window with it
+            const auto header_min = min;
+            const auto header_max = view.At(WIDTH, 56.f);
+            const bool over_header = mouse.x >= header_min.x && mouse.x < header_max.x && mouse.y >= header_min.y && mouse.y < header_max.y;
+            if (over_header && !close_hover && !moving && !drag.active) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                    moving = true;
+                    grab = {mouse.x - origin.x, mouse.y - origin.y};
+                }
+            }
+        }
+
+        // the search, a stroke of ink under it, and the sort
+        static char query[64] = "";
+        SearchBox("##bags_search", view, RAIL, 78.f, WIDTH - RAIL - 94.f, 24.f, query, sizeof(query), "Search...");
+        if (const auto stroke = Art("brush_blob.png")) {
+            draw_list->AddImage(stroke, view.At(RAIL - 6.f, 99.f), view.At(WIDTH - 94.f, 108.f));
+        }
+        if (Button(draw_list, view, WIDTH - 82.f, 78.f, 60.f, 24.f, SortActive() ? "Stop" : "Sort")) {
+            std::vector<SortPlace> sort_places;
+            for (int index = 0; index < 4; index++) {
+                if (const auto bag = BagByIndex(inventory, index); bag && bag->items.valid()) {
+                    for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
+                        sort_places.push_back({bag->bag_id(), slot});
+                    }
+                }
+            }
+            ToggleSort(std::move(sort_places));
+        }
+        const std::string needle = Lower(query);
+
+        // the rail of bags: each is an item, and chosen it shows only its own places
+        {
+            const auto rail_min = view.At(12.f, 112.f);
+            const auto rail_max = view.At(RAIL - 12.f, 112.f + std::max(static_cast<float>(rows) * STRIDE, 5.f * 46.f + 8.f));
+            draw_list->AddRectFilled(rail_min, rail_max, IM_COL32(12, 10, 9, 235));
+            draw_list->AddRect(rail_min, rail_max, IM_COL32(66, 54, 42, 255));
+            for (int index = 0; index < 5; index++) {
+                const auto bag = BagByIndex(inventory, index);
+                const float ty = 118.f + static_cast<float>(index) * 46.f;
+                const auto tile_min = view.At(16.f, ty);
+                const auto tile_max = view.At(16.f + 36.f, ty + 36.f);
+                const auto bag_item = index == 0 ? nullptr : ItemOfBag(bag);
+                const bool chosen = only_bag == index;
+                if (const auto plate = Art(bag || bag_item ? "slot.png" : "slot_empty.png")) {
+                    draw_list->AddImage(plate, tile_min, tile_max);
+                }
+                if (bag_item) {
+                    if (const auto icon = ItemIcon(bag_item); icon && *icon) {
+                        draw_list->AddImage(*icon, {tile_min.x + 2.f, tile_min.y + 2.f}, {tile_max.x - 2.f, tile_max.y - 2.f});
+                    }
+                }
+                else if (index == 0 && bag) {
+                    if (const auto picture = Art("ghost_bag.png")) {
+                        draw_list->AddImage(picture, {tile_min.x + 3.f, tile_min.y + 3.f}, {tile_max.x - 3.f, tile_max.y - 3.f}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 244, 224, 230));
+                    }
+                }
+                else if (const auto picture = Art("ghost_bag.png")) {
+                    draw_list->AddImage(picture, {tile_min.x + 6.f, tile_min.y + 6.f}, {tile_max.x - 6.f, tile_max.y - 6.f}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 70));
+                }
+                draw_list->AddRect(tile_min, tile_max, chosen ? GOLD : IM_COL32(110, 96, 72, 255), 0.f, 0, chosen ? 2.f : 1.f);
+                if (Over(tile_min, tile_max) && bag) {
+                    draw_list->AddRect(tile_min, tile_max, IM_COL32(236, 208, 140, 160));
+                    if (!drag.active) {
+                        constexpr const char* names[5] = {"Backpack", "Belt pouch", "Bag 1", "Bag 2", "Equipment pack"};
+                        const auto slots_text = std::to_string(bag->items.size()) + " slots";
+                        Tooltip([&] {
+                            if (bag_item) {
+                                ImGui::PushStyleColor(ImGuiCol_Text, ItemTools::RarityColor(bag_item));
+                                const auto& bag_name = Decoded(bag_item->complete_name_enc);
+                                ImGui::TextUnformatted(bag_name.empty() ? names[index] : bag_name.c_str());
+                                ImGui::PopStyleColor();
+                            }
+                            else {
+                                ImGui::TextUnformatted(names[index]);
+                            }
+                            ImGui::TextDisabled("%s", slots_text.c_str());
+                            ImGui::TextDisabled(chosen ? "Click to show every bag" : "Click to show only this bag");
+                        });
+                    }
+                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active) {
+                        only_bag = chosen ? -1 : index;
+                    }
+                }
+            }
+        }
+
+        // the places
+        {
+            size_t position = 0;
+            const auto agent_for_equip = inventory_agent.load() ? inventory_agent.load() : GW::Agents::GetControlledCharacterId();
+            for (const auto& entry : shown) {
+                for (uint32_t slot = 0; slot < entry.bag->items.size(); slot++, position++) {
+                    const auto item = entry.bag->items[slot];
+                    const float gx = RAIL + static_cast<float>(position % COLS) * STRIDE;
+                    const float gy = 112.f + static_cast<float>(position / COLS) * STRIDE;
+                    const auto result = Slot(draw_list, view, gx, gy, CELL, item, false, nullptr, Spot{Spot::BagSlot, entry.index, static_cast<int>(slot)});
+                    if (!needle.empty() && !ItemMatches(item, needle)) {
+                        draw_list->AddRectFilled(view.At(gx, gy), view.At(gx + CELL, gy + CELL), IM_COL32(10, 9, 8, 175));
+                    }
+                    if (item && result.double_clicked) {
+                        drag = {};
+                        if (bank_open.load()) {
+                            MoveToVault(item->item_id);
+                        }
+                        else if (item->type == GW::Constants::ItemType::Rune_Mod && !window_open.load()) {
+                            Toast("Open the inventory window (I) first, then double-click the upgrade.");
+                        }
+                        else {
+                            UseOrEquip(item->item_id, agent_for_equip);
+                        }
+                    }
+                }
+            }
+        }
+
+        // the purse, along the bottom: what is carried, and what is in the vault
+        {
+            const auto wallet_min = view.At(20.f, HEIGHT - 66.f);
+            const auto wallet_max = view.At(56.f, HEIGHT - 30.f);
+            draw_list->AddRectFilled(wallet_min, wallet_max, IM_COL32(10, 9, 8, 245));
+            draw_list->AddRect(wallet_min, wallet_max, IM_COL32(160, 150, 134, 255));
+            if (const auto coin = Art("coin_gold.png")) {
+                draw_list->AddImage(coin, {wallet_min.x + 5.f, wallet_min.y + 5.f}, {wallet_max.x - 5.f, wallet_max.y - 5.f});
+            }
+            const auto carried = Grouped(GW::Items::GetGoldAmountOnCharacter());
+            const auto stored = Grouped(GW::Items::GetGoldAmountInStorage());
+            float right = WIDTH - 30.f;
+            const auto put = [&](const std::string& text, const bool coin) {
+                const float width = TextWidth(font, 14.f * u, text.c_str()) / u;
+                if (coin) {
+                    if (const auto picture = Art("coin_gold.png")) {
+                        draw_list->AddImage(picture, view.At(right - 14.f, HEIGHT - 49.f), view.At(right, HEIGHT - 35.f));
+                    }
+                    right -= 18.f;
+                }
+                Shadow(draw_list, font, 14.f * u, view.At(right - width, HEIGHT - 50.f), CREAM, text.c_str());
+                right -= width + 14.f;
+            };
+            put(carried, true);
+            put("carried", false);
+            put(stored, true);
+            put("in the vault", false);
+        }
+
+        // a notice, above the bottom bar
+        if (GetTickCount64() < toast_until) {
+            const auto size = 14.f * u * Fonts::HudScale();
+            const auto text_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, toast.c_str()).x;
+            const auto pad = 10.f * u;
+            const ImVec2 box_min{std::round((min.x + max.x) / 2.f - text_width / 2.f - pad), std::round(max.y - 96.f * u)};
+            const ImVec2 box_max{std::round((min.x + max.x) / 2.f + text_width / 2.f + pad), std::round(max.y - 96.f * u + size + 2.f * pad * 0.6f)};
+            ImGui::GetForegroundDrawList()->AddRectFilled(box_min, box_max, IM_COL32(52, 20, 14, 245));
+            ImGui::GetForegroundDrawList()->AddRect(box_min, box_max, IM_COL32(220, 130, 70, 255));
+            ImGui::GetForegroundDrawList()->AddText(font, size, {box_min.x + pad, box_min.y + pad * 0.6f}, IM_COL32(255, 214, 180, 255), toast.c_str());
+        }
+    }
+
 } // namespace
 
 void InventoryWindow::Init()
@@ -1957,8 +2268,20 @@ void InventoryWindow::Update(float)
     // and give it back afterwards if it was open
     static bool bags_hidden = false;
     static bool bags_were_open = false;
+    static bool game_bags_were_shown = false;
     const auto bags = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);
-    if (window_open.load() && options.hide_bags) {
+    if (options.bags_window) {
+        // our window takes the place of the game's: its key shows the game's window, which is taken as a sign to toggle ours, and hidden again
+        const bool game_bags_shown = bags && bags->visible();
+        if (game_bags_shown && !game_bags_were_shown) {
+            bags_open.store(!bags_open.load());
+        }
+        game_bags_were_shown = game_bags_shown;
+        if (game_bags_shown) {
+            GW::UI::SetWindowVisible(GW::UI::WindowID_InventoryBags, false);
+        }
+    }
+    else if (window_open.load() && options.hide_bags) {
         if (bags && bags->visible()) {
             if (!bags_hidden) {
                 bags_were_open = true;
@@ -1975,7 +2298,7 @@ void InventoryWindow::Update(float)
         bags_were_open = false;
     }
     // asking the game which hero's inventory is shown has to happen on the game's thread
-    if (!window_open.load() && !bank_open.load()) {
+    if (!window_open.load() && !bank_open.load() && !bags_shown.load()) {
         return;
     }
     // The game still reads the mouse under our window and raises tooltips for its own slots there; they would show over ours
@@ -1987,7 +2310,8 @@ void InventoryWindow::Update(float)
         }
         const bool in_inventory = window_open.load() && cursor.x >= window_rect[0].load() && cursor.x < window_rect[2].load() && cursor.y >= window_rect[1].load() && cursor.y < window_rect[3].load();
         const bool in_bank = bank_open.load() && cursor.x >= bank_rect[0].load() && cursor.x < bank_rect[2].load() && cursor.y >= bank_rect[1].load() && cursor.y < bank_rect[3].load();
-        if (GetTickCount64() >= upgrade_busy_until.load() && (in_inventory || in_bank)) {
+        const bool in_bags = bags_shown.load() && cursor.x >= bags_rect[0].load() && cursor.x < bags_rect[2].load() && cursor.y >= bags_rect[1].load() && cursor.y < bags_rect[3].load();
+        if (GetTickCount64() >= upgrade_busy_until.load() && (in_inventory || in_bank || in_bags)) {
             for (uint32_t id = 1; id < 4096; id++) {
                 const auto frame = GW::UI::GetFrameById(id);
                 if (!frame || !frame->IsVisible() || frame->template_type != 2 || frame->child_offset_id != 0xFFFFFFFFu) {
@@ -2018,10 +2342,11 @@ void InventoryWindow::Draw(IDirect3DDevice9* device)
     finish_pending = false;
     DrawInventory(device);
     DrawBank();
+    DrawBags();
     if (finish_pending) {
         FinishDrag(finish_agent, finish_player, finish_worn, finish_set);
     }
-    else if (bank_open.load()) {
+    else if (bank_open.load() || bags_shown.load()) {
         const auto inventory = GW::Items::GetInventory();
         FinishDrag(GW::Agents::GetControlledCharacterId(), inventory, inventory, 0);
     }
@@ -2085,6 +2410,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9*)
     view.origin = {model_min.x, model_min.y};
     view.u = std::max(0.2f, (model_max.x - model_min.x) / 233.f);
     const auto u = view.u;
+    options.ui_scale = u;
 
     const auto min = ImVec2{std::round(model_min.x + WINDOW_LEFT * u), std::round(game_min.y - WINDOW_TOP_MARGIN * u)};
     // the game's window gets shorter when its bags are opened in a window of their own; ours keeps its height
@@ -2883,6 +3209,7 @@ void InventoryWindow::DrawPage()
     using namespace GwUi;
     BeginCard("Inventory window", ICON_FA_BOX_OPEN);
     Toggle("Replace the game's inventory window", &options.visible, "Draws a window of its own over the game's, in the manner of Guild Wars 2's Hero window. The game's window stays open underneath, which is where the character is drawn.");
+    Toggle("Replace the game's Bags window (B) with one window", &options.bags_window, "One window of all the bags, in the manner of Guild Wars 2's Inventory, with a search, a sort, and the bags down its left side: click one to show only that bag. Move it by its header. The game's own key (B) shows and hides it.");
     Toggle("Replace the game's Vault Box with one window", &options.bank_window, "All the panes of the vault in one scrolling window, with a search box for names and stats. Double-click an item to send it to the bags; drag items between the vault and the bags. The game's Vault Box stays open underneath.");
     Toggle("Keep the title bar draggable", &options.drag_band, "Leaves the strip where the game's title bar is to the game, so that dragging it moves the window.");
     Toggle("Double-click an upgrade: choose the piece in this window", &options.try_upgrades, "Double-click a rune, insignia or inscription in the bags, then click the armour piece or weapon to give it to. The game then asks you to confirm in its own window, as it does when you do this in the game's bags.");

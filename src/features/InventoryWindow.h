@@ -22,6 +22,10 @@ public:
         bool try_upgrades = true; // double-clicking an upgrade hands the screen to the game's own bags, where it is applied
         float bank_width = 564.f;  // the vault window's size, in units of the game's own window (which is 279 wide)
         float bank_height = 720.f;
+        bool bags_window = true; // the game's Bags window (B) is replaced by one of ours
+        float bags_x = 0.34f;    // where it stands, as a part of the screen
+        float bags_y = 0.14f;
+        float ui_scale = 1.f;    // the size of the game's interface, as last seen from its windows
         bool bank_window = true; // the vault box is covered by one window with all its panes and a search
         bool hide_bags = true; // the game's separate Bags window would show around ours, so it is kept closed meanwhile
     };
