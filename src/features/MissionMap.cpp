@@ -1344,6 +1344,10 @@ namespace {
                 continue;
             }
             const auto radius = 3.5f * scale;
+            // a skull about as big as the dot it replaces
+            if (MapIcons::Draw(draw_list, MapIcons::Icon::Skull, pos, radius * 2.f + 1.2f * scale)) {
+                continue;
+            }
             draw_list->AddCircleFilled(pos, radius, MOB_COLOR);
             draw_list->AddCircle(pos, radius, IM_COL32(25, 5, 5, 220), 0, 1.2f * scale);
         }

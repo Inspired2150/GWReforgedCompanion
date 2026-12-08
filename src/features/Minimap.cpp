@@ -749,7 +749,9 @@ void Minimap::Draw(IDirect3DDevice9*)
                     }
                     else {
                         const bool fallen_hero = living->GetIsDead() && IsPartyHero(living) && MapIcons::Draw(draw_list, MapIcons::Icon::DeadHero, at, 20.f * scale);
-                        if (!has_icon && !fallen_hero) {
+                        // an enemy is a skull about as big as the dot it replaces
+                        const bool skull = living->allegiance == GW::Constants::Allegiance::Enemy && living->GetIsAlive() && MapIcons::Draw(draw_list, MapIcons::Icon::Skull, at, (radius + 1.2f) * 2.f);
+                        if (!has_icon && !fallen_hero && !skull) {
                             draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
                             draw_list->AddCircleFilled(at, radius, color);
                         }
