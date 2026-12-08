@@ -20,11 +20,11 @@ namespace MapIcons {
         Scroll,         // scroll.png 222595
         Rune,           // rune.png 1313342
         Dye,            // dye.png 223133
-        Merchant,       // merchant.png 1318644
-        Trader,         // trader.png 1318656
+        Merchant,       // merchant.png 733322
+        Trader,         // trader.png 733331, collectors
         SkillTrainer,   // skill_trainer.png 154695
         Guild,          // guild.png 1318664
-        Priest,         // priest.png 154705
+        Priest,         // priest.png 965718, resurrection
         Npc,            // npc.png 154689
         Quest,          // quest.png 102449, the green swirl
         Marker,         // marker.png 154701
@@ -37,6 +37,7 @@ namespace MapIcons {
         Boss,           // boss.png 102450, the horned skull
         DeadHero,       // dead_hero.png 222254, a hero who has fallen
         Skull,          // skull.png 102453, the plain red skull: an ordinary enemy
+        Bank,           // bank.png 733323, storage
         Count
     };
 

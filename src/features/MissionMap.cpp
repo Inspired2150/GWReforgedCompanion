@@ -1129,7 +1129,7 @@ namespace {
         {"requisition", ICON_FA_EXCHANGE_ALT, MapIcons::Icon::Trader},
         {"skill", ICON_FA_BOOK, MapIcons::Icon::SkillTrainer},
         {"guild", ICON_FA_FLAG, MapIcons::Icon::Guild},
-        {"storage", ICON_FA_ARCHIVE, MapIcons::Icon::Chest},
+        {"storage", ICON_FA_ARCHIVE, MapIcons::Icon::Bank},
         {"priest", ICON_FA_PRAYING_HANDS, MapIcons::Icon::Priest},
     };
 
@@ -1152,6 +1152,22 @@ namespace {
         return "other";
     }
 
+    // Storage chests stand in pairs and rows: the first of them in a spot is marked, and the others near it are not
+    bool IsRepeatedBank(const Point& point, std::vector<GW::Vec2f>& drawn)
+    {
+        const char* glyph = nullptr;
+        auto icon = MapIcons::Icon::Npc;
+        if (!ServiceTag(point.name, glyph, icon) || icon != MapIcons::Icon::Bank) {
+            return false;
+        }
+        constexpr float kSame = 450.f;
+        if (std::ranges::any_of(drawn, [&](const GW::Vec2f& other) { return DistanceSquared(other, point.game) < kSame * kSame; })) {
+            return true;
+        }
+        drawn.push_back(point.game);
+        return false;
+    }
+
     void SwordBadge(ImDrawList* draw_list, const ImVec2& pos, const float radius, const ImU32 color, const float scale)
     {
         Badge(draw_list, pos, radius, "", color, scale);
@@ -1167,11 +1183,15 @@ namespace {
     {
         const auto scale = GwUi::Scale() * ICON_SCALE;
         const auto radius = 9.f * scale;
+        std::vector<GW::Vec2f> drawn_banks;
         for (const auto& point : points) {
             if (point.kind == PointKind::Npc ? !options.show_npcs : !options.show_chests_and_shrines) {
                 continue;
             }
             if (point.kind != PointKind::Chest && ground_painted && options.show_game_icons && GameMapIcons::Near(point.game.x, point.game.y, 250.f)) {
+                continue;
+            }
+            if (point.kind == PointKind::Npc && IsRepeatedBank(point, drawn_banks)) {
                 continue;
             }
             const auto pos = view.GameToScreen(point.game);
@@ -1507,10 +1527,11 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
         }
     }
     if (townspeople) {
+        std::vector<GW::Vec2f> drawn_banks;
         for (const auto& point : points) {
             const char* glyph = nullptr;
             auto icon = MapIcons::Icon::Npc;
-            if (point.kind != PointKind::Npc || !ServiceTag(point.name, glyph, icon) || GameMapIcons::Near(point.game.x, point.game.y, 250.f)) {
+            if (point.kind != PointKind::Npc || !ServiceTag(point.name, glyph, icon) || GameMapIcons::Near(point.game.x, point.game.y, 250.f) || IsRepeatedBank(point, drawn_banks)) {
                 continue;
             }
             const auto at = to_screen(point.game.x, point.game.y);
