@@ -535,14 +535,26 @@ namespace {
                         Log::Log("inventory window: no slot of the game's with hash %u", slot_hash);
                         return;
                     }
-                    // the game reads more than the four words seen in its log: the rest is zero, not whatever the stack held
-                    struct {
-                        float x;
-                        float y;
-                        uint32_t kind;
-                        uint32_t item_id;
-                        uint32_t rest[28];
-                    } packet{22.f, 28.f, 0xB, upgrade_id, {}};
+                    // The game's mouse-up over a slot, as its log shows it when an item is held: where, what is held (0xB: an item), which,
+                    // and a pointer to the game's own record of the item on the cursor. That record is in the game's program and was put there
+                    // by the use message just sent; it holds the item's id, which is how it is known to be the right one (and that this is
+                    // the same game build).
+                    constexpr uintptr_t HELD_ITEM_RECORD = 0x815E38; // from the start of Gw.exe, build 39167
+                    const auto record = reinterpret_cast<const uint32_t*>(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) + HELD_ITEM_RECORD);
+                    if (IsBadReadPtr(record, 16) || record[2] != upgrade_id) {
+                        Log::Log("inventory window: the game's record of the held item does not hold %u (%u): not telling the slot", upgrade_id, IsBadReadPtr(record, 16) ? 0u : record[2]);
+                        Toast("The game did not pick the upgrade up.");
+                        return;
+                    }
+                    const float x = 22.f;
+                    const float y = 28.f;
+                    uint32_t packet[8] = {};
+                    std::memcpy(&packet[0], &x, 4);
+                    std::memcpy(&packet[1], &y, 4);
+                    packet[2] = 0xB;
+                    packet[3] = upgrade_id;
+                    packet[4] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(record));
+                    std::memcpy(&packet[7], &x, 4);
                     Log::Log("inventory window: telling slot frame %u the mouse went up with the upgrade held", slot->frame_id);
                     GW::UI::SendFrameUIMessage(slot, GW::UI::UIMessage::kMouseUp, &packet);
                     Log::Log("inventory window: told");

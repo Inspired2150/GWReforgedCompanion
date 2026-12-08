@@ -306,16 +306,6 @@ namespace {
         if (pending_mode == 0) {
             GW::UI::ButtonClick(slot);
         }
-        else if (pending_mode == 2) {
-            // what the game itself sends the slot when an item is held and the mouse goes up over it: where, what is held (0xB = an item), and which
-            struct {
-                float x;
-                float y;
-                uint32_t kind;
-                uint32_t item_id;
-            } packet{22.f, 28.f, 0xB, pending_item_id};
-            GW::UI::SendFrameUIMessage(slot, GW::UI::UIMessage::kMouseUp, &packet);
-        }
         else {
             GW::UI::UIPacket::kMouseAction packet{slot->frame_id, slot->child_offset_id, GW::UI::UIPacket::ActionState::MouseDown, nullptr, nullptr};
             GW::UI::SendFrameUIMessage(slot, GW::UI::UIMessage::kMouseClick2, &packet);
@@ -325,6 +315,24 @@ namespace {
             GW::UI::SendFrameUIMessage(slot, GW::UI::UIMessage::kMouseClick2, &packet);
         }
         Log::Log("probe: clicked");
+    }
+
+    // /probe peek <hex address>: what is there, and which module it belongs to
+    void Peek(const uintptr_t address)
+    {
+        HMODULE module = nullptr;
+        char name[MAX_PATH] = "";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<const char*>(address), &module)) {
+            GetModuleFileNameA(module, name, MAX_PATH);
+        }
+        MEMORY_BASIC_INFORMATION info{};
+        VirtualQuery(reinterpret_cast<const void*>(address), &info, sizeof(info));
+        const auto exe = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+        Log::Log("probe: peek %p: module %p %s, exe base %p, region base %p alloc base %p protect 0x%X type 0x%X", reinterpret_cast<void*>(address), static_cast<void*>(module), name, reinterpret_cast<void*>(exe), info.BaseAddress, info.AllocationBase, info.Protect, info.Type);
+        if (Readable(reinterpret_cast<const void*>(address))) {
+            const auto words = reinterpret_cast<const uint32_t*>(address);
+            Log::Log("probe: peek words %08X %08X %08X %08X %08X %08X %08X %08X", words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7]);
+        }
     }
 
     // ---- an experiment for the inventory window ----
@@ -398,6 +406,9 @@ namespace {
             Log::Log("probe: apply %u: use message, then the slot %u", id, pending_slot_hash);
             GW::UI::SendUIMessage(GW::UI::UIMessage::kSendUseItem, reinterpret_cast<void*>(static_cast<uintptr_t>(id)));
             pending_due = GetTickCount64() + 250;
+        }
+        else if (what == L"peek" && argc > 2) {
+            Peek(static_cast<uintptr_t>(std::wcstoull(argv[2], nullptr, 16)));
         }
         else if (what == L"cover") {
             cover = !cover;
