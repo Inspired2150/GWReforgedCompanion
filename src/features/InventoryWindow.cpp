@@ -12,6 +12,7 @@
 #include <GWCA/Managers/ItemMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/GameEntities/Hero.h>
+#include <GWCA/Managers/MemoryMgr.h>
 #include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/PlayerMgr.h>
 #include <GWCA/Managers/SkillbarMgr.h>
@@ -40,6 +41,7 @@ namespace {
 
     std::atomic<bool> window_open = false;
     std::atomic<uint32_t> inventory_agent = 0;
+    std::atomic<int> window_rect[4] = {0, 0, 0, 0}; // where the window is on the screen, for the game thread
     int selected_bag = 0;
 
     bool Within(const GW::UI::Frame* frame, const GW::UI::Frame* root)
@@ -354,6 +356,21 @@ namespace {
     }
 
     // What a double click does: wear it, or use it
+    // Puts an item on a character or a hero. The game's own message is used for a hero, whose id GWCA's call may not take.
+    void EquipTo(const GW::Item* item, const uint32_t agent_id)
+    {
+        if (!agent_id || agent_id == GW::Agents::GetControlledCharacterId()) {
+            GW::Items::EquipItem(item, agent_id);
+            return;
+        }
+        struct Packet {
+            uint32_t item_id;
+            uint32_t agent_id;
+        } packet{item->item_id, agent_id};
+        Log::Log("inventory window: equip item %u on hero agent %u", packet.item_id, packet.agent_id);
+        GW::UI::SendUIMessage(GW::UI::UIMessage::kEquipItem, &packet);
+    }
+
     void UseOrEquip(const uint32_t item_id, const uint32_t agent_id)
     {
         GW::GameThread::Enqueue([item_id, agent_id] {
@@ -362,7 +379,7 @@ namespace {
                 return;
             }
             if (Equippable(item)) {
-                GW::Items::EquipItem(item, agent_id);
+                EquipTo(item, agent_id);
             }
             else {
                 GW::Items::UseItem(item);
@@ -689,7 +706,7 @@ namespace {
     {
         Later(milliseconds, [item_id, agent_id] {
             if (const auto item = GW::Items::GetItemById(item_id)) {
-                GW::Items::EquipItem(item, agent_id);
+                EquipTo(item, agent_id);
             }
         });
     }
@@ -866,6 +883,26 @@ void InventoryWindow::Update(float)
     if (!window_open.load()) {
         return;
     }
+    // The game still reads the mouse under our window and raises tooltips for its own slots there; they would show over ours
+    {
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        if (const auto handle = GW::MemoryMgr::GetGWWindowHandle()) {
+            ScreenToClient(handle, &cursor);
+        }
+        if (cursor.x >= window_rect[0].load() && cursor.x < window_rect[2].load() && cursor.y >= window_rect[1].load() && cursor.y < window_rect[3].load()) {
+            for (uint32_t id = 1; id < 4096; id++) {
+                const auto frame = GW::UI::GetFrameById(id);
+                if (!frame || !frame->IsVisible() || frame->template_type != 2 || frame->child_offset_id != 0xFFFFFFFFu) {
+                    continue;
+                }
+                const auto parent = frame->relation.parent ? frame->relation.GetParent() : nullptr;
+                if (parent && parent->frame_id == 1) {
+                    GW::UI::SetFrameVisible(frame, false);
+                }
+            }
+        }
+    }
     uint32_t agent = 0;
     if (GW::UI::SendUIMessage(GW::UI::UIMessage::kGetInventoryAgentId, nullptr, &agent) && agent) {
         inventory_agent.store(agent);
@@ -916,6 +953,10 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     const auto hole_max = view.At(HOLE_RIGHT, HOLE_BOTTOM);
     const auto draw_list = ImGui::GetBackgroundDrawList();
     const float top_dy = (game_min.y - model_min.y) / u;
+    window_rect[0].store(static_cast<int>(min.x));
+    window_rect[1].store(static_cast<int>(min.y));
+    window_rect[2].store(static_cast<int>(max.x));
+    window_rect[3].store(static_cast<int>(max.y));
 
     // the mouse is ours everywhere on the window except the hole, and the strip where the game's title bar is, which
     // stays the game's so that the window can still be dragged
@@ -983,7 +1024,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             const ImU32 dot = (over_grab || in_band || moving) ? IM_COL32(236, 208, 140, 190) : IM_COL32(236, 232, 222, 70);
             for (int row = 0; row < 2; row++) {
                 for (int column = 0; column < 12; column++) {
-                    const ImVec2 at{std::round(game_max.x - (96.f - static_cast<float>(column) * 6.f) * u), std::round(game_min.y + (11.f + static_cast<float>(row) * 7.f) * u)};
+                    const ImVec2 at{std::round((band_min.x + band_max.x) / 2.f + (static_cast<float>(column) - 6.f) * 6.f * u), std::round(game_min.y + (10.f + static_cast<float>(row) * 7.f) * u)};
                     draw_list->AddRectFilled(at, {at.x + 2.f, at.y + 2.f}, dot);
                 }
             }
@@ -1282,8 +1323,22 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                 }
             }
         }
-        if (const auto held = inventory->weapon_sets[std::min<uint32_t>(inventory->active_weapon_set, 3u)].offhand; held && held->type == GW::Constants::ItemType::Shield) {
-            armour_total += ArmourOf(held);
+        {
+            const auto set_offhand_item = inventory->weapon_sets[std::min<uint32_t>(inventory->active_weapon_set, 3u)].offhand;
+            const auto held = set_offhand_item ? set_offhand_item : worn_offhand;
+            if (held && held->type == GW::Constants::ItemType::Shield) {
+                armour_total += ArmourOf(held);
+            }
+        }
+        static uint32_t armour_logged_for = 0;
+        if (armour_logged_for != agent_id && equipped) {
+            armour_logged_for = agent_id;
+            Log::Log("inventory window: armour of agent %u adds up to %d", agent_id, armour_total);
+            for (const auto item : equipped->items) {
+                if (item) {
+                    Log::Log("inventory window:   item %u type %u armour read %d, info: %s", item->item_id, static_cast<unsigned>(item->type), ArmourOf(item), Decoded(item->info_string).c_str());
+                }
+            }
         }
         const auto max_hp = GameData::MaxHp(living);
         struct Stat {
