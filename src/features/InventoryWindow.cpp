@@ -1919,8 +1919,8 @@ namespace {
 
     // ---- the Bags window (B): one window of all the bags, in the manner of Guild Wars 2's Inventory ----
 
-    // The game's Bags window's frame hash, to hide it while ours is up; unknown until the log has told it (0: the game's window stays)
-    constexpr uint32_t BAGS_HASH = 0;
+    // The game's Bags window's frame hash (it is made again each time the window opens, and gone when it closes)
+    constexpr uint32_t BAGS_HASH = 291586130u;
 
     std::string Grouped(const uint32_t number)
     {
@@ -2066,7 +2066,8 @@ namespace {
             draw_list->AddLine({close_min.x + pad, close_min.y + pad}, {close_max.x - pad, close_max.y - pad}, IM_COL32(240, 236, 226, 255), 2.f);
             draw_list->AddLine({close_max.x - pad, close_min.y + pad}, {close_min.x + pad, close_max.y - pad}, IM_COL32(240, 236, 226, 255), 2.f);
             if (close_hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active) {
-                bags_open.store(false);
+                // the same as the game's key: the game's window goes, and ours with it
+                GW::GameThread::Enqueue([] { GW::UI::Keypress(GW::UI::ControlAction_ToggleAllBags); });
             }
             // the header takes the window with it
             const auto header_min = min;
@@ -2271,57 +2272,20 @@ void InventoryWindow::Update(float)
     // and give it back afterwards if it was open
     static bool bags_hidden = false;
     static bool bags_were_open = false;
-    static bool game_bags_were_shown = false;
     const auto bags = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);
     if (options.bags_window) {
-        // Our window takes the place of the game's. Its key (B) shows and hides the game's window, and each of those is a sign to show or
-        // hide ours; the game's window itself is hidden from view while it counts as shown.
-        const bool game_bags_shown = bags && bags->visible();
-        if (game_bags_shown != game_bags_were_shown) {
-            bags_open.store(!bags_open.load());
-        }
-        game_bags_were_shown = game_bags_shown;
-        if (game_bags_shown) {
-            if (BAGS_HASH) {
-                if (const auto frame = FindByHash(BAGS_HASH)) {
-                    GW::UI::SetFrameVisible(frame, false);
-                }
-            }
-        }
-    }
-    // The game's own windows, written to the log whenever one appears or goes (until the Bags window's frame is known), to find which it is
-    if (!BAGS_HASH) {
-        static std::string last_listing;
-        static int listings = 0;
-        std::string listing;
-        std::vector<std::string> lines;
-        for (uint32_t id = 1; id < 4096; id++) {
+        // Our window takes the place of the game's: it is up while the game's window exists (its key, B, makes and unmakes it), and the
+        // game's is kept out of sight meanwhile
+        GW::UI::Frame* game_bags = nullptr;
+        for (uint32_t id = 1; id < 4096 && !game_bags; id++) {
             const auto frame = GW::UI::GetFrameById(id);
-            if (!frame || !frame->IsCreated() || frame->IsBeingDestroyed() || !frame->relation.parent) {
-                continue;
+            if (frame && frame->IsCreated() && !frame->IsBeingDestroyed() && frame->relation.frame_hash_id == BAGS_HASH) {
+                game_bags = frame;
             }
-            const auto parent = frame->relation.GetParent();
-            if (!parent || parent->frame_id != 9) {
-                continue;
-            }
-            const auto top_left = frame->position.GetTopLeftOnScreen(frame);
-            const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
-            if (!(top_left.x == top_left.x) || bottom_right.x - top_left.x > 1800.f) {
-                continue;
-            }
-            char line[200];
-            snprintf(line, sizeof(line), "frame %u hash %u child %u shown %d rect %.0f,%.0f-%.0f,%.0f (%.0f x %.0f)", id, frame->relation.frame_hash_id, frame->child_offset_id, frame->IsVisible() ? 1 : 0, top_left.x, top_left.y, bottom_right.x, bottom_right.y,
-                     bottom_right.x - top_left.x, bottom_right.y - top_left.y);
-            lines.emplace_back(line);
-            listing += std::to_string(frame->relation.frame_hash_id) + (frame->IsVisible() ? "v," : "h,");
         }
-        if (listing != last_listing && listings < 30) {
-            last_listing = listing;
-            listings++;
-            Log::Log("bags window: the game's windows are now (%zu):", lines.size());
-            for (const auto& line : lines) {
-                Log::Log("bags window:   %s", line.c_str());
-            }
+        bags_open.store(game_bags != nullptr);
+        if (game_bags && game_bags->IsVisible()) {
+            GW::UI::SetFrameVisible(game_bags, false);
         }
     }
     else if (window_open.load() && options.hide_bags) {
