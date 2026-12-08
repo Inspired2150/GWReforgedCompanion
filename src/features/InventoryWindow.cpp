@@ -1161,6 +1161,10 @@ void InventoryWindow::DrawPage()
     Toggle("Replace the game's inventory window", &options.visible, "Draws a window of its own over the game's, in the manner of Guild Wars 2's Hero window. The game's window stays open underneath, which is where the character is drawn.");
     Toggle("Keep the title bar draggable", &options.drag_band, "Leaves the strip where the game's title bar is to the game, so that dragging it moves the window.");
     Toggle("Keep the game's Bags window closed", &options.hide_bags, "The game opens its bags in a window of their own (B), which would show around this one. Closing it while this window is up leaves the bags in the grid here; it comes back afterwards if it was open.");
+    {
+        const auto bags = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);
+        ImGui::TextDisabled("Game's Bags window: %s (state 0x%x)", !bags ? "not found" : bags->visible() ? "open" : "closed", bags ? static_cast<unsigned>(bags->state) : 0u);
+    }
     Note("Version 1: equipment, weapon sets, the bags with double-click to equip or use, and the party's tabs. Dragging items and the right-click menu are not here yet.");
     EndCard();
 }
