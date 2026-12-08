@@ -420,7 +420,11 @@ namespace {
                         Log::Log("inventory window: upgrade %u: window steps aside for the game's bags", item->item_id);
                         suspended_since.store(GetTickCount64());
                         suspended_until.store(GetTickCount64() + 60000);
-                        GW::UI::SetWindowVisible(GW::UI::WindowID_InventoryBags, true);
+                        // the game's own key for its bags: showing the window by its id did nothing
+                        const auto bags_now = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);
+                        if (!bags_now || !bags_now->visible()) {
+                            GW::UI::Keypress(GW::UI::ControlAction_ToggleAllBags);
+                        }
                     }
                     else {
                         Toast("Use upgrades from the game's own bags (B).");
@@ -1075,7 +1079,7 @@ void InventoryWindow::Update(float)
         }
     }
     // the game's bags, shown for an upgrade, closing ends the hand-over: this window is back
-    if (GetTickCount64() < suspended_until.load() && GetTickCount64() > suspended_since.load() + 2000) {
+    if (GetTickCount64() < suspended_until.load() && GetTickCount64() > suspended_since.load() + 4000) {
         const auto shown_bags = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);
         if (!shown_bags || !shown_bags->visible()) {
             suspended_until.store(0);
