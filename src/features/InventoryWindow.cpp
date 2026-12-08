@@ -541,11 +541,13 @@ namespace {
                     // message alone does not fill it, so it is filled here: the same fields the game itself keeps ({?, 1, item id}).
                     constexpr uintptr_t HELD_ITEM_RECORD = 0x815E38; // from the start of Gw.exe, build 39167
                     const auto record = reinterpret_cast<uint32_t*>(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) + HELD_ITEM_RECORD);
-                    if (IsBadReadPtr(record, 16) || IsBadWritePtr(record, 16) || record[0] > 1 || record[1] > 1) {
+                    if (IsBadReadPtr(record, 16) || IsBadWritePtr(record, 16) || record[0] > 3 || record[1] > 1) {
                         Log::Log("inventory window: the game's record of the held item is not as expected (%u %u): not telling the slot", IsBadReadPtr(record, 16) ? 0u : record[0], IsBadReadPtr(record, 16) ? 0u : record[1]);
                         Toast("This version of the game is not known to this window; use the game's own bags.");
                         return;
                     }
+                    // idle, the game keeps {3, 0}; holding an item it keeps {0, 1, item id}
+                    record[0] = 0;
                     record[1] = 1;
                     record[2] = upgrade_id;
                     const float x = 22.f;
