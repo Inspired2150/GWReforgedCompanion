@@ -278,12 +278,7 @@ namespace {
             const auto grow = 8.f * view.u;
             draw_list->AddImage(Art(ghost), {min.x + grow, min.y + grow}, {max.x - grow, max.y - grow}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(120, 116, 108, 120));
         }
-        else if (empty_label) {
-            const auto font = Fonts::Quest();
-            const auto font_size = 9.5f * view.u;
-            const auto width = TextWidth(font, font_size, empty_label);
-            draw_list->AddText(font, font_size * Fonts::HudScale(), {min.x + ((max.x - min.x) - width) / 2.f, min.y + ((max.y - min.y) - font_size) / 2.f}, IM_COL32(90, 84, 72, 255), empty_label);
-        }
+        (void)empty_label; // no lettering on the slots
         // an inset frame: dark inside, a pale line below, and the colour of the item's quality round it
         const auto quality = item ? ItemTools::RarityColor(item) : 0u;
         const bool coloured = item && quality != IM_COL32(236, 232, 222, 255);
@@ -1090,9 +1085,6 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                 draw_list->AddImage(*disabled, view.At(dx + 23.f - sign / 2.f, 418.f + 23.f - sign / 2.f), view.At(dx + 23.f + sign / 2.f, 418.f + 23.f + sign / 2.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 225));
             }
         }
-        char number[4];
-        snprintf(number, sizeof(number), "%d", set + 1);
-        Shadow(draw_list, bold, 11.f * u, view.At(dx + 3.f, 370.f), active ? GOLD : MUTED, number);
         // a click on an empty place takes the set in hand; on an item it waits to see whether the item is being dragged
         if (!active && ((weapon.clicked && !inventory->weapon_sets[set].weapon) || (offhand.clicked && !inventory->weapon_sets[set].offhand))) {
             ActivateWeaponSet(set);
