@@ -1128,7 +1128,7 @@ namespace {
     // ---- the vault (Xunlai storage): its panes in one window, with a search ----
 
     // The Vault Box window's frame hash, to anchor to the game's own window; unknown until the probe has found it (0: ours is put at a fixed place)
-    constexpr uint32_t BANK_HASH = 0;
+    constexpr uint32_t BANK_HASH = 2315448754u;
 
     GW::Bag* StorageByPane(GW::Inventory* inventory, int pane)
     {
@@ -1218,7 +1218,10 @@ namespace {
 
         const auto mouse = ImGui::GetMousePos();
         const bool in_window = mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y;
-        if (in_window) {
+        // the strip where the game's title bar is stays the game's, so that its window can still be dragged (ours follows it)
+        const float band_height = 34.f * (view.u / std::max(0.9f, display.y / 1080.f));
+        const bool in_band = BANK_HASH && game_max.x > game_min.x && options.drag_band && mouse.x >= game_min.x && mouse.x < game_max.x && mouse.y >= game_min.y && mouse.y < game_min.y + band_height;
+        if (in_window && !in_band) {
             ImGui::SetNextFrameWantCaptureMouse(true);
         }
         const auto draw_list = ImGui::GetBackgroundDrawList();
