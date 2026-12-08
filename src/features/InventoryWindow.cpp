@@ -536,16 +536,18 @@ namespace {
                         return;
                     }
                     // The game's mouse-up over a slot, as its log shows it when an item is held: where, what is held (0xB: an item), which,
-                    // and a pointer to the game's own record of the item on the cursor. That record is in the game's program and was put there
-                    // by the use message just sent; it holds the item's id, which is how it is known to be the right one (and that this is
-                    // the same game build).
+                    // and a pointer to the game's own record of the item on the cursor. That record is in the game's program; the game
+                    // fills it when an upgrade is double-clicked in its bags, and reads the item from it when the slot is clicked. The use
+                    // message alone does not fill it, so it is filled here: the same fields the game itself keeps ({?, 1, item id}).
                     constexpr uintptr_t HELD_ITEM_RECORD = 0x815E38; // from the start of Gw.exe, build 39167
-                    const auto record = reinterpret_cast<const uint32_t*>(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) + HELD_ITEM_RECORD);
-                    if (IsBadReadPtr(record, 16) || record[2] != upgrade_id) {
-                        Log::Log("inventory window: the game's record of the held item does not hold %u (%u): not telling the slot", upgrade_id, IsBadReadPtr(record, 16) ? 0u : record[2]);
-                        Toast("The game did not pick the upgrade up.");
+                    const auto record = reinterpret_cast<uint32_t*>(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) + HELD_ITEM_RECORD);
+                    if (IsBadReadPtr(record, 16) || IsBadWritePtr(record, 16) || record[0] > 1 || record[1] > 1) {
+                        Log::Log("inventory window: the game's record of the held item is not as expected (%u %u): not telling the slot", IsBadReadPtr(record, 16) ? 0u : record[0], IsBadReadPtr(record, 16) ? 0u : record[1]);
+                        Toast("This version of the game is not known to this window; use the game's own bags.");
                         return;
                     }
+                    record[1] = 1;
+                    record[2] = upgrade_id;
                     const float x = 22.f;
                     const float y = 28.f;
                     uint32_t packet[8] = {};
