@@ -76,8 +76,8 @@ namespace {
         [[nodiscard]] ImVec2 At(const float dx, const float dy) const { return {std::round(origin.x + dx * u), std::round(origin.y + dy * u)}; }
     };
 
-    constexpr float WINDOW_LEFT = -300.f;
-    constexpr float WINDOW_RIGHT = 533.f;
+    constexpr float WINDOW_LEFT = -322.f;
+    constexpr float WINDOW_RIGHT = 555.f;
     constexpr float WINDOW_TOP_MARGIN = 22.f;  // above the game's title bar
     constexpr float WINDOW_BOTTOM = 718.f;     // below the top of the model's frame: the game's window is 702 units down when its bag grid is in it, and that grid has to be covered
     // the hole where the game's model shows through, between the two columns of the game's own slots
@@ -413,9 +413,9 @@ namespace {
     }
 
     // The game's strip of hero tabs: frames as big as one tab, in a row below the title
-    void ClickGameTab(const size_t index, const float u)
+    void ClickGameTab(const size_t index, const float u, const uint32_t agent_id)
     {
-        GW::GameThread::Enqueue([index, u] {
+        GW::GameThread::Enqueue([index, u, agent_id] {
             const auto window = FindByHash(WINDOW_HASH);
             if (!window) {
                 return;
@@ -454,21 +454,16 @@ namespace {
                 }
             }
             const auto target = button ? button : any;
-            if (target) {
-                // the game's strip may listen for the click on the tab or on the button in it: tell both, as a click goes (down, up, click)
-                const auto container = button ? button->relation.GetParent() : nullptr;
-                Log::Log("inventory window: tab %zu: frame %u (template %u), container %u", index, target->frame_id, target->template_type, container ? container->frame_id : 0u);
-                GW::UI::ButtonClick(target);
-                if (container) {
-                    const auto strip = container->relation.GetParent();
-                    for (const auto state : {GW::UI::UIPacket::ActionState::MouseDown, GW::UI::UIPacket::ActionState::MouseUp, GW::UI::UIPacket::ActionState::MouseClick}) {
-                        GW::UI::UIPacket::kMouseAction action{container->frame_id, container->child_offset_id, state};
-                        GW::UI::SendFrameUIMessage(strip ? strip : container, GW::UI::UIMessage::kMouseClick2, &action);
-                    }
-                }
-            }
-            else {
+            if (!target) {
                 Log::Log("inventory window: tab %zu not found", index);
+                return;
+            }
+            // The strip is the game's list of avatars; it is told which agent to select the way the game's own code does it
+            const auto container = button ? button->relation.GetParent() : target;
+            const auto strip = container ? container->relation.GetParent() : nullptr;
+            Log::Log("inventory window: tab %zu: agent %u, frame %u (template %u), strip %u", index, agent_id, target->frame_id, target->template_type, strip ? strip->frame_id : 0u);
+            if (strip) {
+                GW::UI::SendFrameUIMessage(strip, GW::UI::UIMessage::kFrameMessage_0x47, reinterpret_cast<void*>(static_cast<uintptr_t>(agent_id)));
             }
         });
     }
@@ -560,6 +555,27 @@ namespace {
         }
         GW::Bag* const all[5] = {inventory->backpack, inventory->belt_pouch, inventory->bag1, inventory->bag2, inventory->equipment_pack};
         return all[std::clamp(index, 0, 4)];
+    }
+
+    // The item a bag is carried as: the game marks it with the bag it makes
+    GW::Item* ItemOfBag(const GW::Bag* bag)
+    {
+        if (!bag) {
+            return nullptr;
+        }
+        if (bag->container_item) {
+            if (const auto item = GW::Items::GetItemById(bag->container_item)) {
+                return item;
+            }
+        }
+        if (const auto items = GW::Items::GetItemArray()) {
+            for (const auto item : *items) {
+                if (item && item->bag_equipped == bag) {
+                    return item;
+                }
+            }
+        }
+        return nullptr;
     }
 
     void Later(const ULONGLONG milliseconds, std::function<void()> action)
@@ -908,7 +924,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     const auto members = Members();
     for (size_t i = 0; i < members.size(); i++) {
         const auto& member = members[i];
-        const float dx = WINDOW_LEFT + 14.f + static_cast<float>(i) * 44.f;
+        const float dx = -290.f + static_cast<float>(i) * 44.f;
         const float dy = top_dy + 40.f;
         const auto tab_min = view.At(dx, dy);
         const auto tab_max = view.At(dx + 40.f, dy + 46.f);
@@ -924,7 +940,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         }
         draw_list->AddRect(tab_min, tab_max, selected ? GOLD : IM_COL32(86, 74, 50, 255), 0.f, 0, selected ? 2.f : 1.f);
         if (Over(tab_min, tab_max) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !selected) {
-            ClickGameTab(i, u);
+            ClickGameTab(i, u, member.agent_id);
         }
     }
 
@@ -971,7 +987,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         constexpr const char* labels[4] = {"Belt", "Bag 1", "Bag 2", "Equip"};
         for (int i = 0; i < 4; i++) {
             const auto bag = BagByIndex(player_inventory, i + 1);
-            const auto item = bag && bag->container_item ? GW::Items::GetItemById(bag->container_item) : nullptr;
+            const auto item = ItemOfBag(bag);
             Slot(draw_list, view, -290.f + static_cast<float>(i) * 48.f, 628.f, 46.f, item, false, labels[i]);
         }
     }
@@ -1196,7 +1212,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                 const auto& info = Decoded(held->info_string);
                 size_t from = 0;
                 int lines = 0;
-                while (from < info.size() && lines < 3) {
+                while (from < info.size() && lines < 4) {
                     auto to = info.find('\n', from);
                     if (to == std::string::npos) {
                         to = info.size();
@@ -1206,8 +1222,14 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                     if (line.find_first_not_of(" 	") == std::string::npos) {
                         continue;
                     }
-                    Shadow(draw_list, font, 12.f * u, view.At(260.f, line_y), MUTED, line.c_str());
-                    line_y += 15.f * Fonts::HudScale();
+                    {
+                        const auto size = 12.f * u * Fonts::HudScale();
+                        const auto at = view.At(260.f, line_y);
+                        const auto wrap = right - at.x;
+                        draw_list->AddText(font, size, {at.x + 1.f, at.y + 1.f}, IM_COL32(0, 0, 0, 180), line.c_str(), nullptr, wrap);
+                        draw_list->AddText(font, size, at, MUTED, line.c_str(), nullptr, wrap);
+                        line_y += font->CalcTextSizeA(size, FLT_MAX, wrap, line.c_str()).y / u + 3.f;
+                    }
                     lines++;
                 }
                 line_y += 4.f;
