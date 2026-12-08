@@ -26,6 +26,12 @@ runs on its own or side by side with GWToolbox++ (see [NOTICE.md](NOTICE.md) for
   another continent it leads to the boat.
 - **Minimap** and **Mission Map** overlays with the walkable terrain, markers, and your own pins. The minimap can paint
   that terrain with the zone's own ground textures, read from your Gw.dat.
+- **Inventory** (I), **Bags** (B) and **Vault**: your own windows in place of the game's, drawn like Guild Wars 2's. The
+  inventory shows the character or hero you pick, with their equipment, attributes and gear details, and you can apply a
+  rune, insignia, inscription or staff wrapping to the character's or a hero's gear from the window. The bag window has
+  a search box, a sort, your gold at the bottom, and the equipment pack as its own category. The vault is one resizable window for all
+  your storage panes, with search, drag and drop between it and your bags, deposit and withdraw gold, materials you can
+  drag out of, and a sort that groups by kind.
 - **Items**: a right-click menu on any item (deposit or withdraw it and everything like it, open its wiki page, destroy
   it, identify or salvage everything of a quality from a kit), and tooltip extras: salvage materials, trader prices for
   runes, insignias, dyes and materials, and the quest a quest item belongs to, inside square-cornered tooltips.
@@ -50,6 +56,8 @@ Everything is configured from the GW Companion window (its own floating button, 
 | ![Damage meter](docs/screenshots/damage-meter.png) | ![Damage meter breakdown](docs/screenshots/damage-meter-tooltip.png) |
 | **Minimap** | **Fast travel wheel** (hold a key, release to travel) |
 | ![Minimap](docs/screenshots/minimap.png) | ![Fast travel wheel](docs/screenshots/travel-wheel.png) |
+| **Inventory** | **Vault** |
+| ![Inventory](docs/screenshots/inventory.png) | ![Vault](docs/screenshots/vault.png) |
 
 The Guild Wars 2 style pieces are drawn from ArenaNet's textures, see [Art](#art) below.
 
