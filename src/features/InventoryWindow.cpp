@@ -1411,90 +1411,11 @@ namespace {
         ItemTools::WithdrawItem(item_id);
     }
 
-    // The game's own close button, in the corner of the Vault Box's title bar. A click on it is pressed the way the game's own buttons are;
-    // if the window is still there afterwards, a click made of the mouse messages is tried, and last the game's "close all windows" key.
+    // The Vault Box is closed with the game's own "close all windows" key. Clicking its small close button from here (by the button press,
+    // the game's click message, or the three mouse messages) was tried, and none of them closes it.
     void CloseVault()
     {
-        GW::GameThread::Enqueue([] {
-            const auto window = FindByHash(BANK_HASH);
-            if (!window) {
-                return;
-            }
-            const auto window_top = window->position.GetTopLeftOnScreen(window);
-            GW::UI::Frame* close = nullptr;
-            float furthest = -1.f;
-            for (uint32_t id = 1; id < 4096; id++) {
-                const auto frame = GW::UI::GetFrameById(id);
-                if (!Shown(frame) || frame == window || !Within(frame, window)) {
-                    continue;
-                }
-                const auto top_left = frame->position.GetTopLeftOnScreen(frame);
-                const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
-                if (bottom_right.x - top_left.x > 40.f || bottom_right.y - top_left.y > 40.f || top_left.y > window_top.y + 40.f) {
-                    continue;
-                }
-                Log::Log("bank window: title bar frame %u template %u type %u child %u rect %.0f,%.0f-%.0f,%.0f", frame->frame_id, frame->template_type, frame->type, frame->child_offset_id, top_left.x, top_left.y, bottom_right.x, bottom_right.y);
-                if (top_left.x > furthest) {
-                    furthest = top_left.x;
-                    close = frame;
-                }
-            }
-            if (!close) {
-                Log::Log("bank window: no close button found");
-                GW::UI::Keypress(GW::UI::ControlAction_CloseAllPanels);
-                return;
-            }
-            // what the game's own buttons are sent when they are clicked, as its log shows it: the click, with where in the button
-            // it was (the same two numbers again at the end)
-            const float where_x = 9.f;
-            const float where_y = 9.f;
-            uint32_t packet[8] = {};
-            std::memcpy(&packet[2], &where_x, 4);
-            std::memcpy(&packet[3], &where_y, 4);
-            packet[4] = 1;
-            packet[5] = 1;
-            std::memcpy(&packet[7], &where_x, 4);
-            GW::UI::SendFrameUIMessage(close, GW::UI::UIMessage::kMouseClick, packet);
-            // if the window is still there a moment later, the button press is tried, and last the game's "close all windows" key
-            Later(400, [] {
-                GW::GameThread::Enqueue([] {
-                    const auto window = FindByHash(BANK_HASH);
-                    if (!window) {
-                        return;
-                    }
-                    Log::Log("bank window: the click did not close it; trying the button press");
-                    const auto window_top = window->position.GetTopLeftOnScreen(window);
-                    GW::UI::Frame* close = nullptr;
-                    float furthest = -1.f;
-                    for (uint32_t id = 1; id < 4096; id++) {
-                        const auto frame = GW::UI::GetFrameById(id);
-                        if (!Shown(frame) || frame == window || !Within(frame, window)) {
-                            continue;
-                        }
-                        const auto top_left = frame->position.GetTopLeftOnScreen(frame);
-                        const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
-                        if (bottom_right.x - top_left.x > 40.f || bottom_right.y - top_left.y > 40.f || top_left.y > window_top.y + 40.f) {
-                            continue;
-                        }
-                        if (top_left.x > furthest) {
-                            furthest = top_left.x;
-                            close = frame;
-                        }
-                    }
-                    if (close) {
-                        GW::UI::ButtonClick(close);
-                    }
-                    Later(400, [] {
-                        GW::GameThread::Enqueue([] {
-                            if (FindByHash(BANK_HASH)) {
-                                Log::Log("bank window: still open; closing all windows");
-                                GW::UI::Keypress(GW::UI::ControlAction_CloseAllPanels);
-                            }
-                        });
-                    });
-                });
-            });
-        });
+        GW::GameThread::Enqueue([] { GW::UI::Keypress(GW::UI::ControlAction_CloseAllPanels); });
     }
 
     void DrawBank()
@@ -1561,8 +1482,19 @@ namespace {
             ImGui::SetNextFrameWantCaptureMouse(true);
         }
         const auto draw_list = ImGui::GetBackgroundDrawList();
-        const ImVec2 off_screen{max.x + 40.f, max.y + 40.f};
-        DrawPanelBackdrop(draw_list, min, max, off_screen, off_screen, u);
+        // the painted slate, with edges of a fixed size so that its soft edge is where the window ends however big the window is
+        {
+            static IDirect3DTexture9** paint = nullptr;
+            if (!paint) {
+                paint = Textures::FromAsset("gw2/completion/backdrop.png");
+            }
+            const auto ring = std::round(14.f * u);
+            draw_list->AddRectFilled({min.x + ring, min.y + ring}, {max.x - ring, max.y - ring}, IM_COL32(20, 23, 27, 255));
+            if (paint && *paint) {
+                const auto bleed = std::round(8.f * u);
+                NineSlice(draw_list, *paint, {min.x - bleed, min.y - bleed}, {max.x + bleed, max.y + bleed}, 0.09f, 0.12f, std::round(44.f * u), IM_COL32(255, 255, 255, 250));
+            }
+        }
         const auto font = Fonts::Quest();
         const auto bold = Fonts::QuestBold();
 
