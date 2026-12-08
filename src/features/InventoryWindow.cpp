@@ -585,11 +585,22 @@ namespace {
     }
 
     // The armour a worn piece gives, read from the text the game builds for its tooltip
-    int ArmourOf(const GW::Item* item)
+    // "Armor: 60", or "Armor: 3-60 (depends on level)" for the gear a hero starts with, which grows with their level
+    int ArmourOf(const GW::Item* item, const int level)
     {
         const auto& info = Decoded(item->info_string);
         const auto at = info.find("Armor:");
-        return at == std::string::npos ? 0 : std::atoi(info.c_str() + at + 6);
+        if (at == std::string::npos) {
+            return 0;
+        }
+        char* end = nullptr;
+        const auto low = static_cast<int>(std::strtol(info.c_str() + at + 6, &end, 10));
+        if (end && *end == '-' && info.find("depends on level") != std::string::npos) {
+            const auto high = static_cast<int>(std::strtol(end + 1, nullptr, 10));
+            const auto step = static_cast<float>(std::clamp(level, 1, 20) - 1) / 19.f;
+            return low + static_cast<int>(std::lround(static_cast<float>(high - low) * step));
+        }
+        return low;
     }
 
     const std::string& AttributeName(const uint32_t name_id)
@@ -1315,19 +1326,22 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         }
 
         // the numbers, two to a row, each with its picture
+        // every piece carries the character's whole rating: it is their average, with a shield added on top
         int armour_total = 0;
+        const int level_now = static_cast<int>(living->level);
         if (equipped) {
             for (const auto item : equipped->items) {
                 if (item && (item->type == GW::Constants::ItemType::Headpiece || item->type == GW::Constants::ItemType::Chestpiece || item->type == GW::Constants::ItemType::Gloves || item->type == GW::Constants::ItemType::Leggings || item->type == GW::Constants::ItemType::Boots)) {
-                    armour_total += ArmourOf(item);
+                    armour_total += ArmourOf(item, level_now);
                 }
             }
         }
+        armour_total = static_cast<int>(std::lround(static_cast<float>(armour_total) / 5.f));
         {
             const auto set_offhand_item = inventory->weapon_sets[std::min<uint32_t>(inventory->active_weapon_set, 3u)].offhand;
             const auto held = set_offhand_item ? set_offhand_item : worn_offhand;
             if (held && held->type == GW::Constants::ItemType::Shield) {
-                armour_total += ArmourOf(held);
+                armour_total += ArmourOf(held, level_now);
             }
         }
         static uint32_t armour_logged_for = 0;
@@ -1336,7 +1350,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             Log::Log("inventory window: armour of agent %u adds up to %d", agent_id, armour_total);
             for (const auto item : equipped->items) {
                 if (item) {
-                    Log::Log("inventory window:   item %u type %u armour read %d, info: %s", item->item_id, static_cast<unsigned>(item->type), ArmourOf(item), Decoded(item->info_string).c_str());
+                    Log::Log("inventory window:   item %u type %u armour read %d, info: %s", item->item_id, static_cast<unsigned>(item->type), ArmourOf(item, level_now), Decoded(item->info_string).c_str());
                 }
             }
         }
@@ -1369,7 +1383,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         const Stat stats[3] = {
             {"gw2/inventory/stat_health.png", max_hp ? std::to_string(max_hp) : (stood_in ? std::string("-") : std::format("{:.0f}%", living->hp * 100.f)), "Health"},
             {"gw2/inventory/stat_energy.png", living->max_energy ? std::to_string(living->max_energy) : (energy_estimate ? std::format("{} (est.)", energy_estimate) : std::string("-")), living->max_energy ? "Energy" : "Energy (estimated: the game only tells a character its own, so this is the base 20 plus what the gear gives)"},
-            {"gw2/inventory/stat_armour.png", std::to_string(armour_total), "Armour"},
+            {"gw2/inventory/stat_armour.png", std::to_string(armour_total), "Armour rating: the average of the five pieces worn, and a shield's on top. Runes and insignias are not counted."},
         };
         for (int i = 0; i < 3; i++) {
             const float cell_x = 252.f + static_cast<float>(i % 2) * 138.f;
