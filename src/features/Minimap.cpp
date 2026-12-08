@@ -487,6 +487,10 @@ void Minimap::DrawParty(ImDrawList* draw_list, const std::function<ImVec2(float,
             if (at.x < min.x || at.x > max.x || at.y < min.y || at.y > max.y) {
                 continue;
             }
+            // someone the game already marks with an icon (a shrine's beacon, a merchant) gets no dot on top of it
+            if (options.show_game_icons && !in_party(living) && GameMapIcons::Near(living->pos.x, living->pos.y, 150.f)) {
+                continue;
+            }
             if (living->GetIsDead() && IsPartyHero(living)) {
                 const auto size = radius * 4.8f;
                 if (MapIcons::Draw(draw_list, MapIcons::Icon::DeadHero, at, size)) {
