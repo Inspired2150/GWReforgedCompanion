@@ -2075,8 +2075,8 @@ namespace {
         }
 
         // the badge with the bag, standing over the corner
-        if (const auto bag_picture = Art("ghost_bag.png")) {
-            draw_list->AddImage(bag_picture, view.At(-8.f, -10.f), view.At(40.f, 38.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 245));
+        if (const auto bag_picture = Art("bag_badge.png")) {
+            draw_list->AddImage(bag_picture, view.At(-10.f, -12.f), view.At(42.f, 40.f));
         }
         Shadow(draw_list, font, 27.f * u, view.At(68.f, 6.f), IM_COL32(250, 244, 225, 255), "Bags");
         Shadow(draw_list, font, 12.f * u, {view.At(68.f, 0.f).x + TextWidth(font, 27.f * u, "Bags") + 8.f * u, view.At(0.f, 14.f).y}, IM_COL32(235, 228, 210, 255), "[B]");
