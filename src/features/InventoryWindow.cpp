@@ -253,6 +253,21 @@ namespace {
         return entry ? *entry : nullptr;
     }
 
+    // A picture drawn so that its edges keep their size: the corners as they are, the sides stretched along themselves, the middle over the rest.
+    // `margin_u` and `margin_v` are how much of the picture, as a fraction, is edge; `edge` how big the edge is drawn, in pixels.
+    void NineSlice(ImDrawList* draw_list, IDirect3DTexture9* texture, const ImVec2& min, const ImVec2& max, const float margin_u, const float margin_v, const float edge, const ImU32 tint)
+    {
+        const float x[4] = {min.x, min.x + edge, max.x - edge, max.x};
+        const float y[4] = {min.y, min.y + edge, max.y - edge, max.y};
+        const float u[4] = {0.f, margin_u, 1.f - margin_u, 1.f};
+        const float v[4] = {0.f, margin_v, 1.f - margin_v, 1.f};
+        for (int row = 0; row < 3; row++) {
+            for (int column = 0; column < 3; column++) {
+                draw_list->AddImage(texture, {x[column], y[row]}, {x[column + 1], y[row + 1]}, {u[column], v[row]}, {u[column + 1], v[row + 1]}, tint);
+            }
+        }
+    }
+
     SlotResult Slot(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float size, const GW::Item* item, const bool highlight, const char* empty_label = nullptr, const Spot& spot = {}, const char* note = nullptr, const char* ghost = nullptr)
     {
         SlotResult result;
@@ -1266,19 +1281,30 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     const auto player_inventory = GW::Items::GetInventory();
 
     // ---- the bags ----
-    // the darker well the slots sit in, as in the Hero window's list: a flat dark plate with a fine edge
+    // the darker well the slots sit in: the same dry-brush painted panel as the window, darker, with ink splashes round its edge
     {
-        const auto well_min = view.At(-300.f, -22.f);
-        const auto well_max = view.At(-40.f, 690.f);
-        if (const auto well = Art("well.png")) {
-            draw_list->AddImage(well, well_min, well_max, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 235));
+        const auto well_min = view.At(-298.f, -26.f);
+        const auto well_max = view.At(-38.f, 692.f);
+        if (const auto well = Art("well_ink.png")) {
+            NineSlice(draw_list, well, well_min, well_max, 0.07f, 0.1f, 24.f * u, IM_COL32(130, 130, 134, 250));
         }
         else {
-            draw_list->AddRectFilled(well_min, well_max, IM_COL32(39, 39, 39, 235));
+            draw_list->AddRectFilled(well_min, well_max, IM_COL32(30, 30, 33, 235));
         }
-        draw_list->AddRect(well_min, well_max, IM_COL32(0, 0, 0, 230));
-        draw_list->AddLine({well_min.x + 1.f, well_min.y + 1.f}, {well_max.x - 1.f, well_min.y + 1.f}, IM_COL32(255, 245, 225, 22));
-        draw_list->AddLine({well_min.x + 1.f, well_min.y + 1.f}, {well_min.x + 1.f, well_max.y - 1.f}, IM_COL32(255, 245, 225, 14));
+        struct Splash {
+            float dx, dy, size;
+            const char* art;
+        };
+        static const Splash splashes[] = {
+            {-304.f, -30.f, 20.f, "splat1.png"}, {-58.f, -34.f, 16.f, "splat2.png"}, {-40.f, 48.f, 18.f, "splat3.png"}, {-308.f, 290.f, 22.f, "splat2.png"},
+            {-302.f, 640.f, 18.f, "splat1.png"}, {-62.f, 688.f, 22.f, "splat3.png"}, {-42.f, 420.f, 16.f, "splat1.png"}, {-240.f, -36.f, 14.f, "splat3.png"},
+            {-120.f, 696.f, 14.f, "splat2.png"}, {-312.f, 150.f, 14.f, "splat3.png"},
+        };
+        for (const auto& splash : splashes) {
+            if (const auto art = Art(splash.art)) {
+                draw_list->AddImage(art, view.At(splash.dx, splash.dy), view.At(splash.dx + splash.size, splash.dy + splash.size), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(4, 4, 6, 200));
+            }
+        }
     }
     SectionTitle(draw_list, view, -290.f, -12.f, "Bags");
     // one grid for the pack, the belt pouch and the two bags, as if they were a single bag
