@@ -42,6 +42,9 @@ public:
     // The colour the game names an item in: green, purple, gold, blue or white
     static ImU32 RarityColor(const GW::Item* item);
 
+    // Opens the right-click menu for an item, as it would be on the game's own slots; for places that draw items themselves
+    static void OpenMenu(const GW::Item* item);
+
 private:
     void DrawPage();
 };

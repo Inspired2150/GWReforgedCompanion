@@ -1828,6 +1828,13 @@ ImU32 ItemTools::RarityColor(const GW::Item* item)
     return ::RarityColor(item);
 }
 
+void ItemTools::OpenMenu(const GW::Item* item)
+{
+    if (item && options.right_click_menu && MenuAllowed()) {
+        BeginMenu(item);
+    }
+}
+
 void ItemTools::Init()
 {
     Settings::Register("Items", &options);

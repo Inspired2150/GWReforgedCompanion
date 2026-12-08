@@ -328,6 +328,9 @@ namespace {
             result.clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
             result.double_clicked = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
             result.right_clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+            if (item && result.right_clicked && !drag.active) {
+                ItemTools::OpenMenu(item);
+            }
             if (drag.active && spot.kind != Spot::None) {
                 hovered_drop = spot;
                 draw_list->AddRect(min, max, GOLD, 0.f, 0, 2.f);
@@ -370,6 +373,8 @@ namespace {
         }
     }
 
+    void Toast(const std::string& text);
+
     // What a double click does: wear it, or use it
     // Puts an item on a character or a hero. The game's own message is used for a hero, whose id GWCA's call may not take.
     void EquipTo(const GW::Item* item, const uint32_t agent_id)
@@ -395,9 +400,24 @@ namespace {
             }
             if (Equippable(item)) {
                 EquipTo(item, agent_id);
+                return;
             }
-            else {
-                GW::Items::UseItem(item);
+            // only what is used by itself: upgrades, kits and dyes ask the game for a target, and that is for its own windows
+            using GW::Constants::ItemType;
+            switch (item->type) {
+                case ItemType::Usable:
+                case ItemType::Scroll:
+                case ItemType::Present:
+                case ItemType::Minipet:
+                    GW::Items::UseItem(item);
+                    break;
+                case ItemType::Rune_Mod:
+                case ItemType::Kit:
+                case ItemType::Dye:
+                    Toast("Use upgrades, kits and dyes from the game's own bags (B).");
+                    break;
+                default:
+                    break;
             }
         });
     }
