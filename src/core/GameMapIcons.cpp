@@ -113,8 +113,13 @@ void GameMapIcons::Draw(ImDrawList* draw_list, const ToScreen& to_screen, const 
         }
         auto ours = MapIcons::Icon::Npc;
         if (Ours(icon.model_id, ours)) {
+            static std::set<uint64_t> told;
+            if (told.insert(static_cast<uint64_t>(GW::Map::GetMapID()) << 32 | icon.model_id).second) {
+                const auto info = GW::Map::GetMapInfo(GW::Map::GetMapID());
+                Log::Log("map icon: file %u at %.0f,%.0f drawn as icon %d, region type %d, one of ours within 600: %d", icon.model_id, icon.X, icon.Y, static_cast<int>(ours), info ? static_cast<int>(info->type) : -1, MissionMap::ExitNear(icon.X, icon.Y, 600.f) ? 1 : 0);
+            }
             // our own exit marker is already there: one icon, not two
-            if (ours == MapIcons::Icon::Exit && MissionMap::ExitNear(icon.X, icon.Y, 600.f)) {
+            if ((ours == MapIcons::Icon::Exit || ours == MapIcons::Icon::StairsUp || ours == MapIcons::Icon::Dungeon) && MissionMap::ExitNear(icon.X, icon.Y, 600.f)) {
                 continue;
             }
             if (MapIcons::Draw(draw_list, ours, at, size)) {
