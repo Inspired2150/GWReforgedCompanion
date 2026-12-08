@@ -186,7 +186,45 @@ namespace {
 
     // ---- energy ----
 
-    // A row of diamonds, as the Guild Wars 2 resource pips: each stands for a twelfth of your energy
+    // Guild Wars 2's row of eight gems, which light one by one as the energy rises: nine pictures, from none lit to all lit. It is drawn
+    // 0.62 as wide as the half of the bar it stands over, and `bottom` is the lower edge of its picture, so everything it takes lies above that.
+    constexpr float ENERGY_ART_SHARE = 0.62f;
+    constexpr float ENERGY_ART_ASPECT = 44.f / 140.f;
+    // How far above the skills the pet bar's lower edge is kept when the gems are shown: the picture is 217 * 0.62 * 44 / 140, about 42, tall; its
+    // top 6 of 44 are empty, and a few more are left clear
+    constexpr float ENERGY_ROOM = 43.f;
+
+    bool DrawEnergyArt(ImDrawList* draw_list, const ImVec2& bottom_left, const float width, const GW::AgentLiving* player, const float scale)
+    {
+        static IDirect3DTexture9** pictures[9] = {};
+        static bool asked = false;
+        if (!asked) {
+            asked = true;
+            for (int i = 0; i < 9; i++) {
+                pictures[i] = Textures::FromAsset(std::format("gw2/energy/energy_{}.png", i));
+            }
+        }
+        const auto fraction = std::clamp(player->energy, 0.f, 1.f);
+        const auto lit = std::clamp(static_cast<int>(std::lround(fraction * 8.f)), 0, 8);
+        const auto picture = pictures[lit];
+        if (!picture || !*picture) {
+            return false;
+        }
+        const auto art_width = width * ENERGY_ART_SHARE;
+        const auto art_height = art_width * ENERGY_ART_ASPECT;
+        const ImVec2 min{bottom_left.x, bottom_left.y - art_height};
+        draw_list->AddImage(*picture, min, {min.x + art_width, bottom_left.y});
+        if (player->max_energy) {
+            char text[32];
+            snprintf(text, sizeof(text), "%.0f", std::floor(fraction * static_cast<float>(player->max_energy)));
+            const auto size = 17.f * scale;
+            const auto extent = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, text);
+            ShadowedText(draw_list, size, {min.x - extent.x - 8.f * scale, min.y + art_height / 2.f - extent.y / 2.f}, IM_COL32(178, 214, 255, 255), text);
+        }
+        return true;
+    }
+
+    // A row of diamonds, as the Guild Wars 2 resource pips: each stands for a twelfth of your energy (kept for when the pictures are not there)
     void DrawEnergy(ImDrawList* draw_list, const ImVec2& min, const float width, const GW::AgentLiving* player, const float scale)
     {
         constexpr int count = 12;
@@ -482,7 +520,9 @@ void ActionBar::Draw(IDirect3DDevice9*)
     }
     DrawGlobe(draw_list, {centre_x, slot_bottom - globe / 2.f + 7.f * scale}, globe / 2.f, player, scale);
     if (options.show_energy) {
-        DrawEnergy(draw_list, {left_x, slot_top - 30.f * scale}, half_width, player, scale);
+        if (!DrawEnergyArt(draw_list, {left_x, slot_top - 2.f * scale}, half_width, player, scale)) {
+            DrawEnergy(draw_list, {left_x, slot_top - 30.f * scale}, half_width, player, scale);
+        }
     }
     if (options.show_effects) {
         DrawEffects(draw_list, {right_x, slot_top - 14.f * scale}, half_width, scale);
@@ -499,7 +539,7 @@ bool ActionBar::LeftHalfAnchor(ImVec2& bottom_left, float& width, float& scale)
     const auto side = 9.f * scale;
     width = 4.f * slot + 3.f * gap;
     const auto slot_top = std::round(display.y - options.raise * scale) - slot;
-    bottom_left = {std::round(std::round(display.x / 2.f) - globe / 2.f - side - width), slot_top - (options.show_energy ? 34.f : 8.f) * scale};
+    bottom_left = {std::round(std::round(display.x / 2.f) - globe / 2.f - side - width), slot_top - (options.show_energy ? ENERGY_ROOM : 8.f) * scale};
     return true;
 }
 
