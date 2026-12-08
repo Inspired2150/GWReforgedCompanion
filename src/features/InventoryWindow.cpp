@@ -1034,6 +1034,11 @@ namespace {
             return;
         }
         const bool from_worn = from.kind == Spot::Equipment || from.kind == Spot::WeaponSet;
+        // a hero's armour can only be replaced, never taken off: the game does not allow it, and asking it to drops the connection
+        if (from.kind == Spot::Equipment && from.a < 5 && agent_id != GW::Agents::GetControlledCharacterId() && (to.kind == Spot::BagSlot || to.kind == Spot::BagTab)) {
+            Toast("A hero's armour cannot be taken off, only replaced.");
+            return;
+        }
         switch (to.kind) {
             case Spot::BagSlot:
             case Spot::BagTab: {
