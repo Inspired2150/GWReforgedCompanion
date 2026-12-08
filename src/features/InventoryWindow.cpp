@@ -576,6 +576,10 @@ namespace {
         const auto line_max = view.At(dx + 232.f, dy + 24.f);
         if (const auto line = Art("line.png")) {
             draw_list->AddImage(line, line_min, line_max);
+            // and a stroke of ink that starts in a blob, as under the Hero window's search bar
+            if (const auto stroke = Art("brush_blob.png")) {
+                draw_list->AddImage(stroke, view.At(dx - 4.f, dy + 14.f), view.At(dx + 150.f, dy + 26.f));
+            }
         }
         else {
             draw_list->AddRectFilled(line_min, {line_max.x, line_min.y + 1.f}, IM_COL32(236, 232, 222, 90));
@@ -1291,19 +1295,10 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         else {
             draw_list->AddRectFilled(well_min, well_max, IM_COL32(30, 30, 33, 235));
         }
-        struct Splash {
-            float dx, dy, size;
-            const char* art;
-        };
-        static const Splash splashes[] = {
-            {-304.f, -30.f, 20.f, "splat1.png"}, {-58.f, -34.f, 16.f, "splat2.png"}, {-40.f, 48.f, 18.f, "splat3.png"}, {-308.f, 290.f, 22.f, "splat2.png"},
-            {-302.f, 640.f, 18.f, "splat1.png"}, {-62.f, 688.f, 22.f, "splat3.png"}, {-42.f, 420.f, 16.f, "splat1.png"}, {-240.f, -36.f, 14.f, "splat3.png"},
-            {-120.f, 696.f, 14.f, "splat2.png"}, {-312.f, 150.f, 14.f, "splat3.png"},
-        };
-        for (const auto& splash : splashes) {
-            if (const auto art = Art(splash.art)) {
-                draw_list->AddImage(art, view.At(splash.dx, splash.dy), view.At(splash.dx + splash.size, splash.dy + splash.size), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(4, 4, 6, 200));
-            }
+        // a grey wash, like smoke on paper, along the top and bottom edges
+        if (const auto wash = Art("cloud_wash.png")) {
+            draw_list->AddImage(wash, view.At(-308.f, -42.f), view.At(-28.f, -6.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 110));
+            draw_list->AddImage(wash, view.At(-308.f, 676.f), view.At(-28.f, 712.f), {0.f, 1.f}, {1.f, 0.f}, IM_COL32(255, 255, 255, 110));
         }
     }
     SectionTitle(draw_list, view, -290.f, -12.f, "Bags");
