@@ -1344,8 +1344,8 @@ namespace {
                 continue;
             }
             const auto radius = 3.5f * scale;
-            // a skull about as big as the dot it replaces
-            if (MapIcons::Draw(draw_list, MapIcons::Icon::Skull, pos, radius * 2.f + 1.2f * scale)) {
+            // a skull a little bigger than the dot it replaces, so that it still reads as one
+            if (MapIcons::Draw(draw_list, MapIcons::Icon::Skull, pos, (radius * 2.f + 1.2f * scale) * 1.3f)) {
                 continue;
             }
             draw_list->AddCircleFilled(pos, radius, MOB_COLOR);
