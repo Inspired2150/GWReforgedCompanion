@@ -2050,17 +2050,13 @@ namespace {
         const auto draw_list = ImGui::GetBackgroundDrawList();
         const auto font = Fonts::Quest();
 
-        // the body: warm brown, see-through, with the painted soft edge over it
+        // the body: warm painted brown with a ragged edge, a little see-through
         {
-            static IDirect3DTexture9** paint = nullptr;
-            if (!paint) {
-                paint = Textures::FromAsset("gw2/completion/backdrop.png");
-            }
-            const auto ring = std::round(12.f * u);
-            draw_list->AddRectFilled({min.x + ring, min.y + ring}, {max.x - ring, max.y - ring}, IM_COL32(56, 40, 34, 232));
-            if (paint && *paint) {
-                const auto bleed = std::round(8.f * u);
-                NineSlice(draw_list, *paint, {min.x - bleed, min.y - bleed}, {max.x + bleed, max.y + bleed}, 0.09f, 0.12f, std::round(44.f * u), IM_COL32(255, 170, 130, 140));
+            const auto ring = std::round(34.f * u);
+            draw_list->AddRectFilled({min.x + ring, min.y + ring}, {max.x - ring, max.y - ring}, IM_COL32(40, 30, 26, 200));
+            if (const auto body = Art("body_warm.png")) {
+                const auto bleed = std::round(10.f * u);
+                NineSlice(draw_list, body, {min.x - bleed, min.y - bleed}, {max.x + bleed, max.y + bleed}, 0.09f, 0.12f, std::round(46.f * u), IM_COL32(255, 255, 255, 238));
             }
         }
         // the black ink band across the top, with a ragged edge, and the rail down the left
@@ -2229,8 +2225,13 @@ namespace {
         {
             const auto bar_min = view.At(8.f, HEIGHT - BAR);
             const auto bar_max = view.At(WIDTH - 8.f, HEIGHT - 4.f);
-            draw_list->AddRectFilledMultiColor(bar_min, bar_max, IM_COL32(80, 47, 38, 250), IM_COL32(80, 47, 38, 250), IM_COL32(46, 27, 21, 250), IM_COL32(46, 27, 21, 250));
-            draw_list->AddRectFilled(bar_min, {bar_max.x, bar_min.y + 1.f}, IM_COL32(176, 140, 100, 90));
+            if (const auto wood = Art("bar_wood.png")) {
+                draw_list->AddImage(wood, bar_min, bar_max, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 250));
+            }
+            else {
+                draw_list->AddRectFilledMultiColor(bar_min, bar_max, IM_COL32(80, 47, 38, 250), IM_COL32(80, 47, 38, 250), IM_COL32(46, 27, 21, 250), IM_COL32(46, 27, 21, 250));
+            }
+            draw_list->AddRectFilled(bar_min, {bar_max.x, bar_min.y + 1.f}, IM_COL32(176, 140, 100, 70));
             const auto wallet_min = view.At(40.f, HEIGHT - 40.f);
             const auto wallet_max = view.At(76.f, HEIGHT - 4.f);
             draw_list->AddRectFilled(wallet_min, wallet_max, IM_COL32(12, 10, 10, 255));
