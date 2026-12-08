@@ -922,10 +922,10 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     const auto mouse = ImGui::GetMousePos();
     const bool in_window = mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y;
     const bool in_hole = mouse.x >= hole_min.x && mouse.x < hole_max.x && mouse.y >= hole_min.y && mouse.y < hole_max.y;
-    // (the game's own title bar is not left to the game any more: part of it was a dead strip that let clicks through to the
-    // world; the whole top of the window is dragged by us instead, below)
-    const bool in_band = false;
-    if (in_window && !in_hole) {
+    const ImVec2 band_min{game_min.x, game_min.y};
+    const ImVec2 band_max{game_max.x, game_min.y + 35.f * u};
+    const bool in_band = options.drag_band && mouse.x >= band_min.x && mouse.x < band_max.x && mouse.y >= band_min.y && mouse.y < band_max.y;
+    if (in_window && !in_hole && !in_band) {
         ImGui::SetNextFrameWantCaptureMouse(true);
     }
 
@@ -951,6 +951,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         if (options.drag_band && over_grab && !in_band && !over_close && !drag.active && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             if (const auto position = GW::UI::GetWindowPosition(GW::UI::WindowID_Inventory); position && position->p2.x > position->p1.x && position->p2.y > position->p1.y) {
                 moving = true;
+                Log::Log("inventory window: move by the header: window %.0f,%.0f-%.0f,%.0f state 0x%X", position->p1.x, position->p1.y, position->p2.x, position->p2.y, position->state);
                 press = mouse;
                 start = *position;
                 scale = {(game_max.x - game_min.x) / (position->p2.x - position->p1.x), (game_max.y - game_min.y) / (position->p2.y - position->p1.y)};
@@ -976,12 +977,13 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                 }
             }
         }
-        // a grip of small dots at the right of the title, where the window can be taken
+        // the strip the game drags by, marked with a fine line under it and a grip of small dots
         if (options.drag_band) {
+            draw_list->AddRectFilled({band_min.x, std::round(band_max.y - 1.f)}, {band_max.x, std::round(band_max.y)}, (in_band || moving) ? IM_COL32(236, 208, 140, 90) : IM_COL32(236, 232, 222, 28));
             const ImU32 dot = (over_grab || in_band || moving) ? IM_COL32(236, 208, 140, 190) : IM_COL32(236, 232, 222, 70);
             for (int row = 0; row < 2; row++) {
                 for (int column = 0; column < 12; column++) {
-                    const auto at = view.At(WINDOW_RIGHT - 150.f + static_cast<float>(column) * 6.f, top_dy + 12.f + static_cast<float>(row) * 7.f);
+                    const ImVec2 at{std::round(game_max.x - (96.f - static_cast<float>(column) * 6.f) * u), std::round(game_min.y + (11.f + static_cast<float>(row) * 7.f) * u)};
                     draw_list->AddRectFilled(at, {at.x + 2.f, at.y + 2.f}, dot);
                 }
             }
@@ -1128,12 +1130,25 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     SectionTitle(draw_list, view, 4.f, 342.f, "Weapon sets");
     constexpr const char* weapon_labels[4] = {"Weapon set 1: weapon", "Weapon set 2: weapon", "Weapon set 3: weapon", "Weapon set 4: weapon"};
     constexpr const char* offhand_labels[4] = {"Weapon set 1: offhand or shield", "Weapon set 2: offhand or shield", "Weapon set 3: offhand or shield", "Weapon set 4: offhand or shield"};
+    // a hero has no weapon sets: what they hold is among what they wear, and is shown as the first set
+    const bool is_hero = agent_id != GW::Agents::GetControlledCharacterId();
+    GW::Item* worn_weapon = nullptr;
+    GW::Item* worn_offhand = nullptr;
+    if (equipped) {
+        for (const auto item : equipped->items) {
+            if (item && IsWeaponOrOffhand(item)) {
+                (IsOffhand(item) ? worn_offhand : worn_weapon) = item;
+            }
+        }
+    }
+    const auto set_weapon = [&](const int set) { return is_hero && set == 0 && !inventory->weapon_sets[0].weapon ? worn_weapon : inventory->weapon_sets[set].weapon; };
+    const auto set_offhand = [&](const int set) { return is_hero && set == 0 && !inventory->weapon_sets[0].offhand ? worn_offhand : inventory->weapon_sets[set].offhand; };
     for (int set = 0; set < 4; set++) {
         const bool active = inventory->active_weapon_set == static_cast<uint32_t>(set);
         const float dx = 4.f + static_cast<float>(set) * 57.f;
-        const auto weapon = Slot(draw_list, view, dx, 368.f, 46.f, inventory->weapon_sets[set].weapon, active, weapon_labels[set], Spot{Spot::WeaponSet, set, 0}, nullptr, "ghost_weapon.png");
-        const auto held = inventory->weapon_sets[set].weapon;
-        const auto offhand_item = inventory->weapon_sets[set].offhand;
+        const auto weapon = Slot(draw_list, view, dx, 368.f, 46.f, set_weapon(set), active, weapon_labels[set], Spot{Spot::WeaponSet, set, 0}, nullptr, "ghost_weapon.png");
+        const auto held = set_weapon(set);
+        const auto offhand_item = set_offhand(set);
         const bool offhand_unused = held && offhand_item && IsTwoHanded(held);
         const auto offhand = Slot(draw_list, view, dx, 418.f, 46.f, offhand_item, active, offhand_labels[set], Spot{Spot::WeaponSet, set, 1}, offhand_unused ? "Not in use: a two-handed weapon takes both hands." : nullptr, "ghost_shield.png");
         if (offhand_unused) {
@@ -1298,7 +1313,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         }
         const Stat stats[3] = {
             {"gw2/inventory/stat_health.png", max_hp ? std::to_string(max_hp) : (stood_in ? std::string("-") : std::format("{:.0f}%", living->hp * 100.f)), "Health"},
-            {"gw2/inventory/stat_energy.png", living->max_energy ? std::to_string(living->max_energy) : (energy_estimate ? std::format("~{}", energy_estimate) : std::string("-")), living->max_energy ? "Energy" : "Energy (estimated: the game only tells a character its own, so this is the base 20 plus what the gear gives)"},
+            {"gw2/inventory/stat_energy.png", living->max_energy ? std::to_string(living->max_energy) : (energy_estimate ? std::format("{} (est.)", energy_estimate) : std::string("-")), living->max_energy ? "Energy" : "Energy (estimated: the game only tells a character its own, so this is the base 20 plus what the gear gives)"},
             {"gw2/inventory/stat_armour.png", std::to_string(armour_total), "Armour"},
         };
         for (int i = 0; i < 3; i++) {
@@ -1339,16 +1354,18 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                     snprintf(rank, sizeof(rank), "%u", attribute.level_base);
                     const auto rank_x = view.At(WINDOW_RIGHT - 70.f, row_y).x;
                     Shadow(draw_list, bold, 14.f * u, {rank_x, view.At(0.f, row_y).y}, CREAM, rank);
-                    if (attribute.level != attribute.level_base) {
+                    // the game leaves a marker (64) in the level of attributes nobody has put points in
+                    const auto shown_level = attribute.level > 24 ? attribute.level_base : attribute.level;
+                    if (shown_level != attribute.level_base) {
                         char bonus[24];
-                        snprintf(bonus, sizeof(bonus), "%+d", static_cast<int>(attribute.level) - static_cast<int>(attribute.level_base));
-                        Shadow(draw_list, font, 12.f * u, {rank_x + TextWidth(bold, 14.f * u, rank) + 4.f, view.At(0.f, row_y + 1.f).y}, attribute.level > attribute.level_base ? IM_COL32(120, 230, 110, 255) : IM_COL32(240, 110, 100, 255), bonus);
+                        snprintf(bonus, sizeof(bonus), "%+d", static_cast<int>(shown_level) - static_cast<int>(attribute.level_base));
+                        Shadow(draw_list, font, 12.f * u, {rank_x + TextWidth(bold, 14.f * u, rank) + 4.f, view.At(0.f, row_y + 1.f).y}, shown_level > attribute.level_base ? IM_COL32(120, 230, 110, 255) : IM_COL32(240, 110, 100, 255), bonus);
                     }
                     // a thin bar under the name, filling as the rank goes up
                     const auto bar_min = view.At(252.f, row_y + 20.f);
                     const auto bar_max = view.At(WINDOW_RIGHT - 22.f, row_y + 23.f);
                     draw_list->AddRectFilled(bar_min, bar_max, IM_COL32(8, 8, 8, 220));
-                    const auto fraction = std::clamp(static_cast<float>(attribute.level) / 16.f, 0.f, 1.f);
+                    const auto fraction = std::clamp(static_cast<float>(attribute.level > 24 ? attribute.level_base : attribute.level) / 16.f, 0.f, 1.f);
                     draw_list->AddRectFilled(bar_min, {bar_min.x + (bar_max.x - bar_min.x) * fraction, bar_max.y}, IM_COL32(222, 160, 50, 255));
                     row_y += 30.f;
                 }
@@ -1361,10 +1378,11 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         band(weapons_y, "Weapons");
         {
             const auto& active_set = inventory->weapon_sets[std::min<uint32_t>(inventory->active_weapon_set, 3u)];
+            const auto in_hand = std::array<GW::Item*, 2>{active_set.weapon ? active_set.weapon : worn_weapon, active_set.offhand ? active_set.offhand : worn_offhand};
             const auto left = view.At(252.f, 0.f).x;
             const auto right = view.At(WINDOW_RIGHT - 22.f, 0.f).x;
             draw_list->PushClipRect({left, view.At(0.f, weapons_y + 28.f).y}, {right + 8.f * u, view.At(0.f, weapons_y + 400.f).y}, true);
-            for (const auto held : {active_set.weapon, active_set.offhand}) {
+            for (const auto held : in_hand) {
                 if (!held) {
                     continue;
                 }
