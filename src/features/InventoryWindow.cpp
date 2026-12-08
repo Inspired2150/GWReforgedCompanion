@@ -455,7 +455,17 @@ namespace {
             }
             const auto target = button ? button : any;
             if (target) {
+                // the game's strip may listen for the click on the tab or on the button in it: tell both, as a click goes (down, up, click)
+                const auto container = button ? button->relation.GetParent() : nullptr;
+                Log::Log("inventory window: tab %zu: frame %u (template %u), container %u", index, target->frame_id, target->template_type, container ? container->frame_id : 0u);
                 GW::UI::ButtonClick(target);
+                if (container) {
+                    const auto strip = container->relation.GetParent();
+                    for (const auto state : {GW::UI::UIPacket::ActionState::MouseDown, GW::UI::UIPacket::ActionState::MouseUp, GW::UI::UIPacket::ActionState::MouseClick}) {
+                        GW::UI::UIPacket::kMouseAction action{container->frame_id, container->child_offset_id, state};
+                        GW::UI::SendFrameUIMessage(strip ? strip : container, GW::UI::UIMessage::kMouseClick2, &action);
+                    }
+                }
             }
             else {
                 Log::Log("inventory window: tab %zu not found", index);
@@ -929,27 +939,40 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
 
     // ---- the bags ----
     SectionTitle(draw_list, view, -290.f, -12.f, "Bags");
-    constexpr const char* bag_names[5] = {"Pack", "Belt", "Bag 1", "Bag 2", "Equip"};
-    for (int i = 0; i < 5; i++) {
-        if (Button(draw_list, view, -290.f + static_cast<float>(i) * 48.f, 14.f, 46.f, 22.f, bag_names[i], selected_bag == i, Spot{Spot::BagTab, i, 0})) {
-            selected_bag = i;
+    // one grid for the pack, the belt pouch and the two bags, as if they were a single bag
+    {
+        int position = 0;
+        constexpr int max_slots = 60;
+        for (int bag_index = 0; bag_index < 4; bag_index++) {
+            const auto bag = BagByIndex(player_inventory, bag_index);
+            if (!bag) {
+                continue;
+            }
+            const auto slots = static_cast<int>(bag->items.size());
+            for (int slot = 0; slot < slots && position < max_slots; slot++, position++) {
+                const auto item = bag->items[static_cast<size_t>(slot)];
+                const auto result = Slot(draw_list, view, -290.f + static_cast<float>(position % 5) * 48.f, 16.f + static_cast<float>(position / 5) * 48.f, 46.f, item, false, nullptr, Spot{Spot::BagSlot, bag_index, slot});
+                if (item && result.double_clicked) {
+                    drag = {};
+                    if (IsWeaponOrOffhand(item)) {
+                        if (const auto problem = WeaponSetProblem(inventory, static_cast<int>(inventory->active_weapon_set), item, -1); !problem.empty()) {
+                            Toast(problem);
+                            continue;
+                        }
+                    }
+                    UseOrEquip(item->item_id, agent_id);
+                }
+            }
         }
     }
-    if (const auto bag = BagByIndex(player_inventory, selected_bag)) {
-        const auto slots = static_cast<int>(bag->items.size());
-        for (int slot = 0; slot < slots && slot < 30; slot++) {
-            const auto item = bag->items[static_cast<size_t>(slot)];
-            const auto result = Slot(draw_list, view, -290.f + static_cast<float>(slot % 5) * 48.f, 44.f + static_cast<float>(slot / 5) * 48.f, 46.f, item, false, nullptr, Spot{Spot::BagSlot, std::clamp(selected_bag, 0, 4), slot});
-            if (item && result.double_clicked) {
-                drag = {};
-                if (IsWeaponOrOffhand(item)) {
-                    if (const auto problem = WeaponSetProblem(inventory, static_cast<int>(inventory->active_weapon_set), item, -1); !problem.empty()) {
-                        Toast(problem);
-                        continue;
-                    }
-                }
-                UseOrEquip(item->item_id, agent_id);
-            }
+    // the bags themselves, below, as the items they are
+    SectionTitle(draw_list, view, -290.f, 602.f, "Equipped bags");
+    {
+        constexpr const char* labels[4] = {"Belt", "Bag 1", "Bag 2", "Equip"};
+        for (int i = 0; i < 4; i++) {
+            const auto bag = BagByIndex(player_inventory, i + 1);
+            const auto item = bag && bag->container_item ? GW::Items::GetItemById(bag->container_item) : nullptr;
+            Slot(draw_list, view, -290.f + static_cast<float>(i) * 48.f, 628.f, 46.f, item, false, labels[i]);
         }
     }
 
