@@ -1413,11 +1413,11 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     // the equipment pack, when one is carried, has its own places under the bags, and the well they sit in grows to hold them
     const auto equipment_pack = BagByIndex(player_inventory, 4);
     const int pack_slots = equipment_pack && equipment_pack->items.valid() ? static_cast<int>(equipment_pack->items.size()) : 0;
-    const float well_bottom = pack_slots > 0 ? 716.f + static_cast<float>((pack_slots + 4) / 5) * 48.f + 12.f : 692.f;
+    const float well_bottom = pack_slots > 0 ? 716.f + static_cast<float>((pack_slots + 4) / 5) * 48.f + 34.f : 692.f;
     // the darker well the slots sit in: the same dry-brush painted panel as the window, darker, with ink splashes round its edge
     {
-        const auto well_min = view.At(-298.f, -26.f);
-        const auto well_max = view.At(-38.f, well_bottom);
+        const auto well_min = view.At(-308.f, -26.f);
+        const auto well_max = view.At(-30.f, well_bottom);
         if (const auto well = Art("well_ink.png")) {
             NineSlice(draw_list, well, well_min, well_max, 0.07f, 0.1f, 24.f * u, IM_COL32(130, 130, 134, 250));
         }
