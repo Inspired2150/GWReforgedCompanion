@@ -303,6 +303,10 @@ namespace {
         if (Over(min, max)) {
             result.hovered = true;
             draw_list->AddRectFilled(min, max, IM_COL32(255, 245, 220, 24));
+            draw_list->AddRect(min, max, IM_COL32(236, 208, 140, 150), 0.f, 0, 1.f);
+            if (!item && empty_label && !drag.active) {
+                Tooltip([empty_label] { ImGui::TextUnformatted(empty_label); });
+            }
             result.clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
             result.double_clicked = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
             result.right_clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
@@ -926,6 +930,63 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
 
     DrawPanelBackdrop(draw_list, min, max, hole_min, hole_max, u);
 
+    // The game only moves its window when its own title bar is dragged, and that is a strip in the middle of ours. So the
+    // whole top of this window can be dragged too: the game's window is moved to follow the mouse.
+    {
+        static bool moving = false;
+        static ImVec2 press{};
+        static GW::UI::WindowPosition start{};
+        static ImVec2 scale{1.f, 1.f};
+        static ImVec2 last_delta{0.f, 0.f};
+        const ImVec2 grab_min{min.x, min.y};
+        const ImVec2 grab_max{max.x, view.At(0.f, top_dy + 36.f).y};
+        const auto close_min = view.At(WINDOW_RIGHT - 38.f, top_dy + 6.f);
+        const auto close_max = view.At(WINDOW_RIGHT - 14.f, top_dy + 30.f);
+        const bool over_grab = mouse.x >= grab_min.x && mouse.x < grab_max.x && mouse.y >= grab_min.y && mouse.y < grab_max.y;
+        const bool over_close = mouse.x >= close_min.x && mouse.x < close_max.x && mouse.y >= close_min.y && mouse.y < close_max.y;
+        if (options.drag_band && (over_grab || in_band) && !over_close && !moving) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+        }
+        if (options.drag_band && over_grab && !in_band && !over_close && !drag.active && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            if (const auto position = GW::UI::GetWindowPosition(GW::UI::WindowID_Inventory); position && position->p2.x > position->p1.x && position->p2.y > position->p1.y) {
+                moving = true;
+                press = mouse;
+                start = *position;
+                scale = {(game_max.x - game_min.x) / (position->p2.x - position->p1.x), (game_max.y - game_min.y) / (position->p2.y - position->p1.y)};
+                last_delta = {0.f, 0.f};
+            }
+        }
+        if (moving) {
+            ImGui::SetNextFrameWantCaptureMouse(true);
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+            if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                moving = false;
+            }
+            else {
+                const ImVec2 delta{mouse.x - press.x, mouse.y - press.y};
+                if ((delta.x != last_delta.x || delta.y != last_delta.y) && scale.x > 0.f && scale.y > 0.f) {
+                    last_delta = delta;
+                    GW::UI::WindowPosition moved = start;
+                    moved.p1.x += delta.x / scale.x;
+                    moved.p2.x += delta.x / scale.x;
+                    moved.p1.y += delta.y / scale.y;
+                    moved.p2.y += delta.y / scale.y;
+                    GW::GameThread::Enqueue([moved]() mutable { GW::UI::SetWindowPosition(GW::UI::WindowID_Inventory, &moved); });
+                }
+            }
+        }
+        // a grip of small dots at the right of the title, where the window can be taken
+        if (options.drag_band) {
+            const ImU32 dot = (over_grab || in_band || moving) ? IM_COL32(236, 208, 140, 190) : IM_COL32(236, 232, 222, 70);
+            for (int row = 0; row < 2; row++) {
+                for (int column = 0; column < 12; column++) {
+                    const auto at = view.At(WINDOW_RIGHT - 120.f + static_cast<float>(column) * 6.f, top_dy + 12.f + static_cast<float>(row) * 7.f);
+                    draw_list->AddRectFilled(at, {at.x + 2.f, at.y + 2.f}, dot);
+                }
+            }
+        }
+    }
+
     const auto agent_id = inventory_agent.load() ? inventory_agent.load() : GW::Agents::GetControlledCharacterId();
     const auto inventory = InventoryOf(agent_id);
     const auto font = Fonts::Quest();
@@ -1028,7 +1089,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     // the bags themselves, below, as the items they are
     SectionTitle(draw_list, view, -290.f, 602.f, "Equipped bags");
     {
-        constexpr const char* labels[4] = {"Belt", "Bag 1", "Bag 2", "Equip"};
+        constexpr const char* labels[4] = {"Belt pouch", "Bag 1", "Bag 2", "Equipment pack"};
         for (int i = 0; i < 4; i++) {
             const auto bag = BagByIndex(player_inventory, i + 1);
             const auto item = ItemOfBag(bag);
@@ -1064,14 +1125,16 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
 
     // ---- the four weapon sets under the figure, the one in hand lit ----
     SectionTitle(draw_list, view, 4.f, 342.f, "Weapon sets");
+    constexpr const char* weapon_labels[4] = {"Weapon set 1: weapon", "Weapon set 2: weapon", "Weapon set 3: weapon", "Weapon set 4: weapon"};
+    constexpr const char* offhand_labels[4] = {"Weapon set 1: offhand or shield", "Weapon set 2: offhand or shield", "Weapon set 3: offhand or shield", "Weapon set 4: offhand or shield"};
     for (int set = 0; set < 4; set++) {
         const bool active = inventory->active_weapon_set == static_cast<uint32_t>(set);
         const float dx = 4.f + static_cast<float>(set) * 57.f;
-        const auto weapon = Slot(draw_list, view, dx, 368.f, 46.f, inventory->weapon_sets[set].weapon, active, nullptr, Spot{Spot::WeaponSet, set, 0}, nullptr, "ghost_weapon.png");
+        const auto weapon = Slot(draw_list, view, dx, 368.f, 46.f, inventory->weapon_sets[set].weapon, active, weapon_labels[set], Spot{Spot::WeaponSet, set, 0}, nullptr, "ghost_weapon.png");
         const auto held = inventory->weapon_sets[set].weapon;
         const auto offhand_item = inventory->weapon_sets[set].offhand;
         const bool offhand_unused = held && offhand_item && IsTwoHanded(held);
-        const auto offhand = Slot(draw_list, view, dx, 418.f, 46.f, offhand_item, active, nullptr, Spot{Spot::WeaponSet, set, 1}, offhand_unused ? "Not in use: a two-handed weapon takes both hands." : nullptr, "ghost_shield.png");
+        const auto offhand = Slot(draw_list, view, dx, 418.f, 46.f, offhand_item, active, offhand_labels[set], Spot{Spot::WeaponSet, set, 1}, offhand_unused ? "Not in use: a two-handed weapon takes both hands." : nullptr, "ghost_shield.png");
         if (offhand_unused) {
             // dimmed, with the no-entry sign over it
             const auto min_corner = view.At(dx, 418.f);
@@ -1183,9 +1246,28 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             std::string name;
         };
         const auto world_context = GW::GetWorldContext();
+        // heroes do not report their energy: the base twenty plus the "Energy +n" of what they hold is as near as it gets
+        uint32_t energy_estimate = 0;
+        if (!living->max_energy) {
+            const auto bonus_of = [](const GW::Item* item) {
+                if (!item) {
+                    return 0;
+                }
+                const auto& info = Decoded(item->info_string);
+                const auto at = info.find("Energy +");
+                return at == std::string::npos ? 0 : std::atoi(info.c_str() + at + 8);
+            };
+            int bonus = 20;
+            if (equipped) {
+                for (const auto item : equipped->items) {
+                    bonus += bonus_of(item);
+                }
+            }
+            energy_estimate = static_cast<uint32_t>(std::max(bonus, 0));
+        }
         const Stat stats[3] = {
             {"gw2/inventory/stat_health.png", max_hp ? std::to_string(max_hp) : std::format("{:.0f}%", living->hp * 100.f), "Health"},
-            {"gw2/inventory/stat_energy.png", living->max_energy ? std::to_string(living->max_energy) : std::string("-"), "Energy"},
+            {"gw2/inventory/stat_energy.png", living->max_energy ? std::to_string(living->max_energy) : (energy_estimate ? std::format("~{}", energy_estimate) : std::string("-")), living->max_energy ? "Energy" : "Energy (estimated: the game only tells a character its own, so this is the base 20 plus what the gear gives)"},
             {"gw2/inventory/stat_armour.png", std::to_string(armour_total), "Armour"},
         };
         for (int i = 0; i < 3; i++) {
