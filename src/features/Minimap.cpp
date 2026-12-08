@@ -20,6 +20,7 @@
 #include <GWCA/Packets/StoC.h>
 #include <GWCA/Utilities/Hooker.h>
 
+#include "../core/EncString.h"
 #include "../core/GameData.h"
 #include "../core/GameMapIcons.h"
 #include "../core/GroundPicture.h"
@@ -161,6 +162,21 @@ namespace {
     {
         const auto party = GW::PartyMgr::GetPartyInfo();
         return party && std::ranges::any_of(party->heroes, [living](const auto& member) { return member.agent_id == living->agent_id; });
+    }
+
+    // An agent's name, decoded in the background the first time it is asked for (empty until then)
+    std::string AgentNameOf(const GW::AgentLiving* living)
+    {
+        static std::map<std::wstring, std::unique_ptr<EncString>> names;
+        const auto encoded = GW::Agents::GetAgentEncName(living->agent_id);
+        if (!encoded || !*encoded) {
+            return {};
+        }
+        auto& entry = names[encoded];
+        if (!entry) {
+            entry = std::make_unique<EncString>(encoded);
+        }
+        return entry->string();
     }
 
     ImU32 AgentColor(const GW::AgentLiving* agent, const bool is_target)
@@ -471,8 +487,17 @@ void Minimap::DrawParty(ImDrawList* draw_list, const std::function<ImVec2(float,
             if (at.x < min.x || at.x > max.x || at.y < min.y || at.y > max.y) {
                 continue;
             }
-            if (living->GetIsDead() && IsPartyHero(living) && MapIcons::Draw(draw_list, MapIcons::Icon::DeadHero, at, radius * 4.8f)) {
-                continue; // a fallen hero is shown with their own icon
+            if (living->GetIsDead() && IsPartyHero(living)) {
+                const auto size = radius * 4.8f;
+                if (MapIcons::Draw(draw_list, MapIcons::Icon::DeadHero, at, size)) {
+                    // a fallen hero is shown with their own icon, and named when the mouse is over it
+                    const auto mouse = ImGui::GetMousePos();
+                    if (std::abs(mouse.x - at.x) < size / 2.f && std::abs(mouse.y - at.y) < size / 2.f && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow)) {
+                        const auto name = AgentNameOf(living);
+                        ImGui::SetTooltip("%s", name.empty() ? "A fallen hero" : (name + " (fallen)").c_str());
+                    }
+                    continue;
+                }
             }
             draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
             draw_list->AddCircleFilled(at, radius, AgentColor(living, living->agent_id == target_id));
@@ -719,7 +744,7 @@ void Minimap::Draw(IDirect3DDevice9*)
                         deferred_bosses.push_back({at, living->agent_id == target_id});
                     }
                     else {
-                        const bool fallen_hero = living->GetIsDead() && IsPartyHero(living) && MapIcons::Draw(draw_list, MapIcons::Icon::DeadHero, at, 30.f * scale);
+                        const bool fallen_hero = living->GetIsDead() && IsPartyHero(living) && MapIcons::Draw(draw_list, MapIcons::Icon::DeadHero, at, 20.f * scale);
                         if (!has_icon && !fallen_hero) {
                             draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
                             draw_list->AddCircleFilled(at, radius, color);
@@ -754,6 +779,10 @@ void Minimap::Draw(IDirect3DDevice9*)
         const auto place = MissionMap::DrawPlaces(draw_list, to_screen, origin, max, options.show_exits, options.show_chests_and_shrines, options.show_townspeople);
         if (hovered && !place.empty()) {
             ImGui::SetTooltip("%s", place.c_str());
+        }
+        else if (hovered && nearest_to_mouse && nearest_to_mouse->GetIsDead() && IsPartyHero(nearest_to_mouse)) {
+            const auto name = AgentNameOf(nearest_to_mouse);
+            ImGui::SetTooltip("%s", name.empty() ? "A fallen hero" : (name + " (fallen)").c_str());
         }
         if (options.show_game_icons) {
             GameMapIcons::Draw(draw_list, to_screen, origin, max, 22.f * scale);
