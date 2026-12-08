@@ -471,7 +471,7 @@ void Minimap::DrawParty(ImDrawList* draw_list, const std::function<ImVec2(float,
             if (at.x < min.x || at.x > max.x || at.y < min.y || at.y > max.y) {
                 continue;
             }
-            if (living->GetIsDead() && IsPartyHero(living) && MapIcons::Draw(draw_list, MapIcons::Icon::DeadHero, at, radius * 3.2f)) {
+            if (living->GetIsDead() && IsPartyHero(living) && MapIcons::Draw(draw_list, MapIcons::Icon::DeadHero, at, radius * 4.8f)) {
                 continue; // a fallen hero is shown with their own icon
             }
             draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
@@ -719,7 +719,7 @@ void Minimap::Draw(IDirect3DDevice9*)
                         deferred_bosses.push_back({at, living->agent_id == target_id});
                     }
                     else {
-                        const bool fallen_hero = living->GetIsDead() && IsPartyHero(living) && MapIcons::Draw(draw_list, MapIcons::Icon::DeadHero, at, 20.f * scale);
+                        const bool fallen_hero = living->GetIsDead() && IsPartyHero(living) && MapIcons::Draw(draw_list, MapIcons::Icon::DeadHero, at, 30.f * scale);
                         if (!has_icon && !fallen_hero) {
                             draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
                             draw_list->AddCircleFilled(at, radius, color);
