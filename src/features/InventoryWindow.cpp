@@ -1177,8 +1177,13 @@ namespace {
         if (!options.bank_window || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
             return;
         }
-        const auto position = GW::UI::GetWindowPosition(GW::UI::WindowID_VaultBox);
-        if (!position || !position->visible()) {
+        // the game's Vault Box is found by its frame, which is made again each time it opens: look now and then, and keep what was found while it stands
+        static GW::UI::Frame* bank_frame = nullptr;
+        static uint32_t bank_scans = 0;
+        if (!(Shown(bank_frame) && bank_frame->relation.frame_hash_id == BANK_HASH) || bank_scans++ % 90 == 0) {
+            bank_frame = FindByHash(BANK_HASH);
+        }
+        if (!bank_frame) {
             return;
         }
         const auto inventory = GW::Items::GetInventory();
@@ -1188,7 +1193,7 @@ namespace {
         static bool logged = false;
         if (!logged) {
             logged = true;
-            Log::Log("bank window: the vault box is shown (storage open %d, window %.0f,%.0f-%.0f,%.0f state 0x%X)", GW::Items::GetIsStorageOpen() ? 1 : 0, position->p1.x, position->p1.y, position->p2.x, position->p2.y, static_cast<unsigned>(position->state));
+            Log::Log("bank window: the vault box is shown (storage open %d)", GW::Items::GetIsStorageOpen() ? 1 : 0);
         }
         bank_open.store(true);
 
@@ -1200,13 +1205,11 @@ namespace {
         const auto u = view.u;
         ImVec2 game_min{display.x * 0.28f, display.y * 0.08f};
         ImVec2 game_max{game_min.x, game_min.y};
-        if (BANK_HASH) {
-            if (const auto frame = FindByHash(BANK_HASH)) {
-                const auto top_left = frame->position.GetTopLeftOnScreen(frame);
-                const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
-                game_min = {top_left.x, top_left.y};
-                game_max = {bottom_right.x, bottom_right.y};
-            }
+        {
+            const auto top_left = bank_frame->position.GetTopLeftOnScreen(bank_frame);
+            const auto bottom_right = bank_frame->position.GetBottomRightOnScreen(bank_frame);
+            game_min = {top_left.x, top_left.y};
+            game_max = {bottom_right.x, bottom_right.y};
         }
         view.origin = {std::clamp(game_min.x, 0.f, std::max(0.f, display.x - WIDTH * u)), std::clamp(game_min.y, 0.f, std::max(0.f, display.y - HEIGHT * u))};
         const auto min = view.origin;
@@ -1220,7 +1223,7 @@ namespace {
         const bool in_window = mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y;
         // the strip where the game's title bar is stays the game's, so that its window can still be dragged (ours follows it)
         const float band_height = 34.f * (view.u / std::max(0.9f, display.y / 1080.f));
-        const bool in_band = BANK_HASH && game_max.x > game_min.x && options.drag_band && mouse.x >= game_min.x && mouse.x < game_max.x && mouse.y >= game_min.y && mouse.y < game_min.y + band_height;
+        const bool in_band = game_max.x > game_min.x && options.drag_band && mouse.x >= game_min.x && mouse.x < game_max.x && mouse.y >= game_min.y && mouse.y < game_min.y + band_height;
         if (in_window && !in_band) {
             ImGui::SetNextFrameWantCaptureMouse(true);
         }
