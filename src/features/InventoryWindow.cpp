@@ -79,7 +79,7 @@ namespace {
     constexpr float WINDOW_LEFT = -300.f;
     constexpr float WINDOW_RIGHT = 533.f;
     constexpr float WINDOW_TOP_MARGIN = 22.f;  // above the game's title bar
-    constexpr float WINDOW_BOTTOM = 706.f;     // below the top of the model's frame: the game's window is 702 units down when its bag grid is in it, and that grid has to be covered
+    constexpr float WINDOW_BOTTOM = 718.f;     // below the top of the model's frame: the game's window is 702 units down when its bag grid is in it, and that grid has to be covered
     // the hole where the game's model shows through, between the two columns of the game's own slots
     constexpr float HOLE_LEFT = 82.f;
     constexpr float HOLE_RIGHT = 173.f;
@@ -1080,17 +1080,21 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         struct Stat {
             const char* picture;
             std::string value;
-            const char* name;
+            std::string name;
         };
-        const Stat stats[4] = {
+        const auto world_context = GW::GetWorldContext();
+        const int morale = world_context ? static_cast<int>(world_context->morale) - 100 : 0;
+        const Stat stats[6] = {
             {"gw2/completion/heart.png", max_hp ? std::to_string(max_hp) : std::format("{:.0f}%", living->hp * 100.f), "Health"},
             {nullptr, living->max_energy ? std::to_string(living->max_energy) : std::string("-"), "Energy"},
             {"gw2/map/armor.png", std::to_string(armour_total), "Armour"},
             {nullptr, std::format("{:+.1f}", living->hp_pips), "Health regeneration, in pips"},
+            {nullptr, std::format("{:.1f}", living->energy_regen * 3.f), std::format("Energy regeneration, in pips (raw {:.4f})", living->energy_regen)},
+            {nullptr, std::format("{:+d}%", morale), "Morale"},
         };
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 6; i++) {
             const float cell_x = 252.f + static_cast<float>(i % 2) * 138.f;
-            const float cell_y = 90.f + static_cast<float>(i / 2) * 30.f;
+            const float cell_y = 88.f + static_cast<float>(i / 2) * 28.f;
             const auto min_corner = view.At(cell_x, cell_y);
             const auto max_corner = view.At(cell_x + 128.f, cell_y + 26.f);
             if (i == 1) {
@@ -1098,22 +1102,23 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                 draw_list->AddQuadFilled({centre.x, centre.y - 9.f * u}, {centre.x + 8.f * u, centre.y}, {centre.x, centre.y + 9.f * u}, {centre.x - 8.f * u, centre.y}, IM_COL32(70, 150, 235, 255));
                 draw_list->AddQuadFilled({centre.x, centre.y - 5.f * u}, {centre.x + 4.f * u, centre.y}, {centre.x, centre.y + 5.f * u}, {centre.x - 4.f * u, centre.y}, IM_COL32(210, 236, 255, 255));
             }
-            else if (i == 3) {
+            else if (i == 3 || i == 4 || i == 5) {
                 const auto centre = view.At(cell_x + 12.f, cell_y + 13.f);
-                draw_list->AddTriangleFilled({centre.x, centre.y - 8.f * u}, {centre.x + 8.f * u, centre.y + 6.f * u}, {centre.x - 8.f * u, centre.y + 6.f * u}, IM_COL32(110, 200, 90, 255));
+                const ImU32 colour = i == 3 ? IM_COL32(110, 200, 90, 255) : i == 4 ? IM_COL32(90, 160, 240, 255) : (morale < 0 ? IM_COL32(220, 90, 80, 255) : IM_COL32(236, 208, 140, 255));
+                draw_list->AddTriangleFilled({centre.x, centre.y - 8.f * u}, {centre.x + 8.f * u, centre.y + 6.f * u}, {centre.x - 8.f * u, centre.y + 6.f * u}, colour);
             }
             else if (const auto icon = Textures::FromAsset(stats[i].picture); icon && *icon) {
                 draw_list->AddImage(*icon, view.At(cell_x + 2.f, cell_y + 3.f), view.At(cell_x + 22.f, cell_y + 23.f));
             }
             Shadow(draw_list, font, 14.f * u, view.At(cell_x + 30.f, cell_y + 5.f), CREAM, stats[i].value.c_str());
             if (Over(min_corner, max_corner)) {
-                Tooltip([name = stats[i].name] { ImGui::TextUnformatted(name); });
+                Tooltip([name = std::string(stats[i].name)] { ImGui::TextUnformatted(name.c_str()); });
             }
         }
 
         // the profession's attributes and their ranks, as the game keeps them
-        band(158.f, "Attributes");
-        float row_y = 190.f;
+        band(176.f, "Attributes");
+        float row_y = 208.f;
         if (const auto world = GW::GetWorldContext()) {
             for (const auto& entry : world->attributes) {
                 if (entry.agent_id != agent_id) {
@@ -1124,7 +1129,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                         continue;
                     }
                     const auto info = GW::SkillbarMgr::GetAttributeConstantData(attribute.id);
-                    if (!info || row_y > 520.f) {
+                    if (!info || row_y > 400.f) {
                         continue;
                     }
                     const auto& attribute_name = AttributeName(info->name_id);
@@ -1148,6 +1153,56 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                     row_y += 30.f;
                 }
             }
+        }
+
+        // what is in the hands: the game's own description of each, which has the damage and what it asks for
+        band(416.f, "Weapons");
+        {
+            float line_y = 448.f;
+            const auto& active_set = inventory->weapon_sets[std::min<uint32_t>(inventory->active_weapon_set, 3u)];
+            const auto left = view.At(252.f, 0.f).x;
+            const auto right = view.At(WINDOW_RIGHT - 22.f, 0.f).x;
+            draw_list->PushClipRect({left, view.At(0.f, 440.f).y}, {right + 8.f * u, view.At(0.f, 548.f).y}, true);
+            for (const auto held : {active_set.weapon, active_set.offhand}) {
+                if (!held) {
+                    continue;
+                }
+                const auto& name_text = Decoded(held->complete_name_enc);
+                Shadow(draw_list, font, 13.f * u, view.At(252.f, line_y), ItemTools::RarityColor(held), name_text.empty() ? "Item" : name_text.c_str());
+                line_y += 17.f;
+                const auto& info = Decoded(held->info_string);
+                size_t from = 0;
+                int lines = 0;
+                while (from < info.size() && lines < 3) {
+                    auto to = info.find('\n', from);
+                    if (to == std::string::npos) {
+                        to = info.size();
+                    }
+                    const auto line = info.substr(from, to - from);
+                    from = to + 1;
+                    if (line.find_first_not_of(" 	") == std::string::npos) {
+                        continue;
+                    }
+                    Shadow(draw_list, font, 12.f * u, view.At(260.f, line_y), MUTED, line.c_str());
+                    line_y += 15.f;
+                    lines++;
+                }
+                line_y += 4.f;
+            }
+            draw_list->PopClipRect();
+        }
+
+        // how far along the character is
+        band(556.f, "Progress");
+        if (world_context) {
+            const auto row = [&](const float dy, const char* label, const std::string& value) {
+                Shadow(draw_list, font, 13.f * u, view.At(252.f, dy), MUTED, label);
+                Shadow(draw_list, font, 13.f * u, {view.At(WINDOW_RIGHT - 22.f, dy).x - TextWidth(font, 13.f * u, value.c_str()), view.At(0.f, dy).y}, CREAM, value.c_str());
+            };
+            row(588.f, "Experience", std::to_string(world_context->experience));
+            row(608.f, "Skill points", std::format("{} unspent, {} earned", world_context->current_skill_points, world_context->total_earned_skill_points));
+            row(628.f, "Kurzick / Luxon", std::format("{} / {}", world_context->current_kurzick, world_context->current_luxon));
+            row(648.f, "Imperial / Balthazar", std::format("{} / {}", world_context->current_imperial, world_context->current_balth));
         }
     }
 
