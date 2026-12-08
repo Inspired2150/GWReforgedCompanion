@@ -2287,26 +2287,40 @@ void InventoryWindow::Update(float)
                     GW::UI::SetFrameVisible(frame, false);
                 }
             }
-            else {
-                // not known yet: the windows of the game's interface are written to the log, once, to find it
-                static bool listed = false;
-                if (!listed) {
-                    listed = true;
-                    Log::Log("bags window: the game's Bags window is shown (window %.0f,%.0f-%.0f,%.0f); the frames that are windows:", bags->p1.x, bags->p1.y, bags->p2.x, bags->p2.y);
-                    for (uint32_t id = 1; id < 4096; id++) {
-                        const auto frame = GW::UI::GetFrameById(id);
-                        if (!Shown(frame) || !frame->relation.parent) {
-                            continue;
-                        }
-                        const auto parent = frame->relation.GetParent();
-                        if (!parent || parent->frame_id != 9) {
-                            continue;
-                        }
-                        const auto top_left = frame->position.GetTopLeftOnScreen(frame);
-                        const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
-                        Log::Log("bags window:   frame %u hash %u child %u rect %.0f,%.0f-%.0f,%.0f (%.0f x %.0f)", id, frame->relation.frame_hash_id, frame->child_offset_id, top_left.x, top_left.y, bottom_right.x, bottom_right.y, bottom_right.x - top_left.x, bottom_right.y - top_left.y);
-                    }
-                }
+        }
+    }
+    // The game's own windows, written to the log whenever one appears or goes (until the Bags window's frame is known), to find which it is
+    if (!BAGS_HASH) {
+        static std::string last_listing;
+        static int listings = 0;
+        std::string listing;
+        std::vector<std::string> lines;
+        for (uint32_t id = 1; id < 4096; id++) {
+            const auto frame = GW::UI::GetFrameById(id);
+            if (!frame || !frame->IsCreated() || frame->IsBeingDestroyed() || !frame->relation.parent) {
+                continue;
+            }
+            const auto parent = frame->relation.GetParent();
+            if (!parent || parent->frame_id != 9) {
+                continue;
+            }
+            const auto top_left = frame->position.GetTopLeftOnScreen(frame);
+            const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
+            if (!(top_left.x == top_left.x) || bottom_right.x - top_left.x > 1800.f) {
+                continue;
+            }
+            char line[200];
+            snprintf(line, sizeof(line), "frame %u hash %u child %u shown %d rect %.0f,%.0f-%.0f,%.0f (%.0f x %.0f)", id, frame->relation.frame_hash_id, frame->child_offset_id, frame->IsVisible() ? 1 : 0, top_left.x, top_left.y, bottom_right.x, bottom_right.y,
+                     bottom_right.x - top_left.x, bottom_right.y - top_left.y);
+            lines.emplace_back(line);
+            listing += std::to_string(frame->relation.frame_hash_id) + (frame->IsVisible() ? "v," : "h,");
+        }
+        if (listing != last_listing && listings < 30) {
+            last_listing = listing;
+            listings++;
+            Log::Log("bags window: the game's windows are now (%zu):", lines.size());
+            for (const auto& line : lines) {
+                Log::Log("bags window:   %s", line.c_str());
             }
         }
     }
