@@ -1761,6 +1761,10 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                     if (line.find_first_not_of(" 	") == std::string::npos) {
                         continue;
                     }
+                    // what is not about how it fights: its price, who it was made for, what it is made of
+                    if (line.rfind("Value:", 0) == 0 || line.rfind("Customized for", 0) == 0 || line.rfind("Common Materials", 0) == 0 || line.rfind("Rare Materials", 0) == 0) {
+                        continue;
+                    }
                     // the +20% damage of a customised weapon says nothing of where it comes from
                     if (held->customized && *held->customized && line.rfind("Damage +", 0) == 0 && line.find('(') == std::string::npos) {
                         line += " (customized)";
