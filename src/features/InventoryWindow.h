@@ -19,10 +19,12 @@ public:
     struct Options {
         bool visible = true;
         bool drag_band = true; // the game's title bar stays reachable, so the window can be dragged
+        bool hide_bags = true; // the game's separate Bags window would show around ours, so it is kept closed meanwhile
     };
 
     void Init() override;
     void Update(float delta) override;
+    void Shutdown() override;
     void Draw(IDirect3DDevice9*) override;
 
 private:

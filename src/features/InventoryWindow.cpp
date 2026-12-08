@@ -766,6 +766,27 @@ void InventoryWindow::Update(float)
             action();
         }
     }
+    // the game's Bags window (B) opens beside the inventory and would show around ours: keep it closed while ours is up,
+    // and give it back afterwards if it was open
+    static bool bags_hidden = false;
+    static bool bags_were_open = false;
+    const auto bags = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);
+    if (window_open.load() && options.hide_bags) {
+        if (bags && bags->visible()) {
+            if (!bags_hidden) {
+                bags_were_open = true;
+            }
+            GW::UI::SetWindowVisible(GW::UI::WindowID_InventoryBags, false);
+        }
+        bags_hidden = true;
+    }
+    else if (bags_hidden) {
+        bags_hidden = false;
+        if (bags_were_open) {
+            GW::UI::SetWindowVisible(GW::UI::WindowID_InventoryBags, true);
+        }
+        bags_were_open = false;
+    }
     // asking the game which hero's inventory is shown has to happen on the game's thread
     if (!window_open.load()) {
         return;
@@ -774,6 +795,11 @@ void InventoryWindow::Update(float)
     if (GW::UI::SendUIMessage(GW::UI::UIMessage::kGetInventoryAgentId, nullptr, &agent) && agent) {
         inventory_agent.store(agent);
     }
+}
+
+void InventoryWindow::Shutdown()
+{
+    window_open.store(false);
 }
 
 void InventoryWindow::Draw(IDirect3DDevice9*)
@@ -1134,6 +1160,7 @@ void InventoryWindow::DrawPage()
     BeginCard("Inventory window", ICON_FA_BOX_OPEN);
     Toggle("Replace the game's inventory window", &options.visible, "Draws a window of its own over the game's, in the manner of Guild Wars 2's Hero window. The game's window stays open underneath, which is where the character is drawn.");
     Toggle("Keep the title bar draggable", &options.drag_band, "Leaves the strip where the game's title bar is to the game, so that dragging it moves the window.");
+    Toggle("Keep the game's Bags window closed", &options.hide_bags, "The game opens its bags in a window of their own (B), which would show around this one. Closing it while this window is up leaves the bags in the grid here; it comes back afterwards if it was open.");
     Note("Version 1: equipment, weapon sets, the bags with double-click to equip or use, and the party's tabs. Dragging items and the right-click menu are not here yet.");
     EndCard();
 }
