@@ -1997,26 +1997,53 @@ namespace {
             }
         }
         static int only_bag = -1; // a bag chosen on the rail: only its places are shown
-        std::vector<BagRef> shown;
+        static bool pack_folded = false;
+        // the bags are one grid, as if a single bag; the equipment pack is a category of its own below it, under a bar with its name
+        std::vector<BagRef> main_group;
+        std::vector<BagRef> pack_group;
         for (const auto& entry : all) {
-            if (only_bag < 0 || entry.index == only_bag) {
-                shown.push_back(entry);
+            if (entry.index == 4) {
+                if (only_bag < 0 || only_bag == 4) {
+                    pack_group.push_back(entry);
+                }
+            }
+            else if (only_bag < 0 || only_bag == entry.index) {
+                main_group.push_back(entry);
             }
         }
-        if (shown.empty()) {
+        if (main_group.empty() && pack_group.empty()) {
             only_bag = -1;
-            shown = all;
+            for (const auto& entry : all) {
+                (entry.index == 4 ? pack_group : main_group).push_back(entry);
+            }
         }
+        const auto count_places = [](const std::vector<BagRef>& group) {
+            size_t total = 0;
+            for (const auto& entry : group) {
+                total += entry.bag->items.size();
+            }
+            return total;
+        };
         size_t places = 0;
         size_t used = 0;
-        for (const auto& entry : shown) {
-            places += entry.bag->items.size();
-            for (const auto item : entry.bag->items) {
-                used += item != nullptr;
+        for (const auto* group : {&main_group, &pack_group}) {
+            for (const auto& entry : *group) {
+                places += entry.bag->items.size();
+                for (const auto item : entry.bag->items) {
+                    used += item != nullptr;
+                }
             }
         }
-        const int rows = std::max(4, static_cast<int>((places + COLS - 1) / COLS));
-        const float HEIGHT = GRID_Y + static_cast<float>(rows) * STRIDE + 4.f + BAR;
+        const size_t main_places = count_places(main_group);
+        const size_t pack_places = count_places(pack_group);
+        const int main_rows = main_group.empty() ? 0 : std::max(4, static_cast<int>((main_places + COLS - 1) / COLS));
+        const int pack_rows = pack_group.empty() || pack_folded ? 0 : static_cast<int>((pack_places + COLS - 1) / COLS);
+        constexpr float CATEGORY = 26.f; // the bar with the pack's name
+        const float main_bottom = GRID_Y + static_cast<float>(main_rows) * STRIDE;
+        const float pack_bar_y = main_group.empty() ? GRID_Y : main_bottom + 6.f;
+        const float pack_grid_y = pack_bar_y + CATEGORY + 6.f;
+        const float content_bottom = pack_group.empty() ? main_bottom : pack_grid_y + static_cast<float>(pack_rows) * STRIDE;
+        const float HEIGHT = content_bottom + 4.f + BAR;
 
         // where it is: dragged by its header, and kept on the screen
         static bool moving = false;
@@ -2204,29 +2231,62 @@ namespace {
         // the places: flat, as Guild Wars 2's are: the picture on black with a rim of its quality; an empty place is a pale brown square
         {
             bags_style = true;
-            size_t position = 0;
             const auto agent_for_equip = inventory_agent.load() ? inventory_agent.load() : GW::Agents::GetControlledCharacterId();
-            for (const auto& entry : shown) {
-                for (uint32_t slot = 0; slot < entry.bag->items.size(); slot++, position++) {
-                    const auto item = entry.bag->items[slot];
-                    const float gx = GRID_X + static_cast<float>(position % COLS) * STRIDE;
-                    const float gy = GRID_Y + static_cast<float>(position / COLS) * STRIDE;
-                    const auto result = Slot(draw_list, view, gx, gy, CELL, item, false, nullptr, Spot{Spot::BagSlot, entry.index, static_cast<int>(slot)});
-                    if (!needle.empty() && !ItemMatches(item, needle)) {
-                        draw_list->AddRectFilled(view.At(gx, gy), view.At(gx + CELL, gy + CELL), IM_COL32(18, 12, 10, 190));
+            const auto draw_group = [&](const std::vector<BagRef>& group, const float top) {
+                size_t position = 0;
+                for (const auto& entry : group) {
+                    for (uint32_t slot = 0; slot < entry.bag->items.size(); slot++, position++) {
+                        const auto item = entry.bag->items[slot];
+                        const float gx = GRID_X + static_cast<float>(position % COLS) * STRIDE;
+                        const float gy = top + static_cast<float>(position / COLS) * STRIDE;
+                        const auto result = Slot(draw_list, view, gx, gy, CELL, item, false, nullptr, Spot{Spot::BagSlot, entry.index, static_cast<int>(slot)});
+                        if (!needle.empty() && !ItemMatches(item, needle)) {
+                            draw_list->AddRectFilled(view.At(gx, gy), view.At(gx + CELL, gy + CELL), IM_COL32(18, 12, 10, 190));
+                        }
+                        if (item && result.double_clicked) {
+                            drag = {};
+                            if (bank_open.load()) {
+                                MoveToVault(item->item_id);
+                            }
+                            else if (item->type == GW::Constants::ItemType::Rune_Mod && !window_open.load()) {
+                                Toast("Open the inventory window (I) first, then double-click the upgrade.");
+                            }
+                            else {
+                                UseOrEquip(item->item_id, agent_for_equip);
+                            }
+                        }
                     }
-                    if (item && result.double_clicked) {
-                        drag = {};
-                        if (bank_open.load()) {
-                            MoveToVault(item->item_id);
-                        }
-                        else if (item->type == GW::Constants::ItemType::Rune_Mod && !window_open.load()) {
-                            Toast("Open the inventory window (I) first, then double-click the upgrade.");
-                        }
-                        else {
-                            UseOrEquip(item->item_id, agent_for_equip);
-                        }
+                }
+            };
+            draw_group(main_group, GRID_Y);
+            if (!pack_group.empty()) {
+                // the category bar: the bag's name at the left, a triangle at the right that folds the category
+                const auto bar_min = view.At(GRID_X, pack_bar_y);
+                const auto bar_max = view.At(GRID_X + static_cast<float>(COLS) * STRIDE - (STRIDE - CELL), pack_bar_y + CATEGORY);
+                const bool bar_hover = Over(bar_min, bar_max);
+                draw_list->AddRectFilled(bar_min, bar_max, bar_hover ? IM_COL32(26, 21, 19, 244) : IM_COL32(16, 13, 12, 240));
+                draw_list->AddRect(bar_min, bar_max, IM_COL32(60, 50, 44, 255));
+                const auto pack_item = ItemOfBag(pack_group.front().bag);
+                std::string title = "Equipment pack";
+                if (pack_item) {
+                    if (const auto& named = Decoded(pack_item->complete_name_enc); !named.empty()) {
+                        title = named;
                     }
+                }
+                draw_list->AddText(font, 14.f * u * Fonts::HudScale(), view.At(GRID_X + 10.f, pack_bar_y + 5.f), IM_COL32(240, 236, 226, 255), title.c_str());
+                const auto triangle_centre = view.At(GRID_X + static_cast<float>(COLS) * STRIDE - (STRIDE - CELL) - 20.f, pack_bar_y + CATEGORY / 2.f);
+                const float r = 5.f * u;
+                if (pack_folded) {
+                    draw_list->AddTriangleFilled({triangle_centre.x - r * 0.7f, triangle_centre.y - r}, {triangle_centre.x - r * 0.7f, triangle_centre.y + r}, {triangle_centre.x + r, triangle_centre.y}, IM_COL32(246, 242, 232, 255));
+                }
+                else {
+                    draw_list->AddTriangleFilled({triangle_centre.x - r, triangle_centre.y - r * 0.6f}, {triangle_centre.x + r, triangle_centre.y - r * 0.6f}, {triangle_centre.x, triangle_centre.y + r * 0.8f}, IM_COL32(246, 242, 232, 255));
+                }
+                if (bar_hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active) {
+                    pack_folded = !pack_folded;
+                }
+                if (!pack_folded) {
+                    draw_group(pack_group, pack_grid_y);
                 }
             }
             bags_style = false;
