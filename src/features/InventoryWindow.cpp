@@ -239,12 +239,28 @@ namespace {
         });
     }
 
+    // The Guild Wars 2 pieces the window is dressed in
+    IDirect3DTexture9* Art(const char* name)
+    {
+        static std::map<std::string, IDirect3DTexture9**> cache;
+        auto& entry = cache[name];
+        if (!entry) {
+            entry = Textures::FromAsset((std::string("gw2/inventory/") + name).c_str());
+        }
+        return entry ? *entry : nullptr;
+    }
+
     SlotResult Slot(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float size, const GW::Item* item, const bool highlight, const char* empty_label = nullptr, const Spot& spot = {}, const char* note = nullptr)
     {
         SlotResult result;
         const auto min = view.At(dx, dy);
         const auto max = view.At(dx + size, dy + size);
-        draw_list->AddRectFilledMultiColor(min, max, IM_COL32(34, 31, 27, 255), IM_COL32(34, 31, 27, 255), IM_COL32(12, 11, 10, 255), IM_COL32(12, 11, 10, 255));
+        if (const auto back = Art("slot.png")) {
+            draw_list->AddImage(back, min, max);
+        }
+        else {
+            draw_list->AddRectFilledMultiColor(min, max, IM_COL32(34, 31, 27, 255), IM_COL32(34, 31, 27, 255), IM_COL32(12, 11, 10, 255), IM_COL32(12, 11, 10, 255));
+        }
         if (item) {
             if (const auto icon = ItemIcon(item); icon && *icon) {
                 draw_list->AddImage(*icon, {min.x + 2.f, min.y + 2.f}, {max.x - 2.f, max.y - 2.f});
@@ -271,7 +287,16 @@ namespace {
         if (coloured) {
             draw_list->AddRect({min.x + 2.f, min.y + 2.f}, {max.x - 2.f, max.y - 2.f}, (quality & 0x00FFFFFFu) | (70u << IM_COL32_A_SHIFT));
         }
-        draw_list->AddRect(min, max, highlight ? GOLD : (coloured ? quality : IM_COL32(92, 80, 56, 255)), 0.f, 0, highlight ? 2.f : 1.5f);
+        draw_list->AddRect(min, max, coloured ? quality : IM_COL32(150, 144, 132, 255), 0.f, 0, 1.f);
+        if (highlight) {
+            if (const auto gold = Art("slot_gold.png")) {
+                const auto grow = 2.f * view.u;
+                draw_list->AddImage(gold, {min.x - grow, min.y - grow}, {max.x + grow, max.y + grow});
+            }
+            else {
+                draw_list->AddRect(min, max, GOLD, 0.f, 0, 2.f);
+            }
+        }
         if (drag.active && item && item->item_id == drag.item_id) {
             draw_list->AddRectFilled(min, max, IM_COL32(0, 0, 0, 150)); // the one in hand
         }
@@ -505,12 +530,19 @@ namespace {
         draw_list->AddRect({hole_min.x - 1.f, hole_min.y - 1.f}, {hole_max.x + 1.f, hole_max.y + 1.f}, IM_COL32(190, 180, 160, 50));
     }
 
+    // A heading with a fine pale line under it, as in the Hero window's lists
     void SectionTitle(ImDrawList* draw_list, const View& view, const float dx, const float dy, const char* text)
     {
         const auto at = view.At(dx, dy);
-        Shadow(draw_list, Fonts::QuestBold(), 14.f * view.u, at, GOLD, text);
-        const auto line = view.At(dx, dy + 19.f);
-        draw_list->AddRectFilledMultiColor(line, {view.At(dx + 200.f, dy).x, line.y + 1.f}, IM_COL32(236, 208, 140, 110), IM_COL32(236, 208, 140, 0), IM_COL32(236, 208, 140, 0), IM_COL32(236, 208, 140, 110));
+        Shadow(draw_list, Fonts::QuestBold(), 14.f * view.u, at, CREAM, text);
+        const auto line_min = view.At(dx, dy + 18.f);
+        const auto line_max = view.At(dx + 232.f, dy + 24.f);
+        if (const auto line = Art("line.png")) {
+            draw_list->AddImage(line, line_min, line_max);
+        }
+        else {
+            draw_list->AddRectFilled(line_min, {line_max.x, line_min.y + 1.f}, IM_COL32(236, 232, 222, 90));
+        }
     }
 
     bool Button(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float width, const float height, const char* label, const bool selected = false, const Spot& spot = {})
@@ -916,8 +948,20 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     }
     Shadow(draw_list, bold, 24.f * u, view.At(WINDOW_LEFT + 62.f, top_dy + 3.f), CREAM, "Inventory");
     Shadow(draw_list, font, 12.f * u, {view.At(WINDOW_LEFT + 62.f, 0.f).x + TextWidth(bold, 24.f * u, "Inventory") + 8.f * u, view.At(0.f, top_dy + 12.f).y}, MUTED, "[I]");
-    if (Button(draw_list, view, WINDOW_RIGHT - 34.f, top_dy + 6.f, 22.f, 22.f, "X")) {
-        GW::GameThread::Enqueue([] { GW::UI::Keypress(GW::UI::ControlAction_ToggleInventoryWindow); });
+    {
+        // a dark square with a pale rim and a white cross, as the Hero window's close button
+        const auto close_min = view.At(WINDOW_RIGHT - 38.f, top_dy + 6.f);
+        const auto close_max = view.At(WINDOW_RIGHT - 14.f, top_dy + 30.f);
+        const bool close_hover = Over(close_min, close_max);
+        draw_list->AddRectFilled(close_min, close_max, close_hover ? IM_COL32(52, 48, 42, 250) : IM_COL32(14, 13, 12, 250));
+        draw_list->AddRect(close_min, close_max, IM_COL32(170, 164, 152, 255), 0.f, 0, 1.5f);
+        draw_list->AddRect({close_min.x + 2.f, close_min.y + 2.f}, {close_max.x - 2.f, close_max.y - 2.f}, IM_COL32(0, 0, 0, 160));
+        const auto pad = 7.f * u;
+        draw_list->AddLine({close_min.x + pad, close_min.y + pad}, {close_max.x - pad, close_max.y - pad}, IM_COL32(240, 236, 226, 255), 2.f);
+        draw_list->AddLine({close_max.x - pad, close_min.y + pad}, {close_min.x + pad, close_max.y - pad}, IM_COL32(240, 236, 226, 255), 2.f);
+        if (close_hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active) {
+            GW::GameThread::Enqueue([] { GW::UI::Keypress(GW::UI::ControlAction_ToggleInventoryWindow); });
+        }
     }
 
     // ---- who: the party's tabs ----
@@ -1079,15 +1123,18 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     }
 
     // ---- who it is, and how they fare ----
+    // a heading on a black brush stroke, as "Attributes" is in the Hero window
     const auto band = [&](const float dy, const char* title) {
         const auto band_min = view.At(244.f, dy);
-        const auto band_max = view.At(WINDOW_RIGHT - 14.f, dy + 26.f);
-        draw_list->AddRectFilledMultiColor(band_min, band_max, IM_COL32(44, 42, 37, 255), IM_COL32(24, 23, 21, 255), IM_COL32(24, 23, 21, 255), IM_COL32(44, 42, 37, 255));
-        draw_list->AddRect(band_min, band_max, IM_COL32(8, 8, 8, 255));
-        draw_list->AddRectFilled({band_min.x, band_max.y - 1.f}, {band_max.x, band_max.y}, IM_COL32(236, 208, 140, 70));
-        Shadow(draw_list, bold, 14.f * u, view.At(252.f, dy + 5.f), CREAM, title);
+        const auto band_max = view.At(WINDOW_RIGHT - 14.f, dy + 30.f);
+        if (const auto brush = Art("header_brush.png")) {
+            draw_list->AddImage(brush, {band_min.x, band_min.y - 4.f * u}, {band_max.x, band_max.y + 4.f * u});
+        }
+        else {
+            draw_list->AddRectFilled(band_min, band_max, IM_COL32(10, 10, 10, 235));
+        }
+        Shadow(draw_list, bold, 15.f * u, view.At(256.f, dy + 6.f), CREAM, title);
     };
-    band(8.f, "Character");
     const auto agent = GW::Agents::GetAgentByID(agent_id);
     const auto living = agent ? agent->GetAsAgentLiving() : nullptr;
     if (living) {
@@ -1100,17 +1147,21 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         else {
             name = Decoded(GW::Agents::GetAgentEncName(living->agent_id));
         }
-        Shadow(draw_list, bold, 17.f * u, view.At(252.f, 40.f), GOLD, name.empty() ? "..." : name.c_str());
-        char level[32];
-        snprintf(level, sizeof(level), "Level %u", static_cast<unsigned>(living->level));
-        Shadow(draw_list, font, 13.f * u, view.At(252.f, 66.f), MUTED, level);
+        Shadow(draw_list, bold, 17.f * u, view.At(252.f, 12.f), CREAM, name.empty() ? "..." : name.c_str());
+        static const char* const professions[] = {"", "Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish"};
+        const auto profession_name = [](const uint32_t id) { return id < std::size(professions) ? professions[id] : ""; };
+        std::string level = std::format("Level {} {}", static_cast<unsigned>(living->level), profession_name(static_cast<uint32_t>(living->primary)));
+        if (static_cast<uint32_t>(living->secondary)) {
+            level += std::format("/{}", profession_name(static_cast<uint32_t>(living->secondary)));
+        }
+        Shadow(draw_list, font, 13.f * u, view.At(252.f, 38.f), MUTED, level.c_str());
         float x = 440.f;
         for (const auto profession : {static_cast<uint32_t>(living->primary), static_cast<uint32_t>(living->secondary)}) {
             if (!profession) {
                 continue;
             }
             if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(profession)); icon && *icon) {
-                draw_list->AddImage(*icon, view.At(x, 38.f), view.At(x + 24.f, 62.f));
+                draw_list->AddImage(*icon, view.At(x, 10.f), view.At(x + 24.f, 34.f));
             }
             x += 30.f;
         }
@@ -1141,7 +1192,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         };
         for (int i = 0; i < 3; i++) {
             const float cell_x = 252.f + static_cast<float>(i % 2) * 138.f;
-            const float cell_y = 90.f + static_cast<float>(i / 2) * 30.f;
+            const float cell_y = 66.f + static_cast<float>(i / 2) * 30.f;
             const auto min_corner = view.At(cell_x, cell_y);
             const auto max_corner = view.At(cell_x + 128.f, cell_y + 26.f);
             if (const auto icon = Textures::FromAsset(stats[i].picture); icon && *icon) {
@@ -1154,8 +1205,8 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         }
 
         // the profession's attributes and their ranks, as the game keeps them
-        band(158.f, "Attributes");
-        float row_y = 190.f;
+        band(124.f, "Attributes");
+        float row_y = 160.f;
         if (const auto world = GW::GetWorldContext()) {
             for (const auto& entry : world->attributes) {
                 if (entry.agent_id != agent_id) {
