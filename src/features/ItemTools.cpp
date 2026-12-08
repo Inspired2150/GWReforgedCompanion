@@ -1887,6 +1887,15 @@ void ItemTools::WithdrawItem(const uint32_t item_id)
     });
 }
 
+bool ItemTools::DepositMaterials()
+{
+    if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Outpost || !GW::Items::CanAccessXunlaiChest()) {
+        return false;
+    }
+    GW::GameThread::Enqueue([] { QueueBulk([] { return InInventory([](const GW::Item* other) { return other->GetIsMaterial(); }); }, true); });
+    return true;
+}
+
 void ItemTools::OpenMenu(const GW::Item* item)
 {
     if (item && options.right_click_menu && MenuAllowed()) {

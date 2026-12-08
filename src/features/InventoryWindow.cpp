@@ -2119,70 +2119,40 @@ namespace {
             draw_list->AddImage(stroke, view.At(40.f, 92.f), view.At(300.f, 101.f));
         }
         SearchBox("##bags_search", view, 48.f, 72.f, WIDTH - 48.f - 4.f, 22.f, query, sizeof(query), "Search...", true);
-        // three small buttons at the right, as in Guild Wars 2: a shield with a down arrow (sort), a tile of squares (show every bag) and a gear
+        // two small buttons at the right, as in Guild Wars 2: a box with an arrow (send the materials to the vault) and four squares (sort)
         {
-            const auto glyph_font = ImGui::GetFont();
             const float cy = 58.f;
-            const auto cream = [](const bool hover) { return hover ? IM_COL32(255, 244, 200, 255) : IM_COL32(222, 210, 168, 255); };
-            // sort
-            {
-                const auto centre = view.At(WIDTH - 92.f, cy);
-                const float radius = 11.f * u;
-                const bool hover = Over({centre.x - radius, centre.y - radius}, {centre.x + radius, centre.y + radius});
-                const ImVec2 corners[6] = {{centre.x, centre.y - radius}, {centre.x + radius * 0.9f, centre.y - radius * 0.55f}, {centre.x + radius * 0.9f, centre.y + radius * 0.45f},
-                                           {centre.x, centre.y + radius}, {centre.x - radius * 0.9f, centre.y + radius * 0.45f}, {centre.x - radius * 0.9f, centre.y - radius * 0.55f}};
-                draw_list->AddConvexPolyFilled(corners, 6, IM_COL32(226, 214, 150, 255));
-                draw_list->AddPolyline(corners, 6, IM_COL32(60, 52, 30, 255), ImDrawFlags_Closed, std::max(1.f, 1.5f * u));
-                const float a = radius * 0.5f;
-                const ImU32 arrow = IM_COL32(246, 244, 236, 255);
-                draw_list->AddRectFilled({centre.x - a * 0.28f, centre.y - a}, {centre.x + a * 0.28f, centre.y + a * 0.1f}, IM_COL32(60, 52, 30, 255));
-                draw_list->AddRectFilled({centre.x - a * 0.2f, centre.y - a * 0.95f}, {centre.x + a * 0.2f, centre.y + a * 0.1f}, arrow);
-                draw_list->AddTriangleFilled({centre.x - a * 0.75f, centre.y}, {centre.x + a * 0.75f, centre.y}, {centre.x, centre.y + a * 0.85f}, arrow);
-                if (hover) {
-                    draw_list->AddPolyline(corners, 6, IM_COL32(255, 244, 200, 255), ImDrawFlags_Closed, std::max(1.5f, 2.f * u));
+            const auto button = [&](const float cx, const char* art, const char* tip, const std::function<void()>& action) {
+                const auto centre = view.At(cx, cy);
+                const float half = 13.f * u;
+                const bool hover = Over({centre.x - half, centre.y - half}, {centre.x + half, centre.y + half});
+                if (const auto picture = Art(art)) {
+                    const float grow = hover ? 1.f : 0.f;
+                    draw_list->AddImage(picture, {centre.x - half - grow, centre.y - half - grow}, {centre.x + half + grow, centre.y + half + grow}, {0.f, 0.f}, {1.f, 1.f}, hover ? IM_COL32(255, 255, 255, 255) : IM_COL32(236, 232, 222, 235));
                 }
                 if (hover && !drag.active) {
-                    Tooltip([] { ImGui::TextUnformatted(SortActive() ? "Stop sorting" : "Sort the bags: what is kept settles at the bottom"); });
+                    Tooltip([tip] { ImGui::TextUnformatted(tip); });
                     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                        std::vector<SortPlace> sort_places;
-                        for (int index = 0; index < 4; index++) {
-                            if (const auto bag = BagByIndex(inventory, index); bag && bag->items.valid()) {
-                                for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
-                                    sort_places.push_back({bag->bag_id(), slot});
-                                }
-                            }
+                        action();
+                    }
+                }
+            };
+            button(WIDTH - 62.f, "btn_deposit.png", "Send every material to the vault", [] {
+                if (!ItemTools::DepositMaterials()) {
+                    Toast("The vault is not in reach: open it at the chest.");
+                }
+            });
+            button(WIDTH - 32.f, "btn_sort.png", SortActive() ? "Stop sorting" : "Sort the bags: what is kept settles at the bottom", [&] {
+                std::vector<SortPlace> sort_places;
+                for (int index = 0; index < 4; index++) {
+                    if (const auto bag = BagByIndex(inventory, index); bag && bag->items.valid()) {
+                        for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
+                            sort_places.push_back({bag->bag_id(), slot});
                         }
-                        ToggleSort(std::move(sort_places));
                     }
                 }
-            }
-            // every bag again
-            {
-                const auto centre = view.At(WIDTH - 62.f, cy);
-                const float half = 11.f * u;
-                const bool hover = Over({centre.x - half, centre.y - half}, {centre.x + half, centre.y + half});
-                const auto size = 20.f * u;
-                const auto width = glyph_font->CalcTextSizeA(size, FLT_MAX, 0.f, ICON_FA_TH_LARGE).x;
-                draw_list->AddText(glyph_font, size, {centre.x - width / 2.f, centre.y - size / 2.f}, cream(hover), ICON_FA_TH_LARGE);
-                if (hover && !drag.active) {
-                    Tooltip([] { ImGui::TextUnformatted("Show every bag"); });
-                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                        only_bag = -1;
-                    }
-                }
-            }
-            // the gear: the settings are in the Companion window
-            {
-                const auto centre = view.At(WIDTH - 32.f, cy);
-                const float half = 11.f * u;
-                const bool hover = Over({centre.x - half, centre.y - half}, {centre.x + half, centre.y + half});
-                const auto size = 20.f * u;
-                const auto width = glyph_font->CalcTextSizeA(size, FLT_MAX, 0.f, ICON_FA_COG).x;
-                draw_list->AddText(glyph_font, size, {centre.x - width / 2.f, centre.y - size / 2.f}, hover ? IM_COL32(236, 232, 222, 255) : IM_COL32(176, 172, 164, 255), ICON_FA_COG);
-                if (hover && !drag.active) {
-                    Tooltip([] { ImGui::TextUnformatted("Settings: the Companion window, Inventory Window page"); });
-                }
-            }
+                ToggleSort(std::move(sort_places));
+            });
         }
         const std::string needle = Lower(query);
 
@@ -2262,7 +2232,7 @@ namespace {
             bags_style = false;
         }
 
-        // the bar along the bottom: stained brown, with a pale line on top, the wallet at its left and the money at its right
+        // the bar along the bottom: stained brown, with a pale line on top and the money at its right
         {
             const auto bar_min = view.At(8.f, HEIGHT - BAR);
             const auto bar_max = view.At(WIDTH - 8.f, HEIGHT - 4.f);
@@ -2273,13 +2243,6 @@ namespace {
                 draw_list->AddRectFilledMultiColor(bar_min, bar_max, IM_COL32(80, 47, 38, 250), IM_COL32(80, 47, 38, 250), IM_COL32(46, 27, 21, 250), IM_COL32(46, 27, 21, 250));
             }
             draw_list->AddRectFilled(bar_min, {bar_max.x, bar_min.y + 1.f}, IM_COL32(176, 140, 100, 70));
-            const auto wallet_min = view.At(40.f, HEIGHT - 40.f);
-            const auto wallet_max = view.At(76.f, HEIGHT - 4.f);
-            draw_list->AddRectFilled(wallet_min, wallet_max, IM_COL32(12, 10, 10, 255));
-            draw_list->AddRect(wallet_min, wallet_max, IM_COL32(150, 142, 130, 255));
-            if (const auto coin = Art("coin_silver.png")) {
-                draw_list->AddImage(coin, {wallet_min.x + 6.f * u, wallet_min.y + 6.f * u}, {wallet_max.x - 6.f * u, wallet_max.y - 6.f * u});
-            }
             float right = WIDTH - 22.f;
             // money as the game shows it: platinum (a thousand gold) and gold, each with its coin
             const auto put_amount = [&](const uint32_t value, const ImU32 colour, const char* coin_art) {

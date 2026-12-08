@@ -49,6 +49,9 @@ public:
     static void DepositItem(uint32_t item_id);
     static void WithdrawItem(uint32_t item_id);
 
+    // Sends every material in the bags to the vault, a few at a time; false when the vault is not in reach
+    static bool DepositMaterials();
+
 private:
     void DrawPage();
 };
