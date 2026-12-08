@@ -35,6 +35,7 @@ namespace MapIcons {
         Key,            // ui/map_key.png, drawn for this project
         Lock,           // ui/map_lock.png, the same
         Boss,           // boss.png 102450, the horned skull
+        DeadHero,       // dead_hero.png 222254, a hero who has fallen
         Count
     };
 
