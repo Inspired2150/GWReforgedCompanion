@@ -11,6 +11,7 @@
 #include <GWCA/Managers/GameThreadMgr.h>
 #include <GWCA/Managers/ItemMgr.h>
 #include <GWCA/Managers/MapMgr.h>
+#include <GWCA/GameEntities/Hero.h>
 #include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/PlayerMgr.h>
 #include <GWCA/Managers/SkillbarMgr.h>
@@ -940,8 +941,8 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         static ImVec2 last_delta{0.f, 0.f};
         const ImVec2 grab_min{min.x, min.y};
         const ImVec2 grab_max{max.x, view.At(0.f, top_dy + 36.f).y};
-        const auto close_min = view.At(WINDOW_RIGHT - 38.f, top_dy + 6.f);
-        const auto close_max = view.At(WINDOW_RIGHT - 14.f, top_dy + 30.f);
+        const auto close_min = view.At(WINDOW_RIGHT - 58.f, top_dy + 6.f);
+        const auto close_max = view.At(WINDOW_RIGHT - 34.f, top_dy + 30.f);
         const bool over_grab = mouse.x >= grab_min.x && mouse.x < grab_max.x && mouse.y >= grab_min.y && mouse.y < grab_max.y;
         const bool over_close = mouse.x >= close_min.x && mouse.x < close_max.x && mouse.y >= close_min.y && mouse.y < close_max.y;
         if (options.drag_band && (over_grab || in_band) && !over_close && !moving) {
@@ -980,7 +981,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             const ImU32 dot = (over_grab || in_band || moving) ? IM_COL32(236, 208, 140, 190) : IM_COL32(236, 232, 222, 70);
             for (int row = 0; row < 2; row++) {
                 for (int column = 0; column < 12; column++) {
-                    const auto at = view.At(WINDOW_RIGHT - 120.f + static_cast<float>(column) * 6.f, top_dy + 12.f + static_cast<float>(row) * 7.f);
+                    const auto at = view.At(WINDOW_RIGHT - 150.f + static_cast<float>(column) * 6.f, top_dy + 12.f + static_cast<float>(row) * 7.f);
                     draw_list->AddRectFilled(at, {at.x + 2.f, at.y + 2.f}, dot);
                 }
             }
@@ -1011,8 +1012,8 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     Shadow(draw_list, font, 12.f * u, {view.At(WINDOW_LEFT + 62.f, 0.f).x + TextWidth(bold, 24.f * u, "Inventory") + 8.f * u, view.At(0.f, top_dy + 12.f).y}, MUTED, "[I]");
     {
         // a dark square with a pale rim and a white cross, as the Hero window's close button
-        const auto close_min = view.At(WINDOW_RIGHT - 38.f, top_dy + 6.f);
-        const auto close_max = view.At(WINDOW_RIGHT - 14.f, top_dy + 30.f);
+        const auto close_min = view.At(WINDOW_RIGHT - 58.f, top_dy + 6.f);
+        const auto close_max = view.At(WINDOW_RIGHT - 34.f, top_dy + 30.f);
         const bool close_hover = Over(close_min, close_max);
         draw_list->AddRectFilled(close_min, close_max, close_hover ? IM_COL32(52, 48, 42, 250) : IM_COL32(14, 13, 12, 250));
         draw_list->AddRect(close_min, close_max, IM_COL32(170, 164, 152, 255), 0.f, 0, 1.5f);
@@ -1197,7 +1198,37 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         Shadow(draw_list, bold, 15.f * u, view.At(256.f, dy + 6.f), CREAM, title);
     };
     const auto agent = GW::Agents::GetAgentByID(agent_id);
-    const auto living = agent ? agent->GetAsAgentLiving() : nullptr;
+    auto living = agent ? agent->GetAsAgentLiving() : nullptr;
+    // a hero the game has not got on the map has no agent to read: what the party list says stands in for it
+    static GW::AgentLiving stand_in{};
+    bool stood_in = false;
+    if (!living) {
+        if (const auto party = GW::PartyMgr::GetPartyInfo()) {
+            for (const auto& hero : party->heroes) {
+                if (hero.agent_id != agent_id) {
+                    continue;
+                }
+                stand_in = {};
+                stand_in.agent_id = agent_id;
+                stand_in.level = static_cast<uint8_t>(hero.level);
+                if (const auto info = GW::PartyMgr::GetHeroInfo(hero.hero_id)) {
+                    stand_in.primary = static_cast<GW::Constants::ProfessionByte>(info->primary);
+                    stand_in.secondary = static_cast<GW::Constants::ProfessionByte>(info->secondary);
+                    if (!stand_in.level) {
+                        stand_in.level = static_cast<uint8_t>(info->level);
+                    }
+                }
+                living = &stand_in;
+                stood_in = true;
+                static uint32_t logged_agent = 0;
+                if (logged_agent != agent_id) {
+                    logged_agent = agent_id;
+                    Log::Log("inventory window: agent %u has no living agent (agent %p), the party list stands in", agent_id, static_cast<const void*>(agent));
+                }
+                break;
+            }
+        }
+    }
     if (living) {
         std::string name;
         if (living->login_number != 0) {
@@ -1266,7 +1297,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             energy_estimate = static_cast<uint32_t>(std::max(bonus, 0));
         }
         const Stat stats[3] = {
-            {"gw2/inventory/stat_health.png", max_hp ? std::to_string(max_hp) : std::format("{:.0f}%", living->hp * 100.f), "Health"},
+            {"gw2/inventory/stat_health.png", max_hp ? std::to_string(max_hp) : (stood_in ? std::string("-") : std::format("{:.0f}%", living->hp * 100.f)), "Health"},
             {"gw2/inventory/stat_energy.png", living->max_energy ? std::to_string(living->max_energy) : (energy_estimate ? std::format("~{}", energy_estimate) : std::string("-")), living->max_energy ? "Energy" : "Energy (estimated: the game only tells a character its own, so this is the base 20 plus what the gear gives)"},
             {"gw2/inventory/stat_armour.png", std::to_string(armour_total), "Armour"},
         };
