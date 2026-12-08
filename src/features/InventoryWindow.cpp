@@ -250,12 +250,12 @@ namespace {
         return entry ? *entry : nullptr;
     }
 
-    SlotResult Slot(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float size, const GW::Item* item, const bool highlight, const char* empty_label = nullptr, const Spot& spot = {}, const char* note = nullptr)
+    SlotResult Slot(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float size, const GW::Item* item, const bool highlight, const char* empty_label = nullptr, const Spot& spot = {}, const char* note = nullptr, const char* ghost = nullptr)
     {
         SlotResult result;
         const auto min = view.At(dx, dy);
         const auto max = view.At(dx + size, dy + size);
-        if (const auto back = Art("slot.png")) {
+        if (const auto back = Art(item ? "slot.png" : "slot_empty.png")) {
             draw_list->AddImage(back, min, max);
         }
         else {
@@ -272,6 +272,11 @@ namespace {
                 const auto font_size = 11.f * view.u;
                 Shadow(draw_list, font, font_size, {max.x - TextWidth(font, font_size, text) - 3.f, max.y - font_size - 2.f}, CREAM, text);
             }
+        }
+        else if (ghost && Art(ghost)) {
+            // the shape of what goes here, faint, as the empty places of the Hero window show it
+            const auto grow = 8.f * view.u;
+            draw_list->AddImage(Art(ghost), {min.x + grow, min.y + grow}, {max.x - grow, max.y - grow}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(120, 116, 108, 120));
         }
         else if (empty_label) {
             const auto font = Fonts::Quest();
@@ -1054,7 +1059,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     };
     constexpr Piece armour[5] = {{"Head", GW::Constants::ItemType::Headpiece}, {"Chest", GW::Constants::ItemType::Chestpiece}, {"Hands", GW::Constants::ItemType::Gloves}, {"Legs", GW::Constants::ItemType::Leggings}, {"Feet", GW::Constants::ItemType::Boots}};
     for (int i = 0; i < 5; i++) {
-        Slot(draw_list, view, 4.f, 8.f + static_cast<float>(i) * 64.f, 46.f, FirstOfType(equipped, armour[i].type), false, armour[i].label, Spot{Spot::Equipment, i, 0});
+        Slot(draw_list, view, 4.f, 8.f + static_cast<float>(i) * 64.f, 46.f, FirstOfType(equipped, armour[i].type), false, armour[i].label, Spot{Spot::Equipment, i, 0}, nullptr, i == 0 ? "ghost_head.png" : (i == 2 ? "ghost_hands.png" : nullptr));
     }
     constexpr Piece costume[2] = {{"Costume", GW::Constants::ItemType::Costume}, {"Mask", GW::Constants::ItemType::Costume_Headpiece}};
     for (int i = 0; i < 2; i++) {
@@ -1070,7 +1075,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         const auto held = inventory->weapon_sets[set].weapon;
         const auto offhand_item = inventory->weapon_sets[set].offhand;
         const bool offhand_unused = held && offhand_item && IsTwoHanded(held);
-        const auto offhand = Slot(draw_list, view, dx, 418.f, 46.f, offhand_item, active, nullptr, Spot{Spot::WeaponSet, set, 1}, offhand_unused ? "Not in use: a two-handed weapon takes both hands." : nullptr);
+        const auto offhand = Slot(draw_list, view, dx, 418.f, 46.f, offhand_item, active, nullptr, Spot{Spot::WeaponSet, set, 1}, offhand_unused ? "Not in use: a two-handed weapon takes both hands." : nullptr, "ghost_shield.png");
         if (offhand_unused) {
             // dimmed, with the no-entry sign over it
             const auto min_corner = view.At(dx, 418.f);
