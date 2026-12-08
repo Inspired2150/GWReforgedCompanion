@@ -273,6 +273,16 @@ namespace {
         return entry ? *entry : nullptr;
     }
 
+    // A 128 by 128 emblem of Guild Wars 2's, with ink round it: drawn so that the middle of its main picture (`art_x`, `art_y` in the texture's own
+    // pixels) is at the given place and the texture is `size` units across. Its main picture takes 60 to 70 percent of the texture.
+    void HeaderIcon(ImDrawList* draw_list, const View& view, const char* art, const float centre_x, const float centre_y, const float art_x, const float art_y, const float size)
+    {
+        if (const auto texture = Art(art)) {
+            const float k = size / 128.f;
+            draw_list->AddImage(texture, view.At(centre_x - art_x * k, centre_y - art_y * k), view.At(centre_x + (128.f - art_x) * k, centre_y + (128.f - art_y) * k));
+        }
+    }
+
     // A picture drawn so that its edges keep their size: the corners as they are, the sides stretched along themselves, the middle over the rest.
     // `margin_u` and `margin_v` are how much of the picture, as a fraction, is edge; `edge` how big the edge is drawn, in pixels.
     void NineSlice(ImDrawList* draw_list, IDirect3DTexture9* texture, const ImVec2& min, const ImVec2& max, const float margin_u, const float margin_v, const float edge, const ImU32 tint)
@@ -339,9 +349,17 @@ namespace {
                 }
             }
             else if (ghost && Art(ghost)) {
-                // the shape of what goes here, faint, as the empty places of the Hero window show it
-                const auto grow = 7.f * view.u;
-                draw_list->AddImage(Art(ghost), {min.x + grow, min.y + grow}, {max.x - grow, max.y - grow}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 120));
+                // what goes here: Guild Wars 2's own empty-place pictures are cut to the square of the place (their frame and the shape in it), and
+                // are laid over the place; the older shapes made from item icons are shown smaller and faint
+                const std::string name = ghost;
+                const bool own_square = name == "ghost_head.png" || name == "ghost_chest.png" || name == "ghost_hands.png" || name == "ghost_legs.png" || name == "ghost_feet.png" || name == "ghost_weapon.png" || name == "ghost_shield.png" || name == "ghost_cloak.png";
+                if (own_square) {
+                    draw_list->AddImage(Art(ghost), min, max);
+                }
+                else {
+                    const auto grow = 7.f * view.u;
+                    draw_list->AddImage(Art(ghost), {min.x + grow, min.y + grow}, {max.x - grow, max.y - grow}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 120));
+                }
             }
             (void)empty_label; // no lettering on the slots
             // a thin frame, as Guild Wars 2's slots have: a dim tan line, and the quality of the item only as a soft tint of it
@@ -1591,18 +1609,7 @@ namespace {
 
         // header, as the inventory window's: an emblem, the title over the game's title bar, and a way to close
         {
-            static IDirect3DTexture9** chest = nullptr;
-            static IDirect3DTexture9** coins = nullptr;
-            if (!chest) {
-                chest = Textures::FromAsset("gw2/map/chest.png");
-                coins = Textures::FromAsset("gw2/map/material.png");
-            }
-            if (chest && *chest) {
-                draw_list->AddImage(*chest, view.At(2.f, 8.f), view.At(58.f, 64.f));
-            }
-            if (coins && *coins) {
-                draw_list->AddImage(*coins, view.At(32.f, 32.f), view.At(60.f, 60.f));
-            }
+            HeaderIcon(draw_list, view, "header_vault.png", 30.f, 36.f, 68.f, 63.5f, 78.f);
         }
         Shadow(draw_list, bold, 24.f * u, view.At(66.f, 25.f), CREAM, "Vault");
         {
@@ -2102,9 +2109,7 @@ namespace {
         }
 
         // the badge with the bag, standing over the corner
-        if (const auto bag_picture = Art("bag_badge.png")) {
-            draw_list->AddImage(bag_picture, view.At(-10.f, -12.f), view.At(42.f, 40.f));
-        }
+        HeaderIcon(draw_list, view, "header_bags.png", 16.f, 14.f, 71.f, 66.f, 78.f);
         Shadow(draw_list, font, 27.f * u, view.At(68.f, 6.f), IM_COL32(250, 244, 225, 255), "Bags");
         Shadow(draw_list, font, 12.f * u, {view.At(68.f, 0.f).x + TextWidth(font, 27.f * u, "Bags") + 8.f * u, view.At(0.f, 14.f).y}, IM_COL32(235, 228, 210, 255), "[B]");
         {
@@ -2625,18 +2630,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9*)
 
     // ---- header: the emblem, the title over the game's title bar, and a way to close ----
     {
-        static IDirect3DTexture9** shield = nullptr;
-        static IDirect3DTexture9** swords = nullptr;
-        if (!shield) {
-            shield = Textures::FromAsset("gw2/map/armor.png");
-            swords = Textures::FromAsset("gw2/map/weapons.png");
-        }
-        if (shield && *shield) {
-            draw_list->AddImage(*shield, view.At(WINDOW_LEFT + 6.f, top_dy - 8.f), view.At(WINDOW_LEFT + 52.f, top_dy + 38.f));
-        }
-        if (swords && *swords) {
-            draw_list->AddImage(*swords, view.At(WINDOW_LEFT + 2.f, top_dy - 12.f), view.At(WINDOW_LEFT + 54.f, top_dy + 40.f));
-        }
+        HeaderIcon(draw_list, view, "header_inventory.png", WINDOW_LEFT + 30.f, top_dy + 16.f, 62.f, 63.f, 78.f);
     }
     Shadow(draw_list, bold, 24.f * u, view.At(WINDOW_LEFT + 62.f, top_dy + 3.f), CREAM, "Inventory");
     Shadow(draw_list, font, 12.f * u, {view.At(WINDOW_LEFT + 62.f, 0.f).x + TextWidth(bold, 24.f * u, "Inventory") + 8.f * u, view.At(0.f, top_dy + 12.f).y}, MUTED, "[I]");
