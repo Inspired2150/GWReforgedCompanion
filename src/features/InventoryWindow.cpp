@@ -1411,76 +1411,21 @@ namespace {
         ItemTools::WithdrawItem(item_id);
     }
 
-    // The click the game sends its own buttons, as its log shows it: the click, with where in the button it was (the same two numbers again at the end)
-    void SendClick(GW::UI::Frame* frame)
-    {
-        const float where_x = 9.f;
-        const float where_y = 9.f;
-        uint32_t packet[8] = {};
-        std::memcpy(&packet[2], &where_x, 4);
-        std::memcpy(&packet[3], &where_y, 4);
-        packet[4] = 1;
-        packet[5] = 1;
-        std::memcpy(&packet[7], &where_x, 4);
-        GW::UI::SendFrameUIMessage(frame, GW::UI::UIMessage::kMouseClick, packet);
-    }
-
-    // The Vault Box's close button is the small button of its title bar. Messages sent to it are ignored, so it is pressed as the player
-    // would press it: the mouse is moved onto it, clicked, and put back. (Our window leaves the game's title strip to the game, so the
-    // click reaches it.) If the window is still there afterwards, the game's "close all windows" key is the last resort, which closes the
-    // inventory too; that is given back a moment later if it was open.
+    // Closing the Vault Box: its window is a frame of its own, and hiding it is what the game's own close button comes to. (Messages
+    // sent to that button, and a real click on it, did nothing; the "close all windows" key closes the inventory too.)
     void CloseVault()
     {
-        const bool inventory_was_open = window_open.load();
-        GW::GameThread::Enqueue([inventory_was_open] {
+        GW::GameThread::Enqueue([] {
             const auto window = FindByHash(BANK_HASH);
             if (!window) {
                 return;
             }
-            const auto window_top = window->position.GetTopLeftOnScreen(window);
-            GW::UI::Frame* close = nullptr;
-            float furthest = -1.f;
-            for (uint32_t id = 1; id < 4096; id++) {
-                const auto frame = GW::UI::GetFrameById(id);
-                if (!Shown(frame) || frame == window || !Within(frame, window)) {
-                    continue;
-                }
-                const auto top_left = frame->position.GetTopLeftOnScreen(frame);
-                const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
-                if (!(top_left.x == top_left.x) || bottom_right.x - top_left.x > 40.f || bottom_right.y - top_left.y > 40.f || top_left.y > window_top.y + 40.f || frame->template_type != 6) {
-                    continue;
-                }
-                if (top_left.x > furthest) {
-                    furthest = top_left.x;
-                    close = frame;
-                }
-            }
-            if (close) {
-                const auto top_left = close->position.GetTopLeftOnScreen(close);
-                const auto bottom_right = close->position.GetBottomRightOnScreen(close);
-                POINT target{static_cast<LONG>((top_left.x + bottom_right.x) / 2.f), static_cast<LONG>((top_left.y + bottom_right.y) / 2.f)};
-                const auto handle = GW::MemoryMgr::GetGWWindowHandle();
-                ClientToScreen(handle, &target);
-                POINT before{};
-                GetCursorPos(&before);
-                Log::Log("bank window: pressing the close button with the mouse at %ld,%ld", target.x, target.y);
-                SetCursorPos(target.x, target.y);
-                Later(80, [] { mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0); });
-                Later(150, [] { mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0); });
-                Later(230, [before] { SetCursorPos(before.x, before.y); });
-            }
-            else {
-                Log::Log("bank window: no close button found");
-            }
-            Later(700, [inventory_was_open] {
-                GW::GameThread::Enqueue([inventory_was_open] {
-                    if (!FindByHash(BANK_HASH)) {
-                        return;
-                    }
-                    Log::Log("bank window: still open; closing all windows");
-                    GW::UI::Keypress(GW::UI::ControlAction_CloseAllPanels);
-                    if (inventory_was_open) {
-                        Later(250, [] { GW::GameThread::Enqueue([] { GW::UI::Keypress(GW::UI::ControlAction_ToggleInventoryWindow); }); });
+            Log::Log("bank window: hiding the vault box (frame %u)", window->frame_id);
+            GW::UI::SetFrameVisible(window, false);
+            Later(500, [] {
+                GW::GameThread::Enqueue([] {
+                    if (FindByHash(BANK_HASH)) {
+                        Log::Log("bank window: the vault box is still shown after hiding it");
                     }
                 });
             });
