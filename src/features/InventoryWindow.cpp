@@ -41,6 +41,7 @@ namespace {
 
     std::atomic<bool> window_open = false;
     std::atomic<uint32_t> inventory_agent = 0;
+    std::atomic<ULONGLONG> suspended_until = 0; // while it is later than now, the window leaves the screen to the game's own
     std::atomic<int> window_rect[4] = {0, 0, 0, 0}; // where the window is on the screen, for the game thread
     int selected_bag = 0;
 
@@ -412,9 +413,22 @@ namespace {
                     GW::Items::UseItem(item);
                     break;
                 case ItemType::Rune_Mod:
+                    if (options.try_upgrades) {
+                        // the game asks for the piece to apply it to in windows of its own: this one steps aside for a while, and the
+                        // log says each step before it is taken, so that a crash can be placed
+                        Log::Log("inventory window: upgrade %u: window steps aside", item->item_id);
+                        suspended_until.store(GetTickCount64() + 30000);
+                        Log::Log("inventory window: upgrade %u: using it", item->item_id);
+                        GW::Items::UseItem(item);
+                        Log::Log("inventory window: upgrade %u: used", item->item_id);
+                    }
+                    else {
+                        Toast("Use upgrades from the game's own bags (B), or turn on the experiment on this window's page.");
+                    }
+                    break;
                 case ItemType::Kit:
                 case ItemType::Dye:
-                    Toast("Use upgrades, kits and dyes from the game's own bags (B).");
+                    Toast("Use kits and dyes from the game's own bags (B).");
                     break;
                 default:
                     break;
@@ -1123,6 +1137,9 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     if (!options.visible || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
         return;
     }
+    if (GetTickCount64() < suspended_until.load()) {
+        return; // out of the way of the game's own upgrade windows
+    }
     static GW::UI::Frame* window_cached = nullptr;
     static GW::UI::Frame* model_cached = nullptr;
     static uint32_t scans = 0;
@@ -1134,6 +1151,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     const auto window = window_cached;
     const auto model = model_cached;
     if (!window || !model) {
+        suspended_until.store(0); // the game's window is shut: the next time it opens, ours is back
         return;
     }
     window_open.store(true);
@@ -1836,6 +1854,7 @@ void InventoryWindow::DrawPage()
     BeginCard("Inventory window", ICON_FA_BOX_OPEN);
     Toggle("Replace the game's inventory window", &options.visible, "Draws a window of its own over the game's, in the manner of Guild Wars 2's Hero window. The game's window stays open underneath, which is where the character is drawn.");
     Toggle("Keep the title bar draggable", &options.drag_band, "Leaves the strip where the game's title bar is to the game, so that dragging it moves the window.");
+    Toggle("Experiment: double-click an upgrade to apply it", &options.try_upgrades, "Starts the game's own upgrade for the item, and leaves the screen to the game's windows for half a minute (closing and reopening the inventory brings this window back). It may crash the game: it did once. Every step is written to the log first.");
     Toggle("Keep the game's Bags window closed", &options.hide_bags, "The game opens its bags in a window of their own (B), which would show around this one. Closing it while this window is up leaves the bags in the grid here; it comes back afterwards if it was open.");
     {
         const auto bags = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);
