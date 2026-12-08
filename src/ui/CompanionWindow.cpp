@@ -28,7 +28,7 @@ namespace {
     CompanionWindow::Options settings;
     int selected_page = 0;
     constexpr float SIDEBAR_WIDTH = 214.f;
-    constexpr float NAV_ITEM_HEIGHT = 44.f;
+    constexpr float NAV_ITEM_HEIGHT = 30.f; // the list of pages grows with the features, so its rows are kept close
 
     void DrawBrand(ImDrawList* draw_list, const ImVec2& origin)
     {
@@ -68,10 +68,10 @@ namespace {
             const auto text_height = ImGui::GetTextLineHeight();
             const auto text_y = min.y + (NAV_ITEM_HEIGHT - text_height) / 2.f;
             if (page.icon) {
-                draw_list->AddText({min.x + 16.f, text_y}, selected ? GwUi::kGold : GwUi::kMuted, page.icon);
+                draw_list->AddText({min.x + 14.f, text_y}, selected ? GwUi::kGold : GwUi::kMuted, page.icon);
             }
-            draw_list->AddText({min.x + 46.f, text_y}, selected ? GwUi::kCream : (hovered ? GwUi::kGold : GwUi::kMuted), page.name.c_str());
-            y += NAV_ITEM_HEIGHT + 4.f;
+            draw_list->AddText({min.x + 42.f, text_y}, selected ? GwUi::kCream : (hovered ? GwUi::kGold : GwUi::kMuted), page.name.c_str());
+            y += NAV_ITEM_HEIGHT + 2.f;
         }
     }
 
@@ -293,7 +293,8 @@ void CompanionWindow::DrawWindow()
         const auto& page = pages[static_cast<size_t>(selected_page)];
         ImGui::SetCursorScreenPos({content_x + 24.f, origin.y + 18.f});
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
-        if (ImGui::BeginChild("##page", {size.x - SIDEBAR_WIDTH - 24.f - 18.f, size.y - 18.f - 16.f}, ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
+        // the page ends left of the close button, so that its scrollbar is not under it
+        if (ImGui::BeginChild("##page", {size.x - SIDEBAR_WIDTH - 24.f - 42.f, size.y - 18.f - 16.f}, ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
             GwUi::PageHeader(page.icon, page.name.c_str(), page.subtitle.c_str());
             page.draw();
             ImGui::Dummy({1.f, 8.f});
