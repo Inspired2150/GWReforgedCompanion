@@ -1733,15 +1733,19 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                 const auto& info = Decoded(held->info_string);
                 size_t from = 0;
                 int lines = 0;
-                while (from < info.size() && lines < 4) {
+                while (from < info.size() && lines < 12) {
                     auto to = info.find('\n', from);
                     if (to == std::string::npos) {
                         to = info.size();
                     }
-                    const auto line = info.substr(from, to - from);
+                    auto line = info.substr(from, to - from);
                     from = to + 1;
                     if (line.find_first_not_of(" 	") == std::string::npos) {
                         continue;
+                    }
+                    // the +20% damage of a customised weapon says nothing of where it comes from
+                    if (held->customized && *held->customized && line.rfind("Damage +", 0) == 0 && line.find('(') == std::string::npos) {
+                        line += " (customized)";
                     }
                     {
                         const auto size = 12.f * u * Fonts::HudScale();
