@@ -728,7 +728,10 @@ namespace {
             case GW::Constants::InstanceType::Explorable:
                 if (!in_explorable) {
                     in_explorable = true;
-                    DamageMeter::Reset();
+                    // the record is kept through the zones of a session, unless asked for otherwise
+                    if (options.clear_on_new_mission) {
+                        DamageMeter::Reset();
+                    }
                 }
                 break;
             default:
@@ -1287,6 +1290,7 @@ void DamageMeter::DrawPage()
 
     BeginCard("Recorded data", ICON_FA_DATABASE);
     Note("Everything is recorded for your whole party while you play: damage, healing and damage taken, per fight and overall. Click a bar in the meter for the full breakdown.");
+    Toggle("Clear when a mission or explorable area starts", &options.clear_on_new_mission, "Off (the default): the record stays through every zone for the whole session, until you clear it with the button below or the trash icon on the meter. On: it starts empty each time you leave an outpost for an explorable area.");
     ImGui::Dummy({1.f, 4.f});
     if (Button(ICON_FA_UNDO "  Clear all recorded data")) {
         Reset();

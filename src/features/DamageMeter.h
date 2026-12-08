@@ -37,6 +37,7 @@ public:
         bool compact_numbers = true;   // 12.3 k instead of 12345
         int mode = 0;
         int segment_mode = 0;
+        bool clear_on_new_mission = false; // off: what is recorded stays for the whole session, until it is cleared by hand
     };
 
     void Init() override;
