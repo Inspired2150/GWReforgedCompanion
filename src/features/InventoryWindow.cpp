@@ -1083,29 +1083,20 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             std::string name;
         };
         const auto world_context = GW::GetWorldContext();
-        const int morale = world_context ? static_cast<int>(world_context->morale) - 100 : 0;
-        const Stat stats[6] = {
+        const Stat stats[3] = {
             {"gw2/completion/heart.png", max_hp ? std::to_string(max_hp) : std::format("{:.0f}%", living->hp * 100.f), "Health"},
             {nullptr, living->max_energy ? std::to_string(living->max_energy) : std::string("-"), "Energy"},
             {"gw2/map/armor.png", std::to_string(armour_total), "Armour"},
-            {nullptr, std::format("{:+.1f}", living->hp_pips), "Health regeneration, in pips"},
-            {nullptr, std::format("{:.1f}", living->energy_regen * 3.f), std::format("Energy regeneration, in pips (raw {:.4f})", living->energy_regen)},
-            {nullptr, std::format("{:+d}%", morale), "Morale"},
         };
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < 3; i++) {
             const float cell_x = 252.f + static_cast<float>(i % 2) * 138.f;
-            const float cell_y = 88.f + static_cast<float>(i / 2) * 28.f;
+            const float cell_y = 90.f + static_cast<float>(i / 2) * 30.f;
             const auto min_corner = view.At(cell_x, cell_y);
             const auto max_corner = view.At(cell_x + 128.f, cell_y + 26.f);
             if (i == 1) {
                 const auto centre = view.At(cell_x + 12.f, cell_y + 13.f);
                 draw_list->AddQuadFilled({centre.x, centre.y - 9.f * u}, {centre.x + 8.f * u, centre.y}, {centre.x, centre.y + 9.f * u}, {centre.x - 8.f * u, centre.y}, IM_COL32(70, 150, 235, 255));
                 draw_list->AddQuadFilled({centre.x, centre.y - 5.f * u}, {centre.x + 4.f * u, centre.y}, {centre.x, centre.y + 5.f * u}, {centre.x - 4.f * u, centre.y}, IM_COL32(210, 236, 255, 255));
-            }
-            else if (i == 3 || i == 4 || i == 5) {
-                const auto centre = view.At(cell_x + 12.f, cell_y + 13.f);
-                const ImU32 colour = i == 3 ? IM_COL32(110, 200, 90, 255) : i == 4 ? IM_COL32(90, 160, 240, 255) : (morale < 0 ? IM_COL32(220, 90, 80, 255) : IM_COL32(236, 208, 140, 255));
-                draw_list->AddTriangleFilled({centre.x, centre.y - 8.f * u}, {centre.x + 8.f * u, centre.y + 6.f * u}, {centre.x - 8.f * u, centre.y + 6.f * u}, colour);
             }
             else if (const auto icon = Textures::FromAsset(stats[i].picture); icon && *icon) {
                 draw_list->AddImage(*icon, view.At(cell_x + 2.f, cell_y + 3.f), view.At(cell_x + 22.f, cell_y + 23.f));
@@ -1117,8 +1108,8 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         }
 
         // the profession's attributes and their ranks, as the game keeps them
-        band(176.f, "Attributes");
-        float row_y = 208.f;
+        band(158.f, "Attributes");
+        float row_y = 190.f;
         if (const auto world = GW::GetWorldContext()) {
             for (const auto& entry : world->attributes) {
                 if (entry.agent_id != agent_id) {
@@ -1129,7 +1120,8 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                         continue;
                     }
                     const auto info = GW::SkillbarMgr::GetAttributeConstantData(attribute.id);
-                    if (!info || row_y > 400.f) {
+                    // only the attributes of the professions the character has: the game keeps a slot for every one of them
+                    if (!info || (static_cast<uint32_t>(info->profession_id) != static_cast<uint32_t>(living->primary) && static_cast<uint32_t>(info->profession_id) != static_cast<uint32_t>(living->secondary)) || row_y > 400.f) {
                         continue;
                     }
                     const auto& attribute_name = AttributeName(info->name_id);
@@ -1156,13 +1148,14 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         }
 
         // what is in the hands: the game's own description of each, which has the damage and what it asks for
-        band(416.f, "Weapons");
+        const float weapons_y = row_y + 10.f;
+        float line_y = weapons_y + 32.f;
+        band(weapons_y, "Weapons");
         {
-            float line_y = 448.f;
             const auto& active_set = inventory->weapon_sets[std::min<uint32_t>(inventory->active_weapon_set, 3u)];
             const auto left = view.At(252.f, 0.f).x;
             const auto right = view.At(WINDOW_RIGHT - 22.f, 0.f).x;
-            draw_list->PushClipRect({left, view.At(0.f, 440.f).y}, {right + 8.f * u, view.At(0.f, 548.f).y}, true);
+            draw_list->PushClipRect({left, view.At(0.f, weapons_y + 28.f).y}, {right + 8.f * u, view.At(0.f, weapons_y + 140.f).y}, true);
             for (const auto held : {active_set.weapon, active_set.offhand}) {
                 if (!held) {
                     continue;
@@ -1193,16 +1186,17 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         }
 
         // how far along the character is
-        band(556.f, "Progress");
+        const float progress_y = line_y + 8.f;
+        band(progress_y, "Progress");
         if (world_context) {
             const auto row = [&](const float dy, const char* label, const std::string& value) {
                 Shadow(draw_list, font, 13.f * u, view.At(252.f, dy), MUTED, label);
                 Shadow(draw_list, font, 13.f * u, {view.At(WINDOW_RIGHT - 22.f, dy).x - TextWidth(font, 13.f * u, value.c_str()), view.At(0.f, dy).y}, CREAM, value.c_str());
             };
-            row(588.f, "Experience", std::to_string(world_context->experience));
-            row(608.f, "Skill points", std::format("{} unspent, {} earned", world_context->current_skill_points, world_context->total_earned_skill_points));
-            row(628.f, "Kurzick / Luxon", std::format("{} / {}", world_context->current_kurzick, world_context->current_luxon));
-            row(648.f, "Imperial / Balthazar", std::format("{} / {}", world_context->current_imperial, world_context->current_balth));
+            row(progress_y + 32.f, "Experience", std::to_string(world_context->experience));
+            row(progress_y + 52.f, "Skill points", std::format("{} unspent, {} earned", world_context->current_skill_points, world_context->total_earned_skill_points));
+            row(progress_y + 72.f, "Kurzick / Luxon", std::format("{} / {}", world_context->current_kurzick, world_context->current_luxon));
+            row(progress_y + 92.f, "Imperial / Balthazar", std::format("{} / {}", world_context->current_imperial, world_context->current_balth));
         }
     }
 
