@@ -82,7 +82,7 @@ namespace {
     constexpr float WINDOW_LEFT = -322.f;
     constexpr float WINDOW_RIGHT = 555.f;
     constexpr float WINDOW_TOP_MARGIN = 22.f;  // above the game's title bar
-    constexpr float WINDOW_BOTTOM = 790.f;     // below the top of the model's frame: the game's window is 702 units down when its bag grid is in it, and that grid has to be covered
+    constexpr float WINDOW_BOTTOM = 900.f;     // below the top of the model's frame: the game's window is 702 units down when its bag grid is in it, and that grid has to be covered
     // the hole where the game's model shows through, between the two columns of the game's own slots
     constexpr float HOLE_LEFT = 82.f;
     constexpr float HOLE_RIGHT = 173.f;
@@ -685,15 +685,29 @@ namespace {
         if (name.empty()) {
             return result;
         }
-        if (name[0] == 0xA31) {
-            result.insignia = between(0, static_cast<wchar_t>(0x10B));
-            result.rune = between(0, static_cast<wchar_t>(0x10C));
+        static int logged = 0;
+        if (logged < 12) {
+            logged++;
+            std::string codes;
+            for (const auto c : name) {
+                codes += std::format("{:X} ", static_cast<unsigned>(c));
+            }
+            Log::Log("inventory window: name of item %u as codes: %s", item->item_id, codes.c_str());
         }
-        else if (name[0] == 0xA30) {
-            result.insignia = between(0, static_cast<wchar_t>(0x10B));
+        // the marker is somewhere in the name, not necessarily at its start
+        const auto marker = name.find_first_of(std::wstring{static_cast<wchar_t>(0xA30), static_cast<wchar_t>(0xA31), static_cast<wchar_t>(0xA33)});
+        if (marker == std::wstring::npos) {
+            return result;
         }
-        else if (name[0] == 0xA33) {
-            result.rune = between(0, static_cast<wchar_t>(0x10B));
+        if (name[marker] == 0xA31) {
+            result.insignia = between(marker, static_cast<wchar_t>(0x10B));
+            result.rune = between(marker, static_cast<wchar_t>(0x10C));
+        }
+        else if (name[marker] == 0xA30) {
+            result.insignia = between(marker, static_cast<wchar_t>(0x10B));
+        }
+        else {
+            result.rune = between(marker, static_cast<wchar_t>(0x10B));
         }
         return result;
     }
@@ -1717,7 +1731,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                 armour_line_y += 17.f * Fonts::HudScale();
                 // only what is fitted to the piece: its insignia and its rune, or that there is none
                 upgrade_rows(item, armour_line_y, right, false);
-                armour_line_y += 3.f;
+                armour_line_y += 1.f;
             }
             draw_list->PopClipRect();
         }
