@@ -346,6 +346,8 @@ namespace {
         }
     }
 
+    ULONGLONG hover_due = 0;
+
     // /probe peek <hex address>: what is there, and which module it belongs to
     void Peek(const uintptr_t address)
     {
@@ -436,6 +438,10 @@ namespace {
             GW::UI::SendUIMessage(GW::UI::UIMessage::kSendUseItem, reinterpret_cast<void*>(static_cast<uintptr_t>(id)));
             pending_due = GetTickCount64() + 250;
         }
+        else if (what == L"hover") {
+            hover_due = GetTickCount64() + 5000;
+            Log::Log("probe: in five seconds the frames under the mouse are written: put it on the window's title");
+        }
         else if (what == L"at" && argc > 3) {
             At(std::wcstof(argv[2], nullptr), std::wcstof(argv[3], nullptr));
         }
@@ -470,6 +476,11 @@ void FrameProbe::Init()
 
 void FrameProbe::Draw(IDirect3DDevice9*)
 {
+    if (hover_due && GetTickCount64() >= hover_due) {
+        hover_due = 0;
+        const auto mouse = ImGui::GetMousePos();
+        At(mouse.x, mouse.y);
+    }
     if (pending_due && GetTickCount64() >= pending_due) {
         pending_due = 0;
         GW::GameThread::Enqueue([] { FinishApply(); });
