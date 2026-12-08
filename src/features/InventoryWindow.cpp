@@ -1410,10 +1410,14 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
     const auto player_inventory = GW::Items::GetInventory();
 
     // ---- the bags ----
+    // the equipment pack, when one is carried, has its own places under the bags, and the well they sit in grows to hold them
+    const auto equipment_pack = BagByIndex(player_inventory, 4);
+    const int pack_slots = equipment_pack && equipment_pack->items.valid() ? static_cast<int>(equipment_pack->items.size()) : 0;
+    const float well_bottom = pack_slots > 0 ? 716.f + static_cast<float>((pack_slots + 4) / 5) * 48.f + 12.f : 692.f;
     // the darker well the slots sit in: the same dry-brush painted panel as the window, darker, with ink splashes round its edge
     {
         const auto well_min = view.At(-298.f, -26.f);
-        const auto well_max = view.At(-38.f, 692.f);
+        const auto well_max = view.At(-38.f, well_bottom);
         if (const auto well = Art("well_ink.png")) {
             NineSlice(draw_list, well, well_min, well_max, 0.07f, 0.1f, 24.f * u, IM_COL32(130, 130, 134, 250));
         }
@@ -1423,7 +1427,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         // a grey wash, like smoke on paper, along the top and bottom edges
         if (const auto wash = Art("cloud_wash.png")) {
             draw_list->AddImage(wash, view.At(-308.f, -42.f), view.At(-28.f, -6.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 110));
-            draw_list->AddImage(wash, view.At(-308.f, 676.f), view.At(-28.f, 712.f), {0.f, 1.f}, {1.f, 0.f}, IM_COL32(255, 255, 255, 110));
+            draw_list->AddImage(wash, view.At(-308.f, well_bottom - 16.f), view.At(-28.f, well_bottom + 20.f), {0.f, 1.f}, {1.f, 0.f}, IM_COL32(255, 255, 255, 110));
         }
     }
     SectionTitle(draw_list, view, -290.f, -12.f, "Bags");
@@ -1461,6 +1465,24 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             const auto bag = BagByIndex(player_inventory, i + 1);
             const auto item = ItemOfBag(bag);
             Slot(draw_list, view, -290.f + static_cast<float>(i) * 48.f, 628.f, 46.f, item, false, labels[i], Spot{}, nullptr, "ghost_bag.png");
+        }
+    }
+    // the equipment pack's own places: armour, weapons and the like are kept there
+    if (pack_slots > 0) {
+        SectionTitle(draw_list, view, -290.f, 690.f, "Equipment pack");
+        for (int slot = 0; slot < pack_slots; slot++) {
+            const auto item = equipment_pack->items[static_cast<size_t>(slot)];
+            const auto result = Slot(draw_list, view, -290.f + static_cast<float>(slot % 5) * 48.f, 716.f + static_cast<float>(slot / 5) * 48.f, 46.f, item, false, nullptr, Spot{Spot::BagSlot, 4, slot});
+            if (item && result.double_clicked) {
+                drag = {};
+                if (IsWeaponOrOffhand(item)) {
+                    if (const auto problem = WeaponSetProblem(inventory, static_cast<int>(inventory->active_weapon_set), item, -1); !problem.empty()) {
+                        Toast(problem);
+                        continue;
+                    }
+                }
+                UseOrEquip(item->item_id, agent_id);
+            }
         }
     }
 
