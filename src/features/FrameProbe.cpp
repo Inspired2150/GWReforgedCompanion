@@ -2,9 +2,15 @@
 
 #include <GWCA/Managers/ChatMgr.h>
 #include <GWCA/Managers/UIMgr.h>
+#include <GWCA/Managers/ItemMgr.h>
+#include <GWCA/Constants/Constants.h>
+#include <GWCA/GameEntities/Item.h>
 
 #include "../core/Log.h"
 #include "FrameProbe.h"
+
+#include <map>
+#include <unordered_map>
 
 namespace {
     GW::HookEntry command_entry;
@@ -119,6 +125,130 @@ namespace {
         Log::Log("probe: %zu frames in the tree", count);
     }
 
+    // ---- /probe watch: frames and messages are written to the log as they happen ----
+    GW::HookEntry watch_entry;
+    bool watching = false;
+    ULONGLONG last_scan = 0;
+    std::map<uint32_t, uint32_t> watched; // frame id -> hash, of the frames that were on screen at the last scan
+    std::unordered_map<uint32_t, int> message_counts;
+
+    bool Readable(const void* pointer)
+    {
+        MEMORY_BASIC_INFORMATION info{};
+        if (reinterpret_cast<uintptr_t>(pointer) < 0x10000 || !VirtualQuery(pointer, &info, sizeof(info))) {
+            return false;
+        }
+        return info.State == MEM_COMMIT && (info.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY)) && !(info.Protect & PAGE_GUARD)
+            && reinterpret_cast<uintptr_t>(pointer) + 16 <= reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize;
+    }
+
+    // Messages that come over and over (every frame, every mouse move) are written only the first few times, so that what you do stands out
+    void OnWatchedMessage(GW::HookStatus*, const GW::UI::UIMessage message, void* wparam, void* lparam)
+    {
+        const auto id = static_cast<uint32_t>(message);
+        if (++message_counts[id] > 6) {
+            return;
+        }
+        if (message == GW::UI::UIMessage::kMouseClick2 && Readable(wparam)) {
+            const auto packet = static_cast<const GW::UI::UIPacket::kMouseAction*>(wparam);
+            Log::Log("probe: message 0x%X mouse action on frame %u child 0x%X state %u", id, packet->frame_id, packet->child_offset_id, static_cast<uint32_t>(packet->current_state));
+            return;
+        }
+        if (Readable(wparam)) {
+            const auto words = static_cast<const uint32_t*>(wparam);
+            Log::Log("probe: message 0x%X wparam %p [%08X %08X %08X %08X] lparam %p", id, wparam, words[0], words[1], words[2], words[3], lparam);
+        }
+        else {
+            Log::Log("probe: message 0x%X wparam %p lparam %p", id, wparam, lparam);
+        }
+    }
+
+    void StartWatch()
+    {
+        watched.clear();
+        message_counts.clear();
+        for (uint32_t id = 1; id < 4096; id++) {
+            const auto frame = GW::UI::GetFrameById(id);
+            if (Shown(frame)) {
+                watched[id] = frame->relation.frame_hash_id;
+            }
+        }
+        for (uint32_t id = 0x10000000; id < 0x100001C0; id++) {
+            GW::UI::RegisterUIMessageCallback(&watch_entry, static_cast<GW::UI::UIMessage>(id), OnWatchedMessage, 0x8000);
+        }
+        for (uint32_t id = 0x30000000; id < 0x30000030; id++) {
+            GW::UI::RegisterUIMessageCallback(&watch_entry, static_cast<GW::UI::UIMessage>(id), OnWatchedMessage, 0x8000);
+        }
+        GW::UI::RegisterUIMessageCallback(&watch_entry, GW::UI::UIMessage::kMouseClick2, OnWatchedMessage, 0x8000);
+        watching = true;
+        Log::Log("probe: watching %zu frames on screen; every new frame and every rare message is written from now on (/probe watch again to stop)", watched.size());
+    }
+
+    void StopWatch()
+    {
+        GW::UI::RemoveUIMessageCallback(&watch_entry);
+        watching = false;
+        Log::Log("probe: stopped watching");
+    }
+
+    void Scan()
+    {
+        std::map<uint32_t, uint32_t> now;
+        int lines = 0;
+        for (uint32_t id = 1; id < 4096; id++) {
+            const auto frame = GW::UI::GetFrameById(id);
+            if (!Shown(frame)) {
+                continue;
+            }
+            const auto hash = frame->relation.frame_hash_id;
+            now[id] = hash;
+            const auto before = watched.find(id);
+            if (before != watched.end() && before->second == hash) {
+                continue;
+            }
+            if (lines++ > 150) {
+                continue;
+            }
+            const auto parent = frame->relation.GetParent();
+            const auto top_left = frame->position.GetTopLeftOnScreen(frame);
+            const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
+            Log::Log("probe: + %4u parent %4u (hash %10u) depth %2d hash %10u child %3u type %u/%u rect %.0f,%.0f-%.0f,%.0f (%.0f x %.0f)", id, parent ? parent->frame_id : 0u, parent ? parent->relation.frame_hash_id : 0u, Depth(frame),
+                     hash, frame->child_offset_id, frame->type, frame->template_type, top_left.x, top_left.y, bottom_right.x, bottom_right.y, bottom_right.x - top_left.x, bottom_right.y - top_left.y);
+        }
+        for (const auto& [id, hash] : watched) {
+            if (!now.contains(id) || now[id] != hash) {
+                if (lines++ <= 150) {
+                    Log::Log("probe: - %4u hash %10u gone", id, hash);
+                }
+            }
+        }
+        watched = std::move(now);
+    }
+
+    void ListUpgrades()
+    {
+        const auto inventory = GW::Items::GetInventory();
+        if (!inventory) {
+            Log::Log("probe: no inventory");
+            return;
+        }
+        size_t found = 0;
+        const GW::Bag* const all[5] = {inventory->backpack, inventory->belt_pouch, inventory->bag1, inventory->bag2, inventory->equipment_pack};
+        for (const auto bag : all) {
+            if (!bag || !bag->items.valid()) {
+                continue;
+            }
+            for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
+                const auto item = bag->items[slot];
+                if (item && item->type == GW::Constants::ItemType::Rune_Mod) {
+                    Log::Log("probe: upgrade item %u model %u in bag %u slot %u (interaction 0x%X)", item->item_id, item->model_id, static_cast<uint32_t>(bag->bag_type), slot, item->interaction);
+                    found++;
+                }
+            }
+        }
+        Log::Log("probe: %zu upgrades in the bags", found);
+    }
+
     // ---- an experiment for the inventory window ----
     // The window's frame and the frame of the character model in it have hashes that stay the same; their ids do not.
     constexpr uint32_t INVENTORY_HASH = 2874675009u;
@@ -165,6 +295,23 @@ namespace {
         else if (what == L"diff") {
             Diff();
         }
+        else if (what == L"watch") {
+            if (watching) {
+                StopWatch();
+            }
+            else {
+                StartWatch();
+            }
+        }
+        else if (what == L"upgrades") {
+            ListUpgrades();
+        }
+        else if (what == L"use" && argc > 2) {
+            const auto id = static_cast<uint32_t>(std::wcstoul(argv[2], nullptr, 10));
+            Log::Log("probe: sending kSendUseItem for %u", id);
+            GW::UI::SendUIMessage(GW::UI::UIMessage::kSendUseItem, reinterpret_cast<void*>(static_cast<uintptr_t>(id)));
+            Log::Log("probe: sent");
+        }
         else if (what == L"cover") {
             cover = !cover;
             Log::Log("probe: cover %s", cover ? "on" : "off");
@@ -193,6 +340,10 @@ void FrameProbe::Init()
 
 void FrameProbe::Draw(IDirect3DDevice9*)
 {
+    if (watching && GetTickCount64() - last_scan > 100) {
+        last_scan = GetTickCount64();
+        Scan();
+    }
     if (!cover) {
         return;
     }
@@ -225,5 +376,8 @@ void FrameProbe::Draw(IDirect3DDevice9*)
 
 void FrameProbe::Shutdown()
 {
+    if (watching) {
+        StopWatch();
+    }
     GW::Chat::DeleteCommand(&command_entry);
 }
