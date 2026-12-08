@@ -82,7 +82,7 @@ namespace {
     constexpr float WINDOW_LEFT = -322.f;
     constexpr float WINDOW_RIGHT = 555.f;
     constexpr float WINDOW_TOP_MARGIN = 22.f;  // above the game's title bar
-    constexpr float WINDOW_BOTTOM = 718.f;     // below the top of the model's frame: the game's window is 702 units down when its bag grid is in it, and that grid has to be covered
+    constexpr float WINDOW_BOTTOM = 790.f;     // below the top of the model's frame: the game's window is 702 units down when its bag grid is in it, and that grid has to be covered
     // the hole where the game's model shows through, between the two columns of the game's own slots
     constexpr float HOLE_LEFT = 82.f;
     constexpr float HOLE_RIGHT = 173.f;
@@ -1627,24 +1627,39 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                 if (!item) {
                     continue;
                 }
-                const auto& piece_name = Decoded(item->complete_name_enc);
-                Shadow(draw_list, font, 13.f * u, view.At(252.f, armour_line_y), ItemTools::RarityColor(item), piece_name.empty() ? piece.label : piece_name.c_str());
-                const auto value = std::to_string(ArmourOf(item, level_now, context));
-                Shadow(draw_list, bold, 13.f * u, {view.At(WINDOW_RIGHT - 42.f, 0.f).x - TextWidth(bold, 13.f * u, value.c_str()), view.At(0.f, armour_line_y).y}, CREAM, value.c_str());
+                // the name, cut short with dots if it is longer than the room
+                std::string piece_name = Decoded(item->complete_name_enc);
+                if (piece_name.empty()) {
+                    piece_name = piece.label;
+                }
+                const auto name_size = 13.f * u * Fonts::HudScale();
+                while (piece_name.size() > 4 && font->CalcTextSizeA(name_size, FLT_MAX, 0.f, piece_name.c_str()).x > right - left) {
+                    piece_name.resize(piece_name.size() - 4);
+                    piece_name += "...";
+                }
+                Shadow(draw_list, font, 13.f * u, view.At(252.f, armour_line_y), ItemTools::RarityColor(item), piece_name.c_str());
                 armour_line_y += 17.f * Fonts::HudScale();
-                int shown_lines = 0;
+                // what the runes and insignias do, on one line: what counts now, then (greyed) what does not
+                std::string active_text;
+                std::string inactive_text;
                 for (const auto& line : LinesOf(item)) {
-                    if (shown_lines >= 3 || line.find_first_not_of(" 	") == std::string::npos || line.find("Armor:") != std::string::npos) {
+                    if (line.find_first_not_of(" 	") == std::string::npos || line.find("Armor:") != std::string::npos || (line.find("Armor +") != std::string::npos && line.find("(vs.") != std::string::npos)) {
+                        continue;
+                    }
+                    auto& text = ConditionHolds(line, context) ? active_text : inactive_text;
+                    text += text.empty() ? "" : ", ";
+                    text += line;
+                }
+                for (const auto& [text, colour] : {std::pair<const std::string&, ImU32>{active_text, MUTED}, std::pair<const std::string&, ImU32>{inactive_text, IM_COL32(104, 100, 92, 255)}}) {
+                    if (text.empty()) {
                         continue;
                     }
                     const auto size = 12.f * u * Fonts::HudScale();
                     const auto at = view.At(260.f, armour_line_y);
                     const auto wrap = right - at.x;
-                    const bool holds = ConditionHolds(line, context);
-                    draw_list->AddText(font, size, {at.x + 1.f, at.y + 1.f}, IM_COL32(0, 0, 0, 180), line.c_str(), nullptr, wrap);
-                    draw_list->AddText(font, size, at, holds ? MUTED : IM_COL32(104, 100, 92, 255), line.c_str(), nullptr, wrap);
-                    armour_line_y += font->CalcTextSizeA(size, FLT_MAX, wrap, line.c_str()).y / u + 2.f;
-                    shown_lines++;
+                    draw_list->AddText(font, size, {at.x + 1.f, at.y + 1.f}, IM_COL32(0, 0, 0, 180), text.c_str(), nullptr, wrap);
+                    draw_list->AddText(font, size, at, colour, text.c_str(), nullptr, wrap);
+                    armour_line_y += font->CalcTextSizeA(size, FLT_MAX, wrap, text.c_str()).y / u + 2.f;
                 }
                 armour_line_y += 3.f;
             }
