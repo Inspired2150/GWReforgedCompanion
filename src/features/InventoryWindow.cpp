@@ -42,6 +42,7 @@ namespace {
     std::atomic<bool> window_open = false;
     std::atomic<uint32_t> inventory_agent = 0;
     std::atomic<ULONGLONG> suspended_until = 0; // while it is later than now, the window leaves the screen to the game's own
+    std::atomic<ULONGLONG> suspended_since = 0;
     std::atomic<int> window_rect[4] = {0, 0, 0, 0}; // where the window is on the screen, for the game thread
     int selected_bag = 0;
 
@@ -417,6 +418,7 @@ namespace {
                     // game's bags do it: this window steps aside, and they are shown, where a double click is the game's own.
                     if (options.try_upgrades) {
                         Log::Log("inventory window: upgrade %u: window steps aside for the game's bags", item->item_id);
+                        suspended_since.store(GetTickCount64());
                         suspended_until.store(GetTickCount64() + 60000);
                         GW::UI::SetWindowVisible(GW::UI::WindowID_InventoryBags, true);
                     }
@@ -1072,6 +1074,13 @@ void InventoryWindow::Update(float)
             action();
         }
     }
+    // the game's bags, shown for an upgrade, closing ends the hand-over: this window is back
+    if (GetTickCount64() < suspended_until.load() && GetTickCount64() > suspended_since.load() + 2000) {
+        const auto shown_bags = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);
+        if (!shown_bags || !shown_bags->visible()) {
+            suspended_until.store(0);
+        }
+    }
     // the game's Bags window (B) opens beside the inventory and would show around ours: keep it closed while ours is up,
     // and give it back afterwards if it was open
     static bool bags_hidden = false;
@@ -1136,7 +1145,28 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         return;
     }
     if (GetTickCount64() < suspended_until.load()) {
-        return; // out of the way of the game's own upgrade windows
+        // out of the way of the game's own upgrade windows; a button brings it back
+        const auto display = ImGui::GetIO().DisplaySize;
+        const auto scale = std::max(1.f, display.y / 1080.f);
+        const ImVec2 button_min{display.x / 2.f - 110.f * scale, 8.f * scale};
+        const ImVec2 button_max{display.x / 2.f + 110.f * scale, 38.f * scale};
+        const auto mouse_now = ImGui::GetMousePos();
+        const bool over_button = mouse_now.x >= button_min.x && mouse_now.x < button_max.x && mouse_now.y >= button_min.y && mouse_now.y < button_max.y;
+        const auto top = ImGui::GetForegroundDrawList();
+        top->AddRectFilled(button_min, button_max, over_button ? IM_COL32(60, 52, 36, 245) : IM_COL32(24, 22, 19, 240));
+        top->AddRect(button_min, button_max, IM_COL32(236, 208, 140, 255));
+        const char* label = "Back to the inventory window";
+        const auto label_font = Fonts::Quest();
+        const auto label_size = 14.f * scale;
+        const auto label_width = label_font->CalcTextSizeA(label_size, FLT_MAX, 0.f, label).x;
+        top->AddText(label_font, label_size, {(button_min.x + button_max.x) / 2.f - label_width / 2.f, button_min.y + 7.f * scale}, IM_COL32(240, 236, 226, 255), label);
+        if (over_button) {
+            ImGui::SetNextFrameWantCaptureMouse(true);
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                suspended_until.store(0);
+            }
+        }
+        return;
     }
     static GW::UI::Frame* window_cached = nullptr;
     static GW::UI::Frame* model_cached = nullptr;
