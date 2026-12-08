@@ -1183,6 +1183,87 @@ namespace {
         });
     }
 
+    // The game's own close button, in the corner of the Vault Box's title bar. A click on it is pressed the way the game's own buttons are;
+    // if the window is still there afterwards, a click made of the mouse messages is tried, and last the game's "close all windows" key.
+    void CloseVault()
+    {
+        GW::GameThread::Enqueue([] {
+            const auto window = FindByHash(BANK_HASH);
+            if (!window) {
+                return;
+            }
+            const auto window_top = window->position.GetTopLeftOnScreen(window);
+            GW::UI::Frame* close = nullptr;
+            float furthest = -1.f;
+            for (uint32_t id = 1; id < 4096; id++) {
+                const auto frame = GW::UI::GetFrameById(id);
+                if (!Shown(frame) || frame == window || !Within(frame, window)) {
+                    continue;
+                }
+                const auto top_left = frame->position.GetTopLeftOnScreen(frame);
+                const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
+                if (bottom_right.x - top_left.x > 40.f || bottom_right.y - top_left.y > 40.f || top_left.y > window_top.y + 40.f) {
+                    continue;
+                }
+                Log::Log("bank window: title bar frame %u template %u type %u child %u rect %.0f,%.0f-%.0f,%.0f", frame->frame_id, frame->template_type, frame->type, frame->child_offset_id, top_left.x, top_left.y, bottom_right.x, bottom_right.y);
+                if (top_left.x > furthest) {
+                    furthest = top_left.x;
+                    close = frame;
+                }
+            }
+            if (!close) {
+                Log::Log("bank window: no close button found");
+                GW::UI::Keypress(GW::UI::ControlAction_CloseAllPanels);
+                return;
+            }
+            GW::UI::ButtonClick(close);
+            Later(400, [] {
+                GW::GameThread::Enqueue([] {
+                    const auto window = FindByHash(BANK_HASH);
+                    if (!window) {
+                        return;
+                    }
+                    const auto window_top = window->position.GetTopLeftOnScreen(window);
+                    GW::UI::Frame* close = nullptr;
+                    float furthest = -1.f;
+                    for (uint32_t id = 1; id < 4096; id++) {
+                        const auto frame = GW::UI::GetFrameById(id);
+                        if (!Shown(frame) || frame == window || !Within(frame, window)) {
+                            continue;
+                        }
+                        const auto top_left = frame->position.GetTopLeftOnScreen(frame);
+                        const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
+                        if (bottom_right.x - top_left.x > 40.f || bottom_right.y - top_left.y > 40.f || top_left.y > window_top.y + 40.f) {
+                            continue;
+                        }
+                        if (top_left.x > furthest) {
+                            furthest = top_left.x;
+                            close = frame;
+                        }
+                    }
+                    if (!close) {
+                        return;
+                    }
+                    Log::Log("bank window: the button did not close it; trying the mouse messages");
+                    GW::UI::UIPacket::kMouseAction packet{close->frame_id, close->child_offset_id, GW::UI::UIPacket::ActionState::MouseDown, nullptr, nullptr};
+                    GW::UI::SendFrameUIMessage(close, GW::UI::UIMessage::kMouseClick2, &packet);
+                    packet.current_state = GW::UI::UIPacket::ActionState::MouseUp;
+                    GW::UI::SendFrameUIMessage(close, GW::UI::UIMessage::kMouseClick2, &packet);
+                    packet.current_state = GW::UI::UIPacket::ActionState::MouseClick;
+                    GW::UI::SendFrameUIMessage(close, GW::UI::UIMessage::kMouseClick2, &packet);
+                    Later(400, [] {
+                        GW::GameThread::Enqueue([] {
+                            if (FindByHash(BANK_HASH)) {
+                                Log::Log("bank window: still open; closing all windows");
+                                GW::UI::Keypress(GW::UI::ControlAction_CloseAllPanels);
+                            }
+                        });
+                    });
+                });
+            });
+        });
+    }
+
     void DrawBank()
     {
         bank_open.store(false);
@@ -1210,19 +1291,20 @@ namespace {
         bank_open.store(true);
 
         const auto display = ImGui::GetIO().DisplaySize;
-        constexpr float WIDTH = 508.f;
-        constexpr float HEIGHT = 660.f;
+        constexpr float WIDTH = 564.f;
+        constexpr float HEIGHT = 720.f;
         View view;
-        view.u = std::max(0.9f, display.y / 1080.f);
-        const auto u = view.u;
-        ImVec2 game_min{display.x * 0.28f, display.y * 0.08f};
-        ImVec2 game_max{game_min.x, game_min.y};
+        ImVec2 game_min{};
+        ImVec2 game_max{};
         {
             const auto top_left = bank_frame->position.GetTopLeftOnScreen(bank_frame);
             const auto bottom_right = bank_frame->position.GetBottomRightOnScreen(bank_frame);
             game_min = {top_left.x, top_left.y};
             game_max = {bottom_right.x, bottom_right.y};
         }
+        // sized as the inventory window is: from the game's own window, which is 279 units wide whatever the scale of its interface
+        view.u = std::max(0.5f, (game_max.x - game_min.x) / 279.f);
+        const auto u = view.u;
         // the art has a ragged edge, so it starts a little outside the game's window to hide all of it
         view.origin = {std::clamp(game_min.x - 24.f * u, 0.f, std::max(0.f, display.x - WIDTH * u)), std::clamp(game_min.y - 22.f * u, 0.f, std::max(0.f, display.y - HEIGHT * u))};
         const auto min = view.origin;
@@ -1235,7 +1317,7 @@ namespace {
         const auto mouse = ImGui::GetMousePos();
         const bool in_window = mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y;
         // the strip where the game's title bar is stays the game's, so that its window can still be dragged (ours follows it)
-        const float band_height = 34.f * (view.u / std::max(0.9f, display.y / 1080.f));
+        const float band_height = 35.f * u;
         const bool in_band = game_max.x > game_min.x && options.drag_band && mouse.x >= game_min.x && mouse.x < game_max.x && mouse.y >= game_min.y && mouse.y < game_min.y + band_height;
         if (in_window && !in_band) {
             ImGui::SetNextFrameWantCaptureMouse(true);
@@ -1246,50 +1328,50 @@ namespace {
         const auto font = Fonts::Quest();
         const auto bold = Fonts::QuestBold();
 
-        // header, with a way to close
-        Shadow(draw_list, bold, 22.f * u, view.At(22.f, 14.f), CREAM, "Vault");
+        // header, as the inventory window's: an emblem, the title over the game's title bar, and a way to close
         {
-            const auto close_min = view.At(WIDTH - 52.f, 16.f);
-            const auto close_max = view.At(WIDTH - 28.f, 40.f);
+            static IDirect3DTexture9** chest = nullptr;
+            static IDirect3DTexture9** coins = nullptr;
+            if (!chest) {
+                chest = Textures::FromAsset("gw2/map/chest.png");
+                coins = Textures::FromAsset("gw2/map/material.png");
+            }
+            if (chest && *chest) {
+                draw_list->AddImage(*chest, view.At(2.f, 8.f), view.At(58.f, 64.f));
+            }
+            if (coins && *coins) {
+                draw_list->AddImage(*coins, view.At(32.f, 32.f), view.At(60.f, 60.f));
+            }
+        }
+        Shadow(draw_list, bold, 24.f * u, view.At(66.f, 25.f), CREAM, "Vault");
+        {
+            const auto close_min = view.At(WIDTH - 58.f, 28.f);
+            const auto close_max = view.At(WIDTH - 34.f, 52.f);
             const bool close_hover = Over(close_min, close_max);
             draw_list->AddRectFilled(close_min, close_max, close_hover ? IM_COL32(52, 48, 42, 250) : IM_COL32(14, 13, 12, 250));
             draw_list->AddRect(close_min, close_max, IM_COL32(170, 164, 152, 255), 0.f, 0, 1.5f);
+            draw_list->AddRect({close_min.x + 2.f, close_min.y + 2.f}, {close_max.x - 2.f, close_max.y - 2.f}, IM_COL32(0, 0, 0, 160));
             const auto pad = 7.f * u;
             draw_list->AddLine({close_min.x + pad, close_min.y + pad}, {close_max.x - pad, close_max.y - pad}, IM_COL32(240, 236, 226, 255), 2.f);
             draw_list->AddLine({close_max.x - pad, close_min.y + pad}, {close_min.x + pad, close_max.y - pad}, IM_COL32(240, 236, 226, 255), 2.f);
             if (close_hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active) {
-                // the game's own close button, in the corner of its title bar: the small button furthest to the right
-                GW::GameThread::Enqueue([] {
-                    const auto window = FindByHash(BANK_HASH);
-                    if (!window) {
-                        return;
-                    }
-                    const auto window_top = window->position.GetTopLeftOnScreen(window);
-                    GW::UI::Frame* close = nullptr;
-                    float furthest = -1.f;
-                    for (uint32_t id = 1; id < 4096; id++) {
-                        const auto frame = GW::UI::GetFrameById(id);
-                        if (!Shown(frame) || frame == window || !Within(frame, window)) {
-                            continue;
-                        }
-                        const auto top_left = frame->position.GetTopLeftOnScreen(frame);
-                        const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
-                        if (bottom_right.x - top_left.x > 40.f || bottom_right.y - top_left.y > 40.f || top_left.y > window_top.y + 40.f) {
-                            continue;
-                        }
-                        Log::Log("bank window: title bar frame %u template %u rect %.0f,%.0f-%.0f,%.0f", frame->frame_id, frame->template_type, top_left.x, top_left.y, bottom_right.x, bottom_right.y);
-                        if (top_left.x > furthest) {
-                            furthest = top_left.x;
-                            close = frame;
-                        }
-                    }
-                    if (close) {
-                        GW::UI::ButtonClick(close);
-                    }
-                    else {
-                        Log::Log("bank window: no close button found");
-                    }
-                });
+                CloseVault();
+            }
+        }
+        // the strip the game drags by, marked with a fine line under it and a grip of small dots
+        if (options.drag_band) {
+            const ImVec2 band_min{game_min.x, game_min.y};
+            const ImVec2 band_max{game_max.x, game_min.y + band_height};
+            draw_list->AddRectFilled({band_min.x, std::round(band_max.y - 1.f)}, {band_max.x, std::round(band_max.y)}, in_band ? IM_COL32(236, 208, 140, 90) : IM_COL32(236, 232, 222, 28));
+            const ImU32 dot = in_band ? IM_COL32(236, 208, 140, 190) : IM_COL32(236, 232, 222, 70);
+            if (in_band) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+            }
+            for (int row = 0; row < 2; row++) {
+                for (int column = 0; column < 12; column++) {
+                    const ImVec2 at{std::round((band_min.x + band_max.x) / 2.f + (static_cast<float>(column) - 6.f) * 6.f * u), std::round(game_min.y + (10.f + static_cast<float>(row) * 7.f) * u)};
+                    draw_list->AddRectFilled(at, {at.x + 2.f, at.y + 2.f}, dot);
+                }
             }
         }
 
@@ -1297,11 +1379,11 @@ namespace {
         {
             char gold_text[96];
             snprintf(gold_text, sizeof(gold_text), "In the vault: %u gold     Carried: %u gold", GW::Items::GetGoldAmountInStorage(), GW::Items::GetGoldAmountOnCharacter());
-            Shadow(draw_list, font, 13.f * u, view.At(22.f, 52.f), MUTED, gold_text);
-            if (Button(draw_list, view, WIDTH - 232.f, 48.f, 96.f, 24.f, "Deposit gold")) {
+            Shadow(draw_list, font, 13.f * u, view.At(22.f, 74.f), MUTED, gold_text);
+            if (Button(draw_list, view, WIDTH - 238.f, 70.f, 96.f, 24.f, "Deposit gold")) {
                 GW::GameThread::Enqueue([] { GW::Items::DepositGold(0); });
             }
-            if (Button(draw_list, view, WIDTH - 130.f, 48.f, 98.f, 24.f, "Withdraw gold")) {
+            if (Button(draw_list, view, WIDTH - 136.f, 70.f, 98.f, 24.f, "Withdraw gold")) {
                 GW::GameThread::Enqueue([] { GW::Items::WithdrawGold(0); });
             }
         }
@@ -1309,8 +1391,8 @@ namespace {
         // the search: a real text box, so that typing, pasting and deleting are the game's and ImGui's usual
         static char query[64] = "";
         {
-            const auto box_min = view.At(22.f, 84.f);
-            const auto box_max = view.At(WIDTH - 32.f, 108.f);
+            const auto box_min = view.At(22.f, 102.f);
+            const auto box_max = view.At(WIDTH - 38.f, 126.f);
             ImGui::SetNextWindowPos(box_min);
             ImGui::SetNextWindowSize({box_max.x - box_min.x, box_max.y - box_min.y});
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
@@ -1362,9 +1444,9 @@ namespace {
         }
 
         // the scrolling part
-        constexpr float TOP = 120.f;
-        constexpr float STRIDE = 44.f;
-        constexpr float CELL = 40.f;
+        constexpr float TOP = 140.f;
+        constexpr float STRIDE = 48.f;
+        constexpr float CELL = 46.f;
         const float view_height = HEIGHT - TOP - 16.f;
         static float scroll = 0.f;
         static float content_height = 0.f;
@@ -1462,7 +1544,7 @@ namespace {
         if (content_height > view_height) {
             const float bar_height = std::max(24.f, view_height * view_height / content_height);
             const float bar_top = TOP + (view_height - bar_height) * (scroll / std::max(1.f, content_height - view_height));
-            draw_list->AddRectFilled(view.At(WIDTH - 20.f, bar_top), view.At(WIDTH - 14.f, bar_top + bar_height), IM_COL32(236, 208, 140, 120));
+            draw_list->AddRectFilled(view.At(WIDTH - 34.f, bar_top), view.At(WIDTH - 28.f, bar_top + bar_height), IM_COL32(236, 208, 140, 120));
         }
     }
 
