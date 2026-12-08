@@ -1202,6 +1202,8 @@ namespace {
         std::vector<SortPlace> places;
         std::unordered_map<uint32_t, std::string> keys; // item id -> what it is ordered by
         size_t cursor = 0;
+        size_t offset = 0; // places before this stay empty: what is sorted settles at the bottom
+        bool prepared = false;
         ULONGLONG next = 0;
         uint32_t waiting_item = 0;
         SortPlace waiting_place{};
@@ -1240,23 +1242,35 @@ namespace {
             case ItemType::Rune_Mod:
                 return 4;
             case ItemType::Usable:
-            case ItemType::Scroll:
-            case ItemType::Kit:
-            case ItemType::Dye:
-            case ItemType::Present:
-            case ItemType::Minipet:
                 return 5;
-            case ItemType::Materials_Zcoins:
+            case ItemType::Scroll:
                 return 6;
-            case ItemType::Trophy:
+            case ItemType::Kit:
                 return 7;
-            case ItemType::Key:
+            case ItemType::Dye:
                 return 8;
-            case ItemType::Quest_Item:
+            case ItemType::Present:
                 return 9;
-            default:
+            case ItemType::Minipet:
                 return 10;
+            case ItemType::Materials_Zcoins:
+                return 11;
+            case ItemType::Trophy:
+                return 12;
+            case ItemType::Key:
+                return 13;
+            case ItemType::Quest_Item:
+                return 14;
+            default:
+                return 15;
         }
+    }
+
+    // "250 Bones" is "bones": a stack is named with its size, which must not decide where it goes
+    std::string StackFreeName(const std::string& name)
+    {
+        auto at = name.find_first_not_of("0123456789, ");
+        return Lower(at == std::string::npos ? name : name.substr(at));
     }
 
     bool SortActive()
@@ -1304,33 +1318,63 @@ namespace {
             job.moves++;
             return;
         }
-        // what is where now; the names have to be known first, or the order would change as they arrive
+        // what is where now
         std::vector<const GW::Item*> current(job.places.size(), nullptr);
-        bool names_missing = false;
         for (size_t i = 0; i < job.places.size(); i++) {
             const auto bag = GW::Items::GetBag(job.places[i].bag);
             if (bag && bag->items.valid() && job.places[i].slot < bag->items.size()) {
                 current[i] = bag->items[job.places[i].slot];
             }
-            if (const auto item = current[i]; item && !job.keys.contains(item->item_id)) {
-                const auto& name = Decoded(item->complete_name_enc);
-                if (name.empty() && item->complete_name_enc && now - job.started < 4000) {
-                    names_missing = true;
+        }
+        if (!job.prepared) {
+            // the names have to be known first, or the order would change as they arrive; then every kind of item has one name, the
+            // least of those its stacks are given, and the stacks of a kind go together, the fullest first
+            std::unordered_map<uint32_t, std::string> kind_names;
+            size_t count = 0;
+            for (const auto item : current) {
+                if (!item) {
                     continue;
                 }
+                count++;
+                const auto& name = Decoded(item->complete_name_enc);
+                if (name.empty() && item->complete_name_enc && now - job.started < 4000) {
+                    job.next = now + 100;
+                    return;
+                }
+                const auto plain = StackFreeName(name);
+                auto& known = kind_names[item->model_id];
+                if (known.empty() || plain < known) {
+                    known = plain;
+                }
+            }
+            for (const auto item : current) {
+                if (!item) {
+                    continue;
+                }
+                char tail[40];
+                snprintf(tail, sizeof(tail), "|%08u|%06u", item->model_id, 999999u - std::min<uint32_t>(item->quantity, 999999u));
                 char rank[8];
                 snprintf(rank, sizeof(rank), "%02d", SortRank(item));
-                job.keys[item->item_id] = std::string(rank) + Lower(name);
+                job.keys[item->item_id] = std::string(rank) + kind_names[item->model_id] + tail;
             }
-        }
-        if (names_missing) {
-            job.next = now + 100;
+            job.offset = job.places.size() - count;
+            job.cursor = job.offset;
+            job.prepared = true;
+            job.next = now;
             return;
+        }
+        for (const auto item : current) {
+            if (item && !job.keys.contains(item->item_id)) {
+                job.keys[item->item_id] = "99"; // arrived while sorting: left to the end
+            }
         }
         while (job.cursor < job.places.size()) {
             // the item that comes first among the places from the cursor on
             size_t best = SIZE_MAX;
-            for (size_t i = job.cursor; i < current.size(); i++) {
+            for (size_t i = 0; i < current.size(); i++) {
+                if (i >= job.offset && i < job.cursor) {
+                    continue; // already in its place
+                }
                 if (current[i] && (best == SIZE_MAX || job.keys[current[i]->item_id] < job.keys[current[best]->item_id])) {
                     best = i;
                 }
@@ -1341,7 +1385,9 @@ namespace {
                 return;
             }
             const auto here = current[job.cursor];
-            if (here && job.keys[here->item_id] == job.keys[current[best]->item_id]) {
+            // a stack put on another of the same kind would run together with it, so those are left as they lie, side by side
+            const auto kind_of = [&](const GW::Item* item) { return job.keys[item->item_id].substr(0, job.keys[item->item_id].rfind('|')); };
+            if (here && kind_of(here) == kind_of(current[best])) {
                 job.cursor++;
                 continue;
             }
