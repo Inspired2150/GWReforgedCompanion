@@ -1411,11 +1411,45 @@ namespace {
         ItemTools::WithdrawItem(item_id);
     }
 
-    // The Vault Box is closed with the game's own "close all windows" key. Clicking its small close button from here (by the button press,
-    // the game's click message, or the three mouse messages) was tried, and none of them closes it.
+    // The Vault Box is closed with the game's own "close all windows" key, which closes the inventory too: that is given back a moment
+    // later if it was open. (The game's click on its small close button is not known yet; the log below records one.)
     void CloseVault()
     {
-        GW::GameThread::Enqueue([] { GW::UI::Keypress(GW::UI::ControlAction_CloseAllPanels); });
+        const bool inventory_was_open = window_open.load();
+        GW::GameThread::Enqueue([inventory_was_open] {
+            GW::UI::Keypress(GW::UI::ControlAction_CloseAllPanels);
+            if (inventory_was_open) {
+                Later(250, [] { GW::GameThread::Enqueue([] { GW::UI::Keypress(GW::UI::ControlAction_ToggleInventoryWindow); }); });
+            }
+        });
+    }
+
+    // What the game's frames of the Vault Box are sent when they are clicked, written to the log (a few lines only): the way to learn what
+    // its own close button is sent
+    GW::HookEntry vault_click_entry;
+    int vault_click_lines = 0;
+
+    void OnVaultClick(GW::HookStatus*, const GW::UI::Frame* frame, const GW::UI::UIMessage message, void* wparam, void* lparam)
+    {
+        if (!frame || vault_click_lines > 60) {
+            return;
+        }
+        const auto window = FindByHash(BANK_HASH);
+        if (!window || frame == window || !Within(frame, window)) {
+            return;
+        }
+        const auto top_left = frame->position.GetTopLeftOnScreen(frame);
+        const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
+        const auto parent = frame->relation.GetParent();
+        vault_click_lines++;
+        if (wparam && !IsBadReadPtr(wparam, 32)) {
+            const auto words = static_cast<const uint32_t*>(wparam);
+            Log::Log("bank window: click: frame %u (hash %u child %u template %u, parent %u) rect %.0f,%.0f-%.0f,%.0f got 0x%X [%08X %08X %08X %08X %08X %08X %08X %08X] lparam %p", frame->frame_id, frame->relation.frame_hash_id, frame->child_offset_id, frame->template_type,
+                     parent ? parent->frame_id : 0u, top_left.x, top_left.y, bottom_right.x, bottom_right.y, static_cast<uint32_t>(message), words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7], lparam);
+        }
+        else {
+            Log::Log("bank window: click: frame %u (hash %u child %u template %u) got 0x%X wparam %p lparam %p", frame->frame_id, frame->relation.frame_hash_id, frame->child_offset_id, frame->template_type, static_cast<uint32_t>(message), wparam, lparam);
+        }
     }
 
     void DrawBank()
@@ -1430,17 +1464,34 @@ namespace {
         if (!(Shown(bank_frame) && bank_frame->relation.frame_hash_id == BANK_HASH) || bank_scans++ % 90 == 0) {
             bank_frame = FindByHash(BANK_HASH);
         }
+        static bool logged = false;
         if (!bank_frame) {
+            logged = false;
             return;
         }
         const auto inventory = GW::Items::GetInventory();
         if (!inventory) {
             return;
         }
-        static bool logged = false;
         if (!logged) {
             logged = true;
             Log::Log("bank window: the vault box is shown (storage open %d)", GW::Items::GetIsStorageOpen() ? 1 : 0);
+            // every frame of its title bar, hidden or not, to tell the close button from the rest
+            const auto window_top = bank_frame->position.GetTopLeftOnScreen(bank_frame);
+            for (uint32_t id = 1; id < 4096; id++) {
+                const auto frame = GW::UI::GetFrameById(id);
+                if (!frame || !frame->IsCreated() || frame->IsBeingDestroyed() || frame == bank_frame || !Within(frame, bank_frame)) {
+                    continue;
+                }
+                const auto top_left = frame->position.GetTopLeftOnScreen(frame);
+                const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
+                if (top_left.y > window_top.y + 45.f || bottom_right.x - top_left.x > 300.f) {
+                    continue;
+                }
+                const auto parent = frame->relation.GetParent();
+                Log::Log("bank window: title frame %u parent %u hash %u child %u template %u type %u shown %d rect %.0f,%.0f-%.0f,%.0f", id, parent ? parent->frame_id : 0u, frame->relation.frame_hash_id, frame->child_offset_id, frame->template_type, frame->type,
+                         frame->IsVisible() ? 1 : 0, top_left.x, top_left.y, bottom_right.x, bottom_right.y);
+            }
         }
         bank_open.store(true);
 
@@ -1860,6 +1911,9 @@ void InventoryWindow::Init()
 {
     Settings::Register("Inventory Window", &options);
     CompanionWindow::RegisterPage("Inventory Window", ICON_FA_BOX_OPEN, "Your inventory, in the manner of Guild Wars 2's Hero window", [this] { DrawPage(); }, 17.f);
+    for (const auto message : {GW::UI::UIMessage::kMouseClick, GW::UI::UIMessage::kMouseCoordsClick, GW::UI::UIMessage::kMouseUp}) {
+        GW::UI::RegisterFrameUIMessageCallback(&vault_click_entry, message, OnVaultClick, 0x8000);
+    }
 }
 
 void InventoryWindow::Update(float)
@@ -1946,6 +2000,7 @@ void InventoryWindow::Update(float)
 
 void InventoryWindow::Shutdown()
 {
+    GW::UI::RemoveFrameUIMessageCallback(&vault_click_entry);
     window_open.store(false);
 }
 
