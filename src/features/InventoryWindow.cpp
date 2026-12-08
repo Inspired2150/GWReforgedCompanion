@@ -421,7 +421,9 @@ namespace {
                 return;
             }
             const auto window_top = window->position.GetTopLeftOnScreen(window);
-            std::vector<std::pair<float, GW::UI::Frame*>> tabs;
+            // Every tab is a container with a button inside it, both as big as a tab; the selected one has a different
+            // child. Tabs are told apart by where they stand, and it is the button that takes the click.
+            std::vector<std::pair<float, GW::UI::Frame*>> found;
             for (uint32_t id = 1; id < 4096; id++) {
                 const auto frame = GW::UI::GetFrameById(id);
                 if (!Shown(frame) || !Within(frame, window) || frame == window) {
@@ -432,21 +434,31 @@ namespace {
                 const auto width = bottom_right.x - top_left.x;
                 const auto height = bottom_right.y - top_left.y;
                 if (std::abs(width - 31.f * u) < 3.f * u && std::abs(height - 46.f * u) < 3.f * u && top_left.y > window_top.y + 30.f * u && top_left.y < window_top.y + 95.f * u) {
-                    const auto parent = frame->relation.GetParent();
-                    const GW::Vec2f parent_top = parent ? parent->position.GetTopLeftOnScreen(parent) : GW::Vec2f{};
-                    const GW::Vec2f parent_bottom = parent ? parent->position.GetBottomRightOnScreen(parent) : GW::Vec2f{};
-                    const bool same_as_parent = parent && std::abs((parent_bottom.x - parent_top.x) - width) < 2.f * u && std::abs((parent_bottom.y - parent_top.y) - height) < 2.f * u;
-                    if (!same_as_parent) {
-                        tabs.emplace_back(top_left.x, frame);
-                    }
+                    found.emplace_back(top_left.x, frame);
                 }
             }
-            std::ranges::sort(tabs, {}, &std::pair<float, GW::UI::Frame*>::first);
-            if (index < tabs.size()) {
-                GW::UI::ButtonClick(tabs[index].second);
+            if (found.empty()) {
+                Log::Log("inventory window: no tabs found");
+                return;
+            }
+            const auto left = std::ranges::min_element(found, {}, &std::pair<float, GW::UI::Frame*>::first)->first;
+            GW::UI::Frame* button = nullptr;
+            GW::UI::Frame* any = nullptr;
+            for (const auto& [x, frame] : found) {
+                if (static_cast<size_t>(std::lround((x - left) / (31.f * u))) != index) {
+                    continue;
+                }
+                any = frame;
+                if (frame->template_type == 10) {
+                    button = frame;
+                }
+            }
+            const auto target = button ? button : any;
+            if (target) {
+                GW::UI::ButtonClick(target);
             }
             else {
-                Log::Log("inventory window: tab %zu not found (%zu tabs)", index, tabs.size());
+                Log::Log("inventory window: tab %zu not found", index);
             }
         });
     }
@@ -877,7 +889,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
         }
     }
     Shadow(draw_list, bold, 24.f * u, view.At(WINDOW_LEFT + 62.f, top_dy + 3.f), CREAM, "Inventory");
-    Shadow(draw_list, font, 12.f * u, view.At(WINDOW_LEFT + 164.f, top_dy + 12.f), MUTED, "[I]");
+    Shadow(draw_list, font, 12.f * u, {view.At(WINDOW_LEFT + 62.f, 0.f).x + TextWidth(bold, 24.f * u, "Inventory") + 8.f * u, view.At(0.f, top_dy + 12.f).y}, MUTED, "[I]");
     if (Button(draw_list, view, WINDOW_RIGHT - 34.f, top_dy + 6.f, 22.f, 22.f, "X")) {
         GW::GameThread::Enqueue([] { GW::UI::Keypress(GW::UI::ControlAction_ToggleInventoryWindow); });
     }
@@ -1150,14 +1162,14 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
             const auto& active_set = inventory->weapon_sets[std::min<uint32_t>(inventory->active_weapon_set, 3u)];
             const auto left = view.At(252.f, 0.f).x;
             const auto right = view.At(WINDOW_RIGHT - 22.f, 0.f).x;
-            draw_list->PushClipRect({left, view.At(0.f, weapons_y + 28.f).y}, {right + 8.f * u, view.At(0.f, weapons_y + 140.f).y}, true);
+            draw_list->PushClipRect({left, view.At(0.f, weapons_y + 28.f).y}, {right + 8.f * u, view.At(0.f, weapons_y + 400.f).y}, true);
             for (const auto held : {active_set.weapon, active_set.offhand}) {
                 if (!held) {
                     continue;
                 }
                 const auto& name_text = Decoded(held->complete_name_enc);
                 Shadow(draw_list, font, 13.f * u, view.At(252.f, line_y), ItemTools::RarityColor(held), name_text.empty() ? "Item" : name_text.c_str());
-                line_y += 17.f;
+                line_y += 17.f * Fonts::HudScale();
                 const auto& info = Decoded(held->info_string);
                 size_t from = 0;
                 int lines = 0;
@@ -1172,7 +1184,7 @@ void InventoryWindow::Draw(IDirect3DDevice9*)
                         continue;
                     }
                     Shadow(draw_list, font, 12.f * u, view.At(260.f, line_y), MUTED, line.c_str());
-                    line_y += 15.f;
+                    line_y += 15.f * Fonts::HudScale();
                     lines++;
                 }
                 line_y += 4.f;
