@@ -349,6 +349,85 @@ namespace {
         return true;
     }
 
+    // The red of a dye bottle's liquid turned to another colour; what is not red (the glass, the cap) is left. The numbers are the hue
+    // in degrees, then how much saturation and brightness are kept.
+    struct DyeLook {
+        float hue;
+        float saturation;
+        float brightness;
+    };
+
+    bool DyeLookFor(const uint32_t dye, DyeLook& look)
+    {
+        switch (dye) {
+            case 2: look = {215.f, 1.f, 1.f}; return true;     // blue
+            case 3: look = {120.f, 1.f, 0.95f}; return true;   // green
+            case 4: look = {285.f, 1.f, 1.f}; return true;     // purple
+            case 6: look = {52.f, 1.f, 1.2f}; return true;     // yellow
+            case 7: look = {24.f, 0.8f, 0.58f}; return true;   // brown
+            case 8: look = {26.f, 1.f, 1.05f}; return true;    // orange
+            case 9: look = {210.f, 0.12f, 1.0f}; return true;  // silver
+            case 10: look = {0.f, 0.15f, 0.3f}; return true;   // black
+            case 11: look = {0.f, 0.08f, 0.62f}; return true;  // gray
+            case 12: look = {0.f, 0.04f, 1.25f}; return true;  // white
+            case 13: look = {335.f, 0.6f, 1.12f}; return true; // pink
+            default: return false;                             // red, or none: as it is
+        }
+    }
+
+    void Recolor(std::vector<uint32_t>& pixels, const DyeLook& look)
+    {
+        for (auto& pixel : pixels) {
+            const auto alpha = pixel >> 24;
+            if (alpha == 0) {
+                continue;
+            }
+            const float r = static_cast<float>((pixel >> 16) & 0xFF) / 255.f;
+            const float g = static_cast<float>((pixel >> 8) & 0xFF) / 255.f;
+            const float b = static_cast<float>(pixel & 0xFF) / 255.f;
+            const float high = std::max({r, g, b});
+            const float low = std::min({r, g, b});
+            const float delta = high - low;
+            if (high < 0.12f || delta < 0.2f || high <= 0.f) {
+                continue;
+            }
+            const float saturation = delta / high;
+            float hue = 0.f;
+            if (high == r) {
+                hue = 60.f * std::fmod((g - b) / delta, 6.f);
+            }
+            else if (high == g) {
+                hue = 60.f * ((b - r) / delta + 2.f);
+            }
+            else {
+                hue = 60.f * ((r - g) / delta + 4.f);
+            }
+            if (hue < 0.f) {
+                hue += 360.f;
+            }
+            if (!((hue < 22.f || hue > 338.f) && saturation > 0.35f)) {
+                continue; // not the liquid
+            }
+            const float new_saturation = std::clamp(saturation * look.saturation, 0.f, 1.f);
+            const float new_value = std::clamp(high * look.brightness, 0.f, 1.f);
+            const float c = new_value * new_saturation;
+            const float x = c * (1.f - std::fabs(std::fmod(look.hue / 60.f, 2.f) - 1.f));
+            const float m = new_value - c;
+            float nr = 0.f, ng = 0.f, nb = 0.f;
+            const int sector = static_cast<int>(look.hue / 60.f) % 6;
+            switch (sector) {
+                case 0: nr = c; ng = x; break;
+                case 1: nr = x; ng = c; break;
+                case 2: ng = c; nb = x; break;
+                case 3: ng = x; nb = c; break;
+                case 4: nr = x; nb = c; break;
+                default: nr = c; nb = x; break;
+            }
+            const auto to_byte = [](const float value) { return static_cast<uint32_t>(std::clamp(value * 255.f + 0.5f, 0.f, 255.f)); };
+            pixel = (alpha << 24) | (to_byte(nr + m) << 16) | (to_byte(ng + m) << 8) | to_byte(nb + m);
+        }
+    }
+
     struct Wanted {
         IDirect3DTexture9** slot;
         uint32_t file_id;
@@ -432,6 +511,40 @@ IDirect3DTexture9** GameDat::Texture(const uint32_t file_id, const uint32_t stre
     }
     const Wanted wanted{slot, file_id, stream_id};
     Worker::Enqueue([wanted] { Decode(wanted); });
+    return slot;
+}
+
+IDirect3DTexture9** GameDat::DyedTexture(const uint32_t file_id, const uint32_t stream_id, const uint32_t dye)
+{
+    DyeLook look{};
+    if (!file_id || !DyeLookFor(dye, look)) {
+        return Texture(file_id, stream_id);
+    }
+    const auto key = (static_cast<uint64_t>(dye) << 48) | (static_cast<uint64_t>(stream_id) << 32) | file_id;
+    {
+        std::scoped_lock lock(textures_mutex);
+        if (const auto found = textures.find(key); found != textures.end()) {
+            return found->second;
+        }
+    }
+    const auto slot = Textures::NewSlot();
+    {
+        std::scoped_lock lock(textures_mutex);
+        textures[key] = slot;
+    }
+    Worker::Enqueue([slot, file_id, stream_id, look, key] {
+        std::vector<uint32_t> argb;
+        int width = 0, height = 0;
+        if (DecodeTexture(file_id, stream_id, argb, width, height)) {
+            Recolor(argb, look);
+            Textures::QueueArgb(slot, std::move(argb), width, height);
+        }
+        else {
+            // not there yet (the archive may not be open): ask again the next time
+            std::scoped_lock lock(textures_mutex);
+            textures.erase(key);
+        }
+    });
     return slot;
 }
 

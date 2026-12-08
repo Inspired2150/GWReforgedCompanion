@@ -175,14 +175,17 @@ namespace {
         }
         const auto now = GetTickCount64();
         const auto asked = first_asked.try_emplace(file, now).first->second;
+        // a dye bottle is drawn red whatever it holds: its liquid is given the dye's colour
+        const uint32_t dye = item->type == GW::Constants::ItemType::Dye ? static_cast<uint32_t>(item->dye.dye1) : 0u;
+        const auto picture = [dye](const uint32_t candidate, const uint32_t stream) { return dye ? GameDat::DyedTexture(candidate, stream, dye) : GameDat::Texture(candidate, stream); };
         for (const auto candidate : candidates) {
-            if (const auto texture = GameDat::Texture(candidate, 1); texture && *texture) {
+            if (const auto texture = picture(candidate, 1); texture && *texture) {
                 return texture;
             }
         }
         if (now - asked > 4000) {
             for (const auto candidate : candidates) {
-                if (const auto texture = GameDat::Texture(candidate, 0); texture && *texture) {
+                if (const auto texture = picture(candidate, 0); texture && *texture) {
                     return texture;
                 }
             }
@@ -1441,13 +1444,25 @@ namespace {
                 GW::UI::Keypress(GW::UI::ControlAction_CloseAllPanels);
                 return;
             }
-            GW::UI::ButtonClick(close);
+            // what the game's own buttons are sent when they are clicked, as its log shows it: the click, with where in the button
+            // it was (the same two numbers again at the end)
+            const float where_x = 9.f;
+            const float where_y = 9.f;
+            uint32_t packet[8] = {};
+            std::memcpy(&packet[2], &where_x, 4);
+            std::memcpy(&packet[3], &where_y, 4);
+            packet[4] = 1;
+            packet[5] = 1;
+            std::memcpy(&packet[7], &where_x, 4);
+            GW::UI::SendFrameUIMessage(close, GW::UI::UIMessage::kMouseClick, packet);
+            // if the window is still there a moment later, the button press is tried, and last the game's "close all windows" key
             Later(400, [] {
                 GW::GameThread::Enqueue([] {
                     const auto window = FindByHash(BANK_HASH);
                     if (!window) {
                         return;
                     }
+                    Log::Log("bank window: the click did not close it; trying the button press");
                     const auto window_top = window->position.GetTopLeftOnScreen(window);
                     GW::UI::Frame* close = nullptr;
                     float furthest = -1.f;
@@ -1466,16 +1481,9 @@ namespace {
                             close = frame;
                         }
                     }
-                    if (!close) {
-                        return;
+                    if (close) {
+                        GW::UI::ButtonClick(close);
                     }
-                    Log::Log("bank window: the button did not close it; trying the mouse messages");
-                    GW::UI::UIPacket::kMouseAction packet{close->frame_id, close->child_offset_id, GW::UI::UIPacket::ActionState::MouseDown, nullptr, nullptr};
-                    GW::UI::SendFrameUIMessage(close, GW::UI::UIMessage::kMouseClick2, &packet);
-                    packet.current_state = GW::UI::UIPacket::ActionState::MouseUp;
-                    GW::UI::SendFrameUIMessage(close, GW::UI::UIMessage::kMouseClick2, &packet);
-                    packet.current_state = GW::UI::UIPacket::ActionState::MouseClick;
-                    GW::UI::SendFrameUIMessage(close, GW::UI::UIMessage::kMouseClick2, &packet);
                     Later(400, [] {
                         GW::GameThread::Enqueue([] {
                             if (FindByHash(BANK_HASH)) {

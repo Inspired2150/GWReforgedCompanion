@@ -15,6 +15,9 @@ namespace GameDat {
     // A texture from the archive. Decoded in the background; the slot fills in when it is ready.
     IDirect3DTexture9** Texture(uint32_t file_id, uint32_t stream_id = 0);
 
+    // The picture of a dye bottle in a dye's colour (the game's DyeColor value): the bottle is drawn red, and its liquid is recoloured.
+    IDirect3DTexture9** DyedTexture(uint32_t file_id, uint32_t stream_id, uint32_t dye);
+
     // Retries images that were asked for before the archive could be read. Call every game frame.
     void Update();
     void Shutdown();
