@@ -288,39 +288,65 @@ namespace {
         }
     }
 
+    bool bags_style = false; // the places are drawn flat, as in Guild Wars 2's Inventory window: set while the Bags window draws them
+
     SlotResult Slot(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float size, const GW::Item* item, const bool highlight, const char* empty_label = nullptr, const Spot& spot = {}, const char* note = nullptr, const char* ghost = nullptr)
     {
         SlotResult result;
         const auto min = view.At(dx, dy);
         const auto max = view.At(dx + size, dy + size);
-        if (const auto back = Art(item ? "slot.png" : "slot_empty.png")) {
-            draw_list->AddImage(back, min, max);
+        if (bags_style) {
+            if (item) {
+                draw_list->AddRectFilled(min, max, IM_COL32(14, 12, 14, 255));
+                if (const auto icon = ItemIcon(item); icon && *icon) {
+                    draw_list->AddImage(*icon, {min.x + 2.f, min.y + 2.f}, {max.x - 2.f, max.y - 2.f});
+                }
+                const auto quality = ItemTools::RarityColor(item);
+                const bool coloured = quality != IM_COL32(236, 232, 222, 255);
+                draw_list->AddRect(min, max, coloured ? quality : IM_COL32(150, 138, 126, 255), 0.f, 0, std::max(2.f, 2.f * view.u));
+                if (item->quantity > 1) {
+                    char text[12];
+                    snprintf(text, sizeof(text), "%u", static_cast<unsigned>(item->quantity));
+                    const auto font = Fonts::QuestBold();
+                    const auto font_size = 13.f * view.u;
+                    Shadow(draw_list, font, font_size, {max.x - TextWidth(font, font_size, text) - 4.f, min.y + 1.f}, IM_COL32(255, 244, 214, 255), text);
+                }
+            }
+            else {
+                draw_list->AddRectFilled(min, max, IM_COL32(108, 88, 76, 236));
+                draw_list->AddRect(min, max, IM_COL32(70, 50, 42, 255), 0.f, 0, 1.f);
+            }
         }
         else {
-            draw_list->AddRectFilledMultiColor(min, max, IM_COL32(34, 31, 27, 255), IM_COL32(34, 31, 27, 255), IM_COL32(12, 11, 10, 255), IM_COL32(12, 11, 10, 255));
-        }
-        if (item) {
-            if (const auto icon = ItemIcon(item); icon && *icon) {
-                draw_list->AddImage(*icon, {min.x + 2.f, min.y + 2.f}, {max.x - 2.f, max.y - 2.f});
+            if (const auto back = Art(item ? "slot.png" : "slot_empty.png")) {
+                draw_list->AddImage(back, min, max);
             }
-            if (item->quantity > 1) {
-                char text[12];
-                snprintf(text, sizeof(text), "%u", static_cast<unsigned>(item->quantity));
-                const auto font = Fonts::QuestBold();
-                const auto font_size = 11.f * view.u;
-                Shadow(draw_list, font, font_size, {max.x - TextWidth(font, font_size, text) - 3.f, max.y - font_size - 2.f}, CREAM, text);
+            else {
+                draw_list->AddRectFilledMultiColor(min, max, IM_COL32(34, 31, 27, 255), IM_COL32(34, 31, 27, 255), IM_COL32(12, 11, 10, 255), IM_COL32(12, 11, 10, 255));
             }
+            if (item) {
+                if (const auto icon = ItemIcon(item); icon && *icon) {
+                    draw_list->AddImage(*icon, {min.x + 2.f, min.y + 2.f}, {max.x - 2.f, max.y - 2.f});
+                }
+                if (item->quantity > 1) {
+                    char text[12];
+                    snprintf(text, sizeof(text), "%u", static_cast<unsigned>(item->quantity));
+                    const auto font = Fonts::QuestBold();
+                    const auto font_size = 11.f * view.u;
+                    Shadow(draw_list, font, font_size, {max.x - TextWidth(font, font_size, text) - 3.f, max.y - font_size - 2.f}, CREAM, text);
+                }
+            }
+            else if (ghost && Art(ghost)) {
+                // the shape of what goes here, faint, as the empty places of the Hero window show it
+                const auto grow = 7.f * view.u;
+                draw_list->AddImage(Art(ghost), {min.x + grow, min.y + grow}, {max.x - grow, max.y - grow}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 120));
+            }
+            (void)empty_label; // no lettering on the slots
+            // a thin frame, as Guild Wars 2's slots have: a dim tan line, and the quality of the item only as a soft tint of it
+            const auto quality = item ? ItemTools::RarityColor(item) : 0u;
+            const bool coloured = item && quality != IM_COL32(236, 232, 222, 255);
+            draw_list->AddRect(min, max, coloured ? ((quality & 0x00FFFFFFu) | (150u << IM_COL32_A_SHIFT)) : (item ? IM_COL32(118, 104, 78, 255) : IM_COL32(84, 74, 54, 255)), 0.f, 0, 1.f);
         }
-        else if (ghost && Art(ghost)) {
-            // the shape of what goes here, faint, as the empty places of the Hero window show it
-            const auto grow = 7.f * view.u;
-            draw_list->AddImage(Art(ghost), {min.x + grow, min.y + grow}, {max.x - grow, max.y - grow}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 120));
-        }
-        (void)empty_label; // no lettering on the slots
-        // a thin frame, as Guild Wars 2's slots have: a dim tan line, and the quality of the item only as a soft tint of it
-        const auto quality = item ? ItemTools::RarityColor(item) : 0u;
-        const bool coloured = item && quality != IM_COL32(236, 232, 222, 255);
-        draw_list->AddRect(min, max, coloured ? ((quality & 0x00FFFFFFu) | (150u << IM_COL32_A_SHIFT)) : (item ? IM_COL32(118, 104, 78, 255) : IM_COL32(84, 74, 54, 255)), 0.f, 0, 1.f);
         if (highlight) {
             if (const auto gold = Art("slot_gold.png")) {
                 const auto grow = 2.f * view.u;
@@ -1168,7 +1194,7 @@ namespace {
     }
 
     // A box to type a search in: a real text box in a window of its own, so that typing, pasting and deleting work as usual
-    void SearchBox(const char* id, const View& view, const float dx, const float dy, const float width, const float height, char* buffer, const size_t size, const char* hint)
+    void SearchBox(const char* id, const View& view, const float dx, const float dy, const float width, const float height, char* buffer, const size_t size, const char* hint, const bool bare = false)
     {
         const auto box_min = view.At(dx, dy);
         const auto box_max = view.At(dx + width, dy + height);
@@ -1178,8 +1204,8 @@ namespace {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {6.f * view.u, 4.f * view.u});
         ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(12, 11, 10, 235));
-        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(96, 82, 54, 255));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, bare ? IM_COL32(0, 0, 0, 0) : IM_COL32(12, 11, 10, 235));
+        ImGui::PushStyleColor(ImGuiCol_Border, bare ? IM_COL32(0, 0, 0, 0) : IM_COL32(96, 82, 54, 255));
         if (ImGui::Begin(id, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar)) {
             ImGui::SetNextItemWidth(box_max.x - box_min.x);
             ImGui::InputTextWithHint("##query", hint, buffer, size);
@@ -1942,10 +1968,15 @@ namespace {
             return;
         }
         bags_shown.store(true);
-        constexpr int COLS = 12;
-        constexpr float STRIDE = 50.f;
-        constexpr float CELL = 46.f;
-        constexpr float RAIL = 64.f; // the column of bags down the left, and the margin after it
+        // all measures are in the units of Guild Wars 2's Inventory window as it is drawn at its own scale: 48 wide places 53 apart,
+        // a rail 40 wide with tiles of 36, a search 24 high, a bar of 44 along the bottom
+        constexpr int COLS = 14;
+        constexpr float STRIDE = 53.f;
+        constexpr float CELL = 48.f;
+        constexpr float GRID_X = 53.f;
+        constexpr float GRID_Y = 106.f;
+        constexpr float WIDTH = 804.f;
+        constexpr float BAR = 44.f;
 
         const auto display = ImGui::GetIO().DisplaySize;
         View view;
@@ -1983,8 +2014,7 @@ namespace {
             }
         }
         const int rows = std::max(4, static_cast<int>((places + COLS - 1) / COLS));
-        const float WIDTH = RAIL + static_cast<float>(COLS) * STRIDE + 22.f;
-        const float HEIGHT = 124.f + static_cast<float>(rows) * STRIDE + 70.f;
+        const float HEIGHT = GRID_Y + static_cast<float>(rows) * STRIDE + 4.f + BAR;
 
         // where it is: dragged by its header, and kept on the screen
         static bool moving = false;
@@ -2008,71 +2038,71 @@ namespace {
         view.origin = origin;
         const auto min = origin;
         const auto max = view.At(WIDTH, HEIGHT);
-        bags_rect[0].store(static_cast<int>(min.x));
-        bags_rect[1].store(static_cast<int>(min.y));
-        bags_rect[2].store(static_cast<int>(max.x));
-        bags_rect[3].store(static_cast<int>(max.y));
+        const auto reach = std::round(12.f * u); // the badge and the soft edge stand out of the window a little
+        bags_rect[0].store(static_cast<int>(min.x - reach));
+        bags_rect[1].store(static_cast<int>(min.y - reach));
+        bags_rect[2].store(static_cast<int>(max.x + reach));
+        bags_rect[3].store(static_cast<int>(max.y + reach));
         if (mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y) {
             ImGui::SetNextFrameWantCaptureMouse(true);
         }
 
         const auto draw_list = ImGui::GetBackgroundDrawList();
         const auto font = Fonts::Quest();
-        const auto bold = Fonts::QuestBold();
 
-        // the warm dark slate, with the painted soft edge, and a stained brown bar along the bottom
+        // the body: warm brown, see-through, with the painted soft edge over it
         {
             static IDirect3DTexture9** paint = nullptr;
             if (!paint) {
                 paint = Textures::FromAsset("gw2/completion/backdrop.png");
             }
-            const auto ring = std::round(14.f * u);
-            draw_list->AddRectFilled({min.x + ring, min.y + ring}, {max.x - ring, max.y - ring}, IM_COL32(33, 27, 24, 244));
+            const auto ring = std::round(12.f * u);
+            draw_list->AddRectFilled({min.x + ring, min.y + ring}, {max.x - ring, max.y - ring}, IM_COL32(56, 40, 34, 232));
             if (paint && *paint) {
                 const auto bleed = std::round(8.f * u);
-                NineSlice(draw_list, *paint, {min.x - bleed, min.y - bleed}, {max.x + bleed, max.y + bleed}, 0.09f, 0.12f, std::round(44.f * u), IM_COL32(255, 222, 190, 250));
+                NineSlice(draw_list, *paint, {min.x - bleed, min.y - bleed}, {max.x + bleed, max.y + bleed}, 0.09f, 0.12f, std::round(44.f * u), IM_COL32(255, 170, 130, 140));
             }
-            const auto bar_min = view.At(14.f, HEIGHT - 58.f);
-            const auto bar_max = view.At(WIDTH - 14.f, HEIGHT - 16.f);
-            draw_list->AddRectFilledMultiColor(bar_min, bar_max, IM_COL32(104, 74, 52, 250), IM_COL32(104, 74, 52, 250), IM_COL32(56, 38, 28, 250), IM_COL32(56, 38, 28, 250));
-            draw_list->AddRectFilled(bar_min, {bar_max.x, bar_min.y + 1.f}, IM_COL32(176, 140, 100, 150));
+        }
+        // the black ink band across the top, with a ragged edge, and the rail down the left
+        {
+            const auto band_min = view.At(34.f, 4.f);
+            const auto band_max = view.At(WIDTH - 8.f, 36.f);
+            draw_list->AddRectFilled(band_min, band_max, IM_COL32(12, 10, 9, 236));
+            if (const auto edge = Art("ink_edge.png")) {
+                draw_list->AddImage(edge, view.At(34.f, -4.f), view.At(WIDTH - 8.f, 10.f));
+                draw_list->AddImage(edge, view.At(34.f, 30.f), view.At(WIDTH - 8.f, 44.f), {0.f, 1.f}, {1.f, 0.f}, IM_COL32(255, 255, 255, 190));
+            }
+            draw_list->AddRectFilled(view.At(0.f, 36.f), view.At(40.f, HEIGHT - BAR), IM_COL32(10, 9, 9, 246));
         }
 
-        // header: the badge with a bag in it, the title, how full the bags are, and a way to close
-        {
-            const ImVec2 centre = view.At(40.f, 36.f);
-            const float radius = 25.f * u;
-            draw_list->AddCircleFilled(centre, radius, IM_COL32(24, 21, 19, 255), 32);
-            draw_list->AddCircle(centre, radius, IM_COL32(214, 206, 192, 255), 32, std::max(2.f, 3.f * u));
-            if (const auto bag_picture = Art("ghost_bag.png")) {
-                draw_list->AddImage(bag_picture, {centre.x - radius * 0.7f, centre.y - radius * 0.7f}, {centre.x + radius * 0.7f, centre.y + radius * 0.7f}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 235));
-            }
+        // the badge with the bag, standing over the corner
+        if (const auto bag_picture = Art("ghost_bag.png")) {
+            draw_list->AddImage(bag_picture, view.At(-8.f, -10.f), view.At(40.f, 38.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 245));
         }
-        Shadow(draw_list, bold, 26.f * u, view.At(76.f, 14.f), CREAM, "Bags");
-        Shadow(draw_list, font, 12.f * u, {view.At(76.f, 0.f).x + TextWidth(bold, 26.f * u, "Bags") + 8.f * u, view.At(0.f, 26.f).y}, MUTED, "[B]");
+        Shadow(draw_list, font, 27.f * u, view.At(68.f, 6.f), IM_COL32(250, 244, 225, 255), "Bags");
+        Shadow(draw_list, font, 12.f * u, {view.At(68.f, 0.f).x + TextWidth(font, 27.f * u, "Bags") + 8.f * u, view.At(0.f, 14.f).y}, IM_COL32(235, 228, 210, 255), "[B]");
         {
             char count_text[32];
             snprintf(count_text, sizeof(count_text), "%zu/%zu", used, places);
-            Shadow(draw_list, font, 13.f * u, view.At(RAIL, 58.f), CREAM, count_text);
+            draw_list->AddText(font, 13.f * u * Fonts::HudScale(), view.At(53.f, 47.f), IM_COL32(232, 226, 214, 255), count_text);
         }
+        // the close box: a pale square with a black cross
         {
-            const auto close_min = view.At(WIDTH - 46.f, 18.f);
-            const auto close_max = view.At(WIDTH - 22.f, 42.f);
+            const auto close_min = view.At(WIDTH - 20.f, 9.f);
+            const auto close_max = view.At(WIDTH - 3.f, 26.f);
             const bool close_hover = Over(close_min, close_max);
-            draw_list->AddRectFilled(close_min, close_max, close_hover ? IM_COL32(52, 48, 42, 250) : IM_COL32(14, 13, 12, 250));
-            draw_list->AddRect(close_min, close_max, IM_COL32(170, 164, 152, 255), 0.f, 0, 1.5f);
-            draw_list->AddRect({close_min.x + 2.f, close_min.y + 2.f}, {close_max.x - 2.f, close_max.y - 2.f}, IM_COL32(0, 0, 0, 160));
-            const auto pad = 7.f * u;
-            draw_list->AddLine({close_min.x + pad, close_min.y + pad}, {close_max.x - pad, close_max.y - pad}, IM_COL32(240, 236, 226, 255), 2.f);
-            draw_list->AddLine({close_max.x - pad, close_min.y + pad}, {close_min.x + pad, close_max.y - pad}, IM_COL32(240, 236, 226, 255), 2.f);
+            draw_list->AddRectFilled(close_min, close_max, close_hover ? IM_COL32(244, 238, 222, 255) : IM_COL32(222, 216, 200, 255));
+            draw_list->AddRect(close_min, close_max, IM_COL32(20, 18, 16, 255), 0.f, 0, 1.f);
+            const auto pad = 4.f * u;
+            draw_list->AddLine({close_min.x + pad, close_min.y + pad}, {close_max.x - pad, close_max.y - pad}, IM_COL32(10, 10, 10, 255), 2.f);
+            draw_list->AddLine({close_max.x - pad, close_min.y + pad}, {close_min.x + pad, close_max.y - pad}, IM_COL32(10, 10, 10, 255), 2.f);
             if (close_hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active) {
                 // the same as the game's key: the game's window goes, and ours with it
                 GW::GameThread::Enqueue([] { GW::UI::Keypress(GW::UI::ControlAction_ToggleAllBags); });
             }
-            // the header takes the window with it
-            const auto header_min = min;
-            const auto header_max = view.At(WIDTH, 56.f);
-            const bool over_header = mouse.x >= header_min.x && mouse.x < header_max.x && mouse.y >= header_min.y && mouse.y < header_max.y;
+            // the band takes the window with it
+            const auto header_max = view.At(WIDTH, 40.f);
+            const bool over_header = mouse.x >= min.x && mouse.x < header_max.x && mouse.y >= min.y && mouse.y < header_max.y;
             if (over_header && !close_hover && !moving && !drag.active) {
                 ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
                 if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -2082,93 +2112,101 @@ namespace {
             }
         }
 
-        // the search, a stroke of ink under it, and the sort
+        // the search: a dark bar the width of the window, with a stroke of ink under its left end; and the sort, a hexagon with an arrow
         static char query[64] = "";
-        SearchBox("##bags_search", view, RAIL, 78.f, WIDTH - RAIL - 94.f, 24.f, query, sizeof(query), "Search...");
+        draw_list->AddRectFilled(view.At(46.f, 71.f), view.At(WIDTH, 95.f), IM_COL32(30, 22, 20, 236));
+        draw_list->AddRect(view.At(46.f, 71.f), view.At(WIDTH, 95.f), IM_COL32(12, 9, 8, 255));
         if (const auto stroke = Art("brush_blob.png")) {
-            draw_list->AddImage(stroke, view.At(RAIL - 6.f, 99.f), view.At(WIDTH - 94.f, 108.f));
+            draw_list->AddImage(stroke, view.At(40.f, 92.f), view.At(300.f, 101.f));
         }
-        if (Button(draw_list, view, WIDTH - 82.f, 78.f, 60.f, 24.f, SortActive() ? "Stop" : "Sort")) {
-            std::vector<SortPlace> sort_places;
-            for (int index = 0; index < 4; index++) {
-                if (const auto bag = BagByIndex(inventory, index); bag && bag->items.valid()) {
-                    for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
-                        sort_places.push_back({bag->bag_id(), slot});
+        SearchBox("##bags_search", view, 48.f, 72.f, WIDTH - 48.f - 84.f, 22.f, query, sizeof(query), "Search...", true);
+        {
+            const auto centre = view.At(WIDTH - 62.f, 52.f);
+            const float radius = 12.f * u;
+            const ImVec2 corners[6] = {{centre.x, centre.y - radius}, {centre.x + radius * 0.87f, centre.y - radius * 0.5f}, {centre.x + radius * 0.87f, centre.y + radius * 0.5f},
+                                       {centre.x, centre.y + radius}, {centre.x - radius * 0.87f, centre.y + radius * 0.5f}, {centre.x - radius * 0.87f, centre.y - radius * 0.5f}};
+            const bool hover = Over({centre.x - radius, centre.y - radius}, {centre.x + radius, centre.y + radius});
+            const ImU32 gold = hover ? IM_COL32(255, 232, 150, 255) : IM_COL32(222, 202, 128, 255);
+            draw_list->AddConvexPolyFilled(corners, 6, IM_COL32(52, 44, 26, 255));
+            draw_list->AddPolyline(corners, 6, gold, ImDrawFlags_Closed, std::max(1.5f, 2.f * u));
+            const float a = radius * 0.42f;
+            draw_list->AddLine({centre.x, centre.y - a}, {centre.x, centre.y + a * 0.6f}, gold, std::max(1.5f, 2.f * u));
+            draw_list->AddTriangleFilled({centre.x - a * 0.75f, centre.y}, {centre.x + a * 0.75f, centre.y}, {centre.x, centre.y + a}, gold);
+            if (hover && !drag.active) {
+                Tooltip([] { ImGui::TextUnformatted(SortActive() ? "Stop sorting" : "Sort the bags: what is kept settles at the bottom"); });
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                    std::vector<SortPlace> sort_places;
+                    for (int index = 0; index < 4; index++) {
+                        if (const auto bag = BagByIndex(inventory, index); bag && bag->items.valid()) {
+                            for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
+                                sort_places.push_back({bag->bag_id(), slot});
+                            }
+                        }
                     }
+                    ToggleSort(std::move(sort_places));
                 }
             }
-            ToggleSort(std::move(sort_places));
         }
         const std::string needle = Lower(query);
 
-        // the rail of bags: each is an item, and chosen it shows only its own places
-        {
-            const auto rail_min = view.At(12.f, 112.f);
-            const auto rail_max = view.At(RAIL - 12.f, 112.f + std::max(static_cast<float>(rows) * STRIDE, 5.f * 46.f + 8.f));
-            draw_list->AddRectFilled(rail_min, rail_max, IM_COL32(12, 10, 9, 235));
-            draw_list->AddRect(rail_min, rail_max, IM_COL32(66, 54, 42, 255));
-            for (int index = 0; index < 5; index++) {
-                const auto bag = BagByIndex(inventory, index);
-                const float ty = 118.f + static_cast<float>(index) * 46.f;
-                const auto tile_min = view.At(16.f, ty);
-                const auto tile_max = view.At(16.f + 36.f, ty + 36.f);
-                const auto bag_item = index == 0 ? nullptr : ItemOfBag(bag);
-                const bool chosen = only_bag == index;
-                if (const auto plate = Art(bag || bag_item ? "slot.png" : "slot_empty.png")) {
-                    draw_list->AddImage(plate, tile_min, tile_max);
+        // the rail of bags: tiles of 36 with a grey rim, forty apart; chosen, a bag shows only its own places
+        for (int index = 0; index < 5; index++) {
+            const auto bag = BagByIndex(inventory, index);
+            const float ty = 53.f + static_cast<float>(index) * 40.f;
+            const auto tile_min = view.At(2.f, ty);
+            const auto tile_max = view.At(38.f, ty + 36.f);
+            const auto bag_item = index == 0 ? nullptr : ItemOfBag(bag);
+            const bool chosen = only_bag == index;
+            draw_list->AddRectFilled(tile_min, tile_max, IM_COL32(8, 8, 10, 255));
+            if (bag_item) {
+                if (const auto icon = ItemIcon(bag_item); icon && *icon) {
+                    draw_list->AddImage(*icon, {tile_min.x + 2.f, tile_min.y + 2.f}, {tile_max.x - 2.f, tile_max.y - 2.f});
                 }
-                if (bag_item) {
-                    if (const auto icon = ItemIcon(bag_item); icon && *icon) {
-                        draw_list->AddImage(*icon, {tile_min.x + 2.f, tile_min.y + 2.f}, {tile_max.x - 2.f, tile_max.y - 2.f});
-                    }
+            }
+            else if (bag) {
+                if (const auto picture = Art("ghost_bag.png")) {
+                    draw_list->AddImage(picture, {tile_min.x + 3.f, tile_min.y + 3.f}, {tile_max.x - 3.f, tile_max.y - 3.f}, {0.f, 0.f}, {1.f, 1.f}, index == 0 ? IM_COL32(255, 244, 224, 235) : IM_COL32(255, 255, 255, 70));
                 }
-                else if (index == 0 && bag) {
-                    if (const auto picture = Art("ghost_bag.png")) {
-                        draw_list->AddImage(picture, {tile_min.x + 3.f, tile_min.y + 3.f}, {tile_max.x - 3.f, tile_max.y - 3.f}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 244, 224, 230));
-                    }
+            }
+            draw_list->AddRect(tile_min, tile_max, chosen ? GOLD : IM_COL32(96, 96, 102, 255), 0.f, 0, std::max(2.f, 2.f * u));
+            if (Over(tile_min, tile_max) && bag) {
+                draw_list->AddRect(tile_min, tile_max, IM_COL32(236, 208, 140, 200), 0.f, 0, 1.f);
+                if (!drag.active) {
+                    constexpr const char* names[5] = {"Backpack", "Belt pouch", "Bag 1", "Bag 2", "Equipment pack"};
+                    const auto slots_text = std::to_string(bag->items.size()) + " slots";
+                    Tooltip([&] {
+                        if (bag_item) {
+                            ImGui::PushStyleColor(ImGuiCol_Text, ItemTools::RarityColor(bag_item));
+                            const auto& bag_name = Decoded(bag_item->complete_name_enc);
+                            ImGui::TextUnformatted(bag_name.empty() ? names[index] : bag_name.c_str());
+                            ImGui::PopStyleColor();
+                        }
+                        else {
+                            ImGui::TextUnformatted(names[index]);
+                        }
+                        ImGui::TextDisabled("%s", slots_text.c_str());
+                        ImGui::TextDisabled(chosen ? "Click to show every bag" : "Click to show only this bag");
+                    });
                 }
-                else if (const auto picture = Art("ghost_bag.png")) {
-                    draw_list->AddImage(picture, {tile_min.x + 6.f, tile_min.y + 6.f}, {tile_max.x - 6.f, tile_max.y - 6.f}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 70));
-                }
-                draw_list->AddRect(tile_min, tile_max, chosen ? GOLD : IM_COL32(110, 96, 72, 255), 0.f, 0, chosen ? 2.f : 1.f);
-                if (Over(tile_min, tile_max) && bag) {
-                    draw_list->AddRect(tile_min, tile_max, IM_COL32(236, 208, 140, 160));
-                    if (!drag.active) {
-                        constexpr const char* names[5] = {"Backpack", "Belt pouch", "Bag 1", "Bag 2", "Equipment pack"};
-                        const auto slots_text = std::to_string(bag->items.size()) + " slots";
-                        Tooltip([&] {
-                            if (bag_item) {
-                                ImGui::PushStyleColor(ImGuiCol_Text, ItemTools::RarityColor(bag_item));
-                                const auto& bag_name = Decoded(bag_item->complete_name_enc);
-                                ImGui::TextUnformatted(bag_name.empty() ? names[index] : bag_name.c_str());
-                                ImGui::PopStyleColor();
-                            }
-                            else {
-                                ImGui::TextUnformatted(names[index]);
-                            }
-                            ImGui::TextDisabled("%s", slots_text.c_str());
-                            ImGui::TextDisabled(chosen ? "Click to show every bag" : "Click to show only this bag");
-                        });
-                    }
-                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active) {
-                        only_bag = chosen ? -1 : index;
-                    }
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active) {
+                    only_bag = chosen ? -1 : index;
                 }
             }
         }
 
-        // the places
+        // the places: flat, as Guild Wars 2's are: the picture on black with a rim of its quality; an empty place is a pale brown square
         {
+            bags_style = true;
             size_t position = 0;
             const auto agent_for_equip = inventory_agent.load() ? inventory_agent.load() : GW::Agents::GetControlledCharacterId();
             for (const auto& entry : shown) {
                 for (uint32_t slot = 0; slot < entry.bag->items.size(); slot++, position++) {
                     const auto item = entry.bag->items[slot];
-                    const float gx = RAIL + static_cast<float>(position % COLS) * STRIDE;
-                    const float gy = 112.f + static_cast<float>(position / COLS) * STRIDE;
+                    const float gx = GRID_X + static_cast<float>(position % COLS) * STRIDE;
+                    const float gy = GRID_Y + static_cast<float>(position / COLS) * STRIDE;
                     const auto result = Slot(draw_list, view, gx, gy, CELL, item, false, nullptr, Spot{Spot::BagSlot, entry.index, static_cast<int>(slot)});
                     if (!needle.empty() && !ItemMatches(item, needle)) {
-                        draw_list->AddRectFilled(view.At(gx, gy), view.At(gx + CELL, gy + CELL), IM_COL32(10, 9, 8, 175));
+                        draw_list->AddRectFilled(view.At(gx, gy), view.At(gx + CELL, gy + CELL), IM_COL32(18, 12, 10, 190));
                     }
                     if (item && result.double_clicked) {
                         drag = {};
@@ -2184,35 +2222,37 @@ namespace {
                     }
                 }
             }
+            bags_style = false;
         }
 
-        // the purse, along the bottom: what is carried, and what is in the vault
+        // the bar along the bottom: stained brown, with a pale line on top, the wallet at its left and the money at its right
         {
-            const auto wallet_min = view.At(20.f, HEIGHT - 66.f);
-            const auto wallet_max = view.At(56.f, HEIGHT - 30.f);
-            draw_list->AddRectFilled(wallet_min, wallet_max, IM_COL32(10, 9, 8, 245));
-            draw_list->AddRect(wallet_min, wallet_max, IM_COL32(160, 150, 134, 255));
-            if (const auto coin = Art("coin_gold.png")) {
-                draw_list->AddImage(coin, {wallet_min.x + 5.f, wallet_min.y + 5.f}, {wallet_max.x - 5.f, wallet_max.y - 5.f});
+            const auto bar_min = view.At(8.f, HEIGHT - BAR);
+            const auto bar_max = view.At(WIDTH - 8.f, HEIGHT - 4.f);
+            draw_list->AddRectFilledMultiColor(bar_min, bar_max, IM_COL32(80, 47, 38, 250), IM_COL32(80, 47, 38, 250), IM_COL32(46, 27, 21, 250), IM_COL32(46, 27, 21, 250));
+            draw_list->AddRectFilled(bar_min, {bar_max.x, bar_min.y + 1.f}, IM_COL32(176, 140, 100, 90));
+            const auto wallet_min = view.At(40.f, HEIGHT - 40.f);
+            const auto wallet_max = view.At(76.f, HEIGHT - 4.f);
+            draw_list->AddRectFilled(wallet_min, wallet_max, IM_COL32(12, 10, 10, 255));
+            draw_list->AddRect(wallet_min, wallet_max, IM_COL32(150, 142, 130, 255));
+            if (const auto coin = Art("coin_silver.png")) {
+                draw_list->AddImage(coin, {wallet_min.x + 6.f * u, wallet_min.y + 6.f * u}, {wallet_max.x - 6.f * u, wallet_max.y - 6.f * u});
             }
-            const auto carried = Grouped(GW::Items::GetGoldAmountOnCharacter());
-            const auto stored = Grouped(GW::Items::GetGoldAmountInStorage());
-            float right = WIDTH - 30.f;
-            const auto put = [&](const std::string& text, const bool coin) {
-                const float width = TextWidth(font, 14.f * u, text.c_str()) / u;
-                if (coin) {
-                    if (const auto picture = Art("coin_gold.png")) {
-                        draw_list->AddImage(picture, view.At(right - 14.f, HEIGHT - 49.f), view.At(right, HEIGHT - 35.f));
-                    }
-                    right -= 18.f;
+            float right = WIDTH - 22.f;
+            const auto put = [&](const std::string& text, const ImU32 colour, const char* coin_art) {
+                if (const auto picture = Art(coin_art)) {
+                    draw_list->AddImage(picture, view.At(right - 14.f, HEIGHT - 31.f), view.At(right, HEIGHT - 17.f));
                 }
-                Shadow(draw_list, font, 14.f * u, view.At(right - width, HEIGHT - 50.f), CREAM, text.c_str());
-                right -= width + 14.f;
+                right -= 18.f;
+                const float width = TextWidth(font, 14.f * u, text.c_str()) / u;
+                draw_list->AddText(font, 14.f * u * Fonts::HudScale(), view.At(right - width, HEIGHT - 31.f), colour, text.c_str());
+                right -= width;
             };
-            put(carried, true);
-            put("carried", false);
-            put(stored, true);
-            put("in the vault", false);
+            put(Grouped(GW::Items::GetGoldAmountOnCharacter()), IM_COL32(222, 172, 60, 255), "coin_gold.png");
+            right -= 12.f;
+            draw_list->AddRectFilled(view.At(right - 1.f, HEIGHT - 33.f), view.At(right, HEIGHT - 15.f), IM_COL32(120, 106, 96, 200));
+            right -= 12.f;
+            put(Grouped(GW::Items::GetGoldAmountInStorage()), IM_COL32(205, 205, 205, 255), "coin_silver.png");
         }
 
         // a notice, above the bottom bar
