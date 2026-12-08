@@ -79,7 +79,7 @@ namespace {
     constexpr float WINDOW_LEFT = -300.f;
     constexpr float WINDOW_RIGHT = 533.f;
     constexpr float WINDOW_TOP_MARGIN = 22.f;  // above the game's title bar
-    constexpr float WINDOW_BOTTOM = 608.f;     // below the top of the model's frame: past the foot of the game's window, whichever its height
+    constexpr float WINDOW_BOTTOM = 706.f;     // below the top of the model's frame: the game's window is 702 units down when its bag grid is in it, and that grid has to be covered
     // the hole where the game's model shows through, between the two columns of the game's own slots
     constexpr float HOLE_LEFT = 82.f;
     constexpr float HOLE_RIGHT = 173.f;
