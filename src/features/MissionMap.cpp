@@ -1527,6 +1527,18 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
     return under_mouse;
 }
 
+bool MissionMap::ExitNear(const float x, const float y, const float distance)
+{
+    GW::Vec2f anchor{};
+    if (cached_map != GW::Map::GetMapID() || !MapWorldAnchor(cached_map, anchor)) {
+        return false;
+    }
+    return std::ranges::any_of(markers, [&](const Marker& marker) {
+        const GW::Vec2f game{(marker.world.x - anchor.x) * GWINCHES_PER_WORLD_MAP_UNIT, -(marker.world.y - anchor.y) * GWINCHES_PER_WORLD_MAP_UNIT};
+        return DistanceSquared(game, {x, y}) < distance * distance;
+    });
+}
+
 bool MissionMap::HasServiceAt(const float x, const float y)
 {
     if (cached_map != GW::Map::GetMapID()) {

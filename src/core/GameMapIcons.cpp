@@ -8,6 +8,7 @@
 #include "GameDat.h"
 #include "GameMapIcons.h"
 #include "MapIcons.h"
+#include "features/MissionMap.h"
 #include "Paths.h"
 #include "Textures.h"
 #include "Worker.h"
@@ -43,11 +44,13 @@ namespace {
             case 191482: icon = MapIcons::Icon::Merchant; return true;   // someone who trades
             case 302777: icon = MapIcons::Icon::Key; return true;        // a key
             case 302781: icon = MapIcons::Icon::Scroll; return true;     // a scroll
-            case 302783: icon = MapIcons::Icon::StairsUp; return true;   // to the level above
-            case 302784: {
-                // to the level below: inside a dungeon that is the way into its next level, drawn as the dungeon's icon
+            case 302783: // to the level above
+            case 302784: { // to the level below
+                // Outside a dungeon these are the zone exits, drawn as the exit icon. Inside one, the way down is the
+                // dungeon's icon and the way up the stairs.
                 const auto info = GW::Map::GetMapInfo(GW::Map::GetMapID());
-                icon = info && info->type == GW::RegionType::Dungeon ? MapIcons::Icon::Dungeon : MapIcons::Icon::StairsDown;
+                const auto dungeon = info && info->type == GW::RegionType::Dungeon;
+                icon = !dungeon ? MapIcons::Icon::Exit : file_id == 302783 ? MapIcons::Icon::StairsUp : MapIcons::Icon::Dungeon;
                 return true;
             }
             default: return false;
@@ -109,8 +112,14 @@ void GameMapIcons::Draw(ImDrawList* draw_list, const ToScreen& to_screen, const 
             continue;
         }
         auto ours = MapIcons::Icon::Npc;
-        if (Ours(icon.model_id, ours) && MapIcons::Draw(draw_list, ours, at, size)) {
-            continue;
+        if (Ours(icon.model_id, ours)) {
+            // our own exit marker is already there: one icon, not two
+            if (ours == MapIcons::Icon::Exit && MissionMap::ExitNear(icon.X, icon.Y, 600.f)) {
+                continue;
+            }
+            if (MapIcons::Draw(draw_list, ours, at, size)) {
+                continue;
+            }
         }
         // one we have not met: the game's own picture, so that nothing goes missing
         const auto picture = Picture(icon.model_id, icon.option);

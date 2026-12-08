@@ -5,7 +5,7 @@
 // draws its own plain marker.
 namespace MapIcons {
     enum class Icon {
-        Exit,           // exit.png 222201
+        Exit,           // exit.png 157092
         Dungeon,        // dungeon.png 222267
         Stairs,         // stairs.png 222205
         Chest,          // chest.png 1534919, shut
