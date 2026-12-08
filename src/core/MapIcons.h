@@ -21,7 +21,7 @@ namespace MapIcons {
         Rune,           // rune.png 1313342
         Dye,            // dye.png 223133
         Merchant,       // merchant.png 733322
-        Trader,         // trader.png 733331, collectors
+        Trader,         // trader.png 1228921, collectors
         SkillTrainer,   // skill_trainer.png 154695
         Guild,          // guild.png 1318664
         Priest,         // priest.png 965718, resurrection

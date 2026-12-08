@@ -25,7 +25,7 @@ bool MapIcons::Draw(ImDrawList* draw_list, const Icon icon, const ImVec2& centre
         return false;
     }
     // the painted ones have thin shapes with room around them, and read as smaller than the rest
-    const bool painted = icon == Icon::WeaponCrafter || icon == Icon::Weapons || icon == Icon::Armor || icon == Icon::Material || icon == Icon::Trader;
+    const bool painted = icon == Icon::WeaponCrafter || icon == Icon::Weapons || icon == Icon::Armor || icon == Icon::Material;
     const auto half = size * (painted ? 0.62f : 0.5f);
     draw_list->AddImage(*textures[index], {centre.x - half, centre.y - half}, {centre.x + half, centre.y + half}, {0.f, 0.f}, {1.f, 1.f}, tint);
     return true;
