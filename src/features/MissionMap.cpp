@@ -39,6 +39,7 @@
 #include "../ui/GwUi.h"
 #include "LootBeams.h"
 #include "Minimap.h"
+#include "../core/DungeonExits.h"
 #include "FogOfWar.h"
 #include "MissionMap.h"
 #include "Navigation.h"
@@ -1080,6 +1081,20 @@ namespace {
             Label(draw_list, {pos.x, pos.y + radius}, name, color);
             Hover(pos, radius, std::format("{}{}{}{}", name, marker.via_npc ? "\nTravel by talking to an NPC" : "", marker.dungeon ? "\nDungeon entrance" : "", marker.approximate ? " (about here)" : ""));
         }
+        // the way out of a dungeon, where it was found to be the last time you came in
+        GW::Vec2f way_out{};
+        GW::Constants::MapID leads_to{};
+        if (options.show_exits && DungeonExits::Find(GW::Map::GetMapID(), way_out, leads_to)) {
+            const auto pos = view.GameToScreen(way_out);
+            if (view.Contains(pos)) {
+                const auto name = GameData::MapName(leads_to)->string();
+                if (!MapIcons::Draw(draw_list, MapIcons::Icon::Exit, pos, radius * 2.5f)) {
+                    Badge(draw_list, pos, radius, ICON_FA_SIGN_OUT_ALT, EXIT_COLOR, scale);
+                }
+                Label(draw_list, {pos.x, pos.y + radius}, name, EXIT_COLOR);
+                Hover(pos, radius, name + "\nThe way out");
+            }
+        }
     }
 
     void DrawBosses(ImDrawList* draw_list, const View& view)
@@ -1499,6 +1514,7 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
     };
 
     GW::Vec2f anchor{};
+    GW::Constants::MapID way_out_leads_to{};
     if (exits && MapWorldAnchor(cached_map, anchor)) {
         for (const auto& marker : markers) {
             const auto at = to_screen((marker.world.x - anchor.x) * GWINCHES_PER_WORLD_MAP_UNIT, -(marker.world.y - anchor.y) * GWINCHES_PER_WORLD_MAP_UNIT);
@@ -1509,6 +1525,15 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
                 Badge(draw_list, at, radius, marker.dungeon ? ICON_FA_DUNGEON : ICON_FA_SIGN_OUT_ALT, marker.dungeon ? DUNGEON_COLOR : EXIT_COLOR, scale);
             }
             hover(at, GameData::MapName(marker.destination)->string());
+        }
+    }
+    if (GW::Vec2f way_out{}; exits && DungeonExits::Find(GW::Map::GetMapID(), way_out, way_out_leads_to)) {
+        const auto at = to_screen(way_out.x, way_out.y);
+        if (inside(at)) {
+            if (!MapIcons::Draw(draw_list, MapIcons::Icon::Exit, at, radius * 2.5f)) {
+                Badge(draw_list, at, radius, ICON_FA_SIGN_OUT_ALT, EXIT_COLOR, scale);
+            }
+            hover(at, GameData::MapName(way_out_leads_to)->string());
         }
     }
     if (chests_and_shrines) {

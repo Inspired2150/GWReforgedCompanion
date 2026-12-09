@@ -6,6 +6,7 @@
 #include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 
+#include "../core/DungeonExits.h"
 #include "../core/Log.h"
 #include "../core/MapGrid.h"
 #include "../core/Paths.h"
@@ -155,6 +156,7 @@ void FogOfWar::Shutdown()
 
 void FogOfWar::Update(float)
 {
+    DungeonExits::Update();
     if (!loaded_saved) {
         std::scoped_lock lock(mutex);
         Load();
