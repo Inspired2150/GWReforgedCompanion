@@ -947,18 +947,51 @@ void Navigation::Draw(IDirect3DDevice9*)
         if (detailed_ready) {
             std::vector<std::vector<ImVec2>> segments;
             std::vector<GW::Constants::MapID> segment_maps;
+            std::vector<GW::Constants::MapID> segment_via; // a zone skipped before this one, because it lies off the map (a way underground, say)
+            GW::Constants::MapID skipped = GW::Constants::MapID::None;
+            const auto margin_x = 0.3f * (view.screen_max.x - view.screen_min.x);
+            const auto margin_y = 0.3f * (view.screen_max.y - view.screen_min.y);
             size_t start = 0;
             for (size_t k = 0; k < detailed_world.breaks.size(); k++) {
                 const auto end = detailed_world.breaks[k];
                 if (end > start + 1) {
-                    auto& segment = segments.emplace_back();
-                    segment_maps.push_back(detailed_world.break_maps[k]);
+                    std::vector<ImVec2> segment;
                     segment.reserve(end - start);
+                    bool off_map = false;
                     for (size_t i = start; i < end; i++) {
-                        segment.push_back(view.ToScreen(detailed_world.points[i]));
+                        const auto point = view.ToScreen(detailed_world.points[i]);
+                        off_map = off_map || point.x < view.screen_min.x - margin_x || point.x > view.screen_max.x + margin_x || point.y < view.screen_min.y - margin_y || point.y > view.screen_max.y + margin_y;
+                        segment.push_back(point);
+                    }
+                    if (off_map) {
+                        if (skipped == GW::Constants::MapID::None) {
+                            skipped = detailed_world.break_maps[k];
+                        }
+                    }
+                    else {
+                        segments.push_back(std::move(segment));
+                        segment_maps.push_back(detailed_world.break_maps[k]);
+                        segment_via.push_back(skipped);
+                        skipped = GW::Constants::MapID::None;
                     }
                 }
                 start = end;
+            }
+            // corners cut a little, so that a route round a hill does not look like a ruler line
+            for (auto& segment : segments) {
+                for (int round = 0; round < 2 && segment.size() >= 3; round++) {
+                    std::vector<ImVec2> cut;
+                    cut.reserve(segment.size() * 2);
+                    cut.push_back(segment.front());
+                    for (size_t i = 0; i + 1 < segment.size(); i++) {
+                        const auto& a = segment[i];
+                        const auto& b = segment[i + 1];
+                        cut.push_back({a.x * 0.75f + b.x * 0.25f, a.y * 0.75f + b.y * 0.25f});
+                        cut.push_back({a.x * 0.25f + b.x * 0.75f, a.y * 0.25f + b.y * 0.75f});
+                    }
+                    cut.push_back(segment.back());
+                    segment = std::move(cut);
+                }
             }
             // a soft dark edge first so the line reads over any terrain, then the line itself
             for (const auto& segment : segments) {
@@ -1006,7 +1039,7 @@ void Navigation::Draw(IDirect3DDevice9*)
                 if (length < 8.f) {
                     continue;
                 }
-                if (length <= near_limit && inside(from) && inside(to)) {
+                if (segment_via[i + 1] == GW::Constants::MapID::None && length <= near_limit && inside(from) && inside(to)) {
                     const auto dots = static_cast<int>(length / 9.f);
                     for (int d = 0; d <= dots; d++) {
                         const auto t = static_cast<float>(d) / static_cast<float>(std::max(dots, 1));
@@ -1014,7 +1047,7 @@ void Navigation::Draw(IDirect3DDevice9*)
                     }
                     continue;
                 }
-                stub(from, to, segment_maps[i + 1], true);
+                stub(from, to, segment_via[i + 1] != GW::Constants::MapID::None ? segment_via[i + 1] : segment_maps[i + 1], true);
                 stub(to, from, segment_maps[i], false);
             }
         }
