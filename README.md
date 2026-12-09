@@ -26,24 +26,31 @@ It started from a copy of GWToolbox++'s code but is a separate project now (cred
 **Maps and getting around**
 - A minimap and a mission map overlay that show the ground you can actually walk on. The minimap can paint it with the
   zone's own ground textures, read from your Gw.dat.
-- Exits and dungeon entrances are marked, and pointing at one tells you where it leads. Shrines, chests, merchants,
-  collectors, storage, rune vendors and the like get their own icons, enemies show up as skulls, and fallen heroes
+- A soft fog of war over the ground you have not been near yet, so what is explored shows at a glance. It is kept
+  between visits, and starts fresh in dungeons, whose levels are laid out again each time.
+- Exits and dungeon entrances are marked, and pointing at one tells you where it leads. The way out of a dungeon is
+  learned from where you appear the first time you walk in. Shrines, chests, merchants, collectors, storage, rune
+  vendors, lost notes and dungeon maps and the like get their own icons, enemies show up as skulls, and fallen heroes
   are marked so you can find them.
 - Navigation: set a marker, or follow your active quest, and a line leads you there on the minimap, the mission map,
   the world map and on the ground in front of you. It goes through other zones when it has to, and to the boat if the
-  place is on another continent.
+  place is on another continent. It leads to a dungeon's entrance too (a guess from where the dungeon's icon is on the
+  world map, when the data does not know it), and when there is no way on foot from where you are, it names the
+  unlocked town to travel to by the map first.
 - Fast travel: hold a key to open a wheel of your cities and let go to travel there.
 - On the world map you can hover and right-click quest markers to make a quest active, and the top left corner shows
   how much of the world you have completed (missions, cities and outposts, vanquishes, elite skills, bonus
   objectives), taken from what the game reports.
 - A quest tracker that shows your active quest, the closest story quest with what is left on it, and the other quests
-  in the zone.
+  in the zone. Steps are listed in the order of the quest log, with finished ones struck through and greyed. A goal of
+  faction points shows how many you have against how many it asks for, and pointing at a step shows the quest's own
+  text and reward. It also warns you when the way to a quest leads through a mission you have not unlocked.
 
 **Inventory, bags and vault**
 - The Inventory (I) shows the character or hero you pick, with their gear, attributes and weapon details. You can put
   a rune, insignia, inscription or staff wrapping onto a character's or hero's gear from the window.
 - The Bags window (B) has a search box, a sort, your gold at the bottom, and your equipment pack as a section of its
-  own.
+  own. Double-click an identification or salvage kit, and then click the item to use it on.
 - The vault is one resizable window for all your storage panes. You can search it, drag items between it and your bags,
   deposit and withdraw gold, drag materials out, and sort everything by kind.
 - A right-click menu on any item: deposit or withdraw it and everything like it, open its wiki page, destroy it, or
