@@ -415,7 +415,7 @@ namespace {
             return; // asked again next frame
         }
         if (grid) {
-            MapGrid::FindRoute(*grid, {detailed_world.entry.x, detailed_world.entry.y}, {exit.x, exit.y}, local_route, -1, true);
+            MapGrid::FindRoute(*grid, {detailed_world.entry.x, detailed_world.entry.y}, {exit.x, exit.y}, local_route, -1, !grid->mesh);
         }
         Log::Log("world route: map %u route=%zu entry=%.0f,%.0f exit=%.0f,%.0f", static_cast<unsigned>(detailed_world.path[index]), local_route.size(), detailed_world.entry.x, detailed_world.entry.y, exit.x, exit.y);
         if (local_route.size() < 2) {
@@ -1077,7 +1077,8 @@ void Navigation::Draw(IDirect3DDevice9*)
                 world_route.push_back(view.ToScreen(world));
             }
         }
-        if (world_route.size() >= 2) {
+        // the route through the other zones already includes the walk on this one: drawing it twice gave two different lines
+        if (world_route.size() >= 2 && !detailed_ready) {
             draw_list->AddPolyline(world_route.data(), static_cast<int>(world_route.size()), IM_COL32(255, 235, 140, 235), ImDrawFlags_None, 2.f);
         }
 
