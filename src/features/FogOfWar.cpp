@@ -243,17 +243,11 @@ void FogOfWar::Overlay(ImDrawList* draw_list, const std::function<ImVec2(float, 
         mask.built_at = now;
         mask.built_strength = options.strength;
         std::vector<uint32_t> pixels(static_cast<size_t>(mask.width) * mask.height, 0u);
-        const auto unseen = [&mask](const int x, const int y) { return x >= 0 && y >= 0 && x < mask.width && y < mask.height && !mask.seen[static_cast<size_t>(y) * mask.width + x] ? 1.f : 0.f; };
+        // beyond the edge of the map counts as unexplored, so that the shade does not fade away there
+        const auto unseen = [&mask](const int x, const int y) { return x < 0 || y < 0 || x >= mask.width || y >= mask.height || !mask.seen[static_cast<size_t>(y) * mask.width + x] ? 1.f : 0.f; };
         for (int y = 0; y < mask.height; y++) {
             for (int x = 0; x < mask.width; x++) {
-                // only ground you can walk on is shaded, and the edge of what is explored is softened
-                const auto world_x = mask.min_x + (static_cast<float>(x) + 0.5f) * mask.cell;
-                const auto world_y = mask.min_y + (static_cast<float>(y) + 0.5f) * mask.cell;
-                const auto grid_x = static_cast<int>(std::floor((world_x - grid->min_x) / grid->cell));
-                const auto grid_y = static_cast<int>(std::floor((world_y - grid->min_y) / grid->cell));
-                if (!grid->Walkable(grid_x, grid_y)) {
-                    continue;
-                }
+                // everything that is not explored is shaded, walls and rock too, and the edge of what is explored is softened
                 float sum = 0.f;
                 for (int dy = -1; dy <= 1; dy++) {
                     for (int dx = -1; dx <= 1; dx++) {
@@ -274,6 +268,17 @@ void FogOfWar::Overlay(ImDrawList* draw_list, const std::function<ImVec2(float, 
     const auto high_x = mask.min_x + static_cast<float>(mask.width) * mask.cell;
     const auto high_y = mask.min_y + static_cast<float>(mask.height) * mask.cell;
     draw_list->AddImageQuad(*mask.texture, to_screen(low_x, low_y), to_screen(high_x, low_y), to_screen(high_x, high_y), to_screen(low_x, high_y), {0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f});
+    // and all round the map, where nothing has been explored, the same shade, drawn in the map's own directions so that it follows the turning of the minimap
+    constexpr float kFar = 90000.f;
+    const auto shade = IM_COL32(6, 10, 16, static_cast<int>(std::clamp(options.strength, 0.f, 1.f) * 255.f));
+    const auto strip = [&](const float x0, const float y0, const float x1, const float y1) {
+        const ImVec2 corners[4] = {to_screen(x0, y0), to_screen(x1, y0), to_screen(x1, y1), to_screen(x0, y1)};
+        draw_list->AddConvexPolyFilled(corners, 4, shade);
+    };
+    strip(low_x - kFar, low_y - kFar, high_x + kFar, low_y);
+    strip(low_x - kFar, high_y, high_x + kFar, high_y + kFar);
+    strip(low_x - kFar, low_y, low_x, high_y);
+    strip(high_x, low_y, high_x + kFar, high_y);
 }
 
 void FogOfWar::DrawPage()
