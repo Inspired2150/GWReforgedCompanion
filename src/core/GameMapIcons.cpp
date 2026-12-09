@@ -116,6 +116,10 @@ void GameMapIcons::Draw(ImDrawList* draw_list, const ToScreen& to_screen, const 
         if (at.x < min.x || at.x > max.x || at.y < min.y || at.y > max.y) {
             continue;
         }
+        // the game's locked door ("Dungeon Gate") is not drawn: the dungeon's lock, from our own data, is what marks it
+        if (icon.model_id == 191464) {
+            continue;
+        }
         auto ours = MapIcons::Icon::Npc;
         if (Ours(icon.model_id, ours)) {
             static std::set<uint64_t> told;
@@ -202,5 +206,5 @@ bool GameMapIcons::Near(const float x, const float y, const float distance)
     if (!world) {
         return false;
     }
-    return std::ranges::any_of(world->mission_map_icons, [=](const GW::MissionMapIcon& icon) { return std::hypot(icon.X - x, icon.Y - y) < distance; });
+    return std::ranges::any_of(world->mission_map_icons, [=](const GW::MissionMapIcon& icon) { return icon.model_id != 191464 && std::hypot(icon.X - x, icon.Y - y) < distance; });
 }
