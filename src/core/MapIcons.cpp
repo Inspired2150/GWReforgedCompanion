@@ -15,13 +15,13 @@ namespace {
 bool MapIcons::IsDungeonChest(const std::string& name)
 {
     // the chests that appear when a dungeon's last boss is beaten, by the names the Guild Wars Wiki gives them
-    static const std::set<std::string> names = {
+    static const std::set<std::string> chests = {
         "chest of kathandrax", "hidesplitter's chest", "murakai's chest", "prismatic chest", "havok's chest", "chest of burrows", "frostmaw's chest",
         "dragrimmar chest", "destroyer chest", "zoldark's chest", "eldritch chest", "fendi's chest", "oola's chest", "arachni's spoils",
         "chest of the slaver", "hierophant's chest", "mountain heart chest", "shiverpeak chest", "bogroot chest", "bogroot's chest", "chest of wintersday"};
     std::string lower = name;
     std::ranges::transform(lower, lower.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return names.contains(lower);
+    return chests.contains(lower);
 }
 
 bool MapIcons::Draw(ImDrawList* draw_list, const Icon icon, const ImVec2& centre, const float size, const ImU32 tint)
