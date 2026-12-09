@@ -455,7 +455,7 @@ namespace {
     {
         markers.clear();
         markers_from_connections = WorldMap::Connections().size();
-        const auto add = [map_id](const GW::Vec2f& world, const GW::Constants::MapID destination, const bool dungeon, const bool via_npc) {
+        const auto add = [map_id](const GW::Vec2f& world, const GW::Constants::MapID destination, const bool dungeon, const bool via_npc, const bool guessed) {
             if (destination == map_id || destination == GW::Constants::MapID::None) {
                 return;
             }
@@ -465,7 +465,7 @@ namespace {
             if (known) {
                 return;
             }
-            markers.push_back({world, destination, dungeon, via_npc, false});
+            markers.push_back({world, destination, dungeon, via_npc, guessed});
         };
         // the connections as the world map has them: with the entrances that are filed under a town moved to the area (Arbor Bay's way into the
         // Shards of Orr is filed under Vlox's Falls). Those to a dungeon are kept even where the data says not to draw them: that flag is
@@ -473,14 +473,14 @@ namespace {
         for (const auto& connection : WorldMap::Connections()) {
             const bool to_dungeon = IsDungeon(connection.to);
             const bool from_dungeon = IsDungeon(connection.from);
-            if (connection.no_draw && !to_dungeon && !from_dungeon) {
+            if ((connection.no_draw && !to_dungeon && !from_dungeon) || connection.no_position) {
                 continue;
             }
             if (connection.from == map_id && connection.to != GW::Constants::MapID::None) {
-                add(connection.from_world, connection.to, IsDungeonEntrance(map_id, connection.to), connection.from_type == 2);
+                add(connection.from_world, connection.to, IsDungeonEntrance(map_id, connection.to), connection.from_type == 2, connection.approximate);
             }
-            if (!connection.one_way && connection.to == map_id && connection.from != GW::Constants::MapID::None) {
-                add(connection.to_world, connection.from, IsDungeonEntrance(map_id, connection.from), connection.to_type == 2);
+            if (!connection.one_way && connection.to == map_id && connection.from != GW::Constants::MapID::None && !connection.approximate) {
+                add(connection.to_world, connection.from, IsDungeonEntrance(map_id, connection.from), connection.to_type == 2, false);
             }
         }
         // The data knows few dungeons. Every dungeon has an icon on the world map, which stands where its entrance is, so a dungeon whose icon

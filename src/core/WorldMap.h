@@ -18,6 +18,8 @@ namespace WorldMap {
         int to_type = 0;
         bool one_way = false;
         bool no_draw = false;
+        bool approximate = false;  // made up from where the dungeon's icon is on the world map, not from the data
+        bool no_position = false;  // joins two maps, but where it is on them is not known (the stairs between dungeon levels)
     };
 
     // Loads the portal connections. Call once after Paths are ready.

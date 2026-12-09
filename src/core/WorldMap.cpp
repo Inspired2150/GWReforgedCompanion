@@ -202,6 +202,106 @@ namespace {
     }
 } // namespace
 
+namespace {
+    // The levels of each dungeon, by map: the data knows the way into few of them, and none of the stairs between levels
+    constexpr uint32_t kDungeons[][5] = {
+        {655, 656, 657, 0, 0}, // A_Gate_Too_Far
+        {584, 585, 0, 0, 0}, // Arachnis_Haunt
+        {625, 626, 627, 0, 0}, // Battledepths
+        {612, 613, 614, 0, 0}, // Bloodstone_Caves
+        {615, 616, 0, 0, 0}, // Bogroot_Growths
+        {570, 571, 676, 0, 0}, // Catacombs_of_Kathandrax
+        {560, 567, 568, 0, 0}, // Cathedral_of_Flames
+        {635, 636, 637, 0, 0}, // Darkrime_Delves
+        {670, 671, 672, 0, 0}, // Destructions_Depths
+        {661, 662, 663, 0, 0}, // Finding_the_Bloodstone
+        {630, 631, 632, 633, 634}, // Frostmaws_Burrows
+        {607, 608, 609, 0, 0}, // Heart_of_the_Shiverpeaks
+        {578, 579, 580, 0, 0}, // Oolas_Lab
+        {617, 618, 619, 0, 0}, // Ravens_Point
+        {573, 574, 575, 0, 0}, // Rragars_Menagerie
+        {628, 629, 0, 0, 0}, // Sepulchre_of_Dragrimmar
+        {581, 582, 583, 0, 0}, // Shards_of_Orr
+        {577, 620, 621, 622, 623}, // Slavers_Exile
+        {658, 659, 660, 0, 0}, // The_Elusive_Golemancer
+        {604, 605, 606, 0, 0}, // Vloxen_Excavations
+        {666, 667, 668, 0, 0}, // Warband_of_Brothers
+    };
+
+    void Connect(const GW::Constants::MapID from, const GW::Constants::MapID to, const GW::Vec2f& from_game, const GW::Vec2f& world, const bool approximate, const bool no_position)
+    {
+        WorldMap::Connection connection;
+        connection.from = from;
+        connection.to = to;
+        connection.from_game = from_game;
+        connection.from_world = world;
+        connection.to_world = world;
+        connection.approximate = approximate;
+        connection.no_position = no_position;
+        connections.push_back(connection);
+        adjacency[static_cast<uint32_t>(from)].push_back({static_cast<uint32_t>(to), 0.1f});
+        adjacency[static_cast<uint32_t>(to)].push_back({static_cast<uint32_t>(from), 0.1f});
+    }
+
+    // A quest can lead to the third level of a dungeon, and the data has no road to it. Each level is joined to the next, and a dungeon with no
+    // known way in is joined to the map its icon stands in on the world map, at the icon: a guess at where the entrance is, which the
+    // route leads to all the same.
+    void AddDungeons()
+    {
+        const auto has_link = [](const uint32_t a, const uint32_t b) {
+            return std::ranges::any_of(connections, [a, b](const WorldMap::Connection& connection) {
+                return (static_cast<uint32_t>(connection.from) == a && static_cast<uint32_t>(connection.to) == b) || (static_cast<uint32_t>(connection.from) == b && static_cast<uint32_t>(connection.to) == a);
+            });
+        };
+        for (const auto& levels : kDungeons) {
+            for (size_t i = 0; i + 1 < std::size(levels); i++) {
+                if (levels[i] && levels[i + 1] && !has_link(levels[i], levels[i + 1])) {
+                    Connect(static_cast<GW::Constants::MapID>(levels[i]), static_cast<GW::Constants::MapID>(levels[i + 1]), {}, {}, true, true);
+                }
+            }
+            const auto first = static_cast<GW::Constants::MapID>(levels[0]);
+            const auto info = GW::Map::GetMapInfo(first);
+            if (!info || info->type != GW::RegionType::Dungeon) {
+                continue;
+            }
+            const bool known = std::ranges::any_of(connections, [first](const WorldMap::Connection& connection) {
+                const auto other = connection.from == first ? connection.to : connection.to == first ? connection.from : GW::Constants::MapID::None;
+                const auto other_info = other != GW::Constants::MapID::None ? GW::Map::GetMapInfo(other) : nullptr;
+                return other_info && other_info->type != GW::RegionType::Dungeon;
+            });
+            GW::Vec2f world{};
+            if (known || !WorldMap::MarkerPosition(first, world)) {
+                continue;
+            }
+            // the smallest map, with roads of its own, whose rectangle on the world map holds the icon
+            GW::Constants::MapID best = GW::Constants::MapID::None;
+            float best_area = FLT_MAX;
+            for (uint32_t id = 1; id < static_cast<uint32_t>(GW::Constants::MapID::Count); id++) {
+                const auto map = static_cast<GW::Constants::MapID>(id);
+                const auto other = GW::Map::GetMapInfo(map);
+                ImVec2 low{}, high{};
+                if (!other || other->type == GW::RegionType::Dungeon || other->continent != info->continent || !adjacency.contains(id) || !WorldMap::Bounds(map, low, high)) {
+                    continue;
+                }
+                if (world.x < low.x || world.x > high.x || world.y < low.y || world.y > high.y) {
+                    continue;
+                }
+                const auto area = (high.x - low.x) * (high.y - low.y);
+                if (area < best_area) {
+                    best_area = area;
+                    best = map;
+                }
+            }
+            GW::Vec2f game{};
+            if (best == GW::Constants::MapID::None || !WorldMap::WorldToGame(best, world, game)) {
+                continue;
+            }
+            Log::Log("world map: dungeon %u has no known way in: its entrance is taken to be in map %u at %.0f,%.0f", levels[0], static_cast<unsigned>(best), game.x, game.y);
+            Connect(best, first, game, world, true, false);
+        }
+    }
+} // namespace
+
 // Builds the connections once the game's map information can be read (it cannot yet when the companion starts)
 void WorldMap::Build()
 {
@@ -272,6 +372,7 @@ void WorldMap::Build()
         }
         connections.push_back(connection);
     }
+    AddDungeons();
     Log::Log("world map: %zu connections across %zu maps", connections.size(), anchors.size());
 }
 
@@ -568,6 +669,9 @@ bool WorldMap::PortalPositions(const GW::Constants::MapID from, const GW::Consta
     Build();
     positions.clear();
     for (const auto& connection : connections) {
+        if (connection.no_position) {
+            continue;
+        }
         if (connection.from == from && connection.to == to) {
             positions.push_back(connection.from_game);
         }

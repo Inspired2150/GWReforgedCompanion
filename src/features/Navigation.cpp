@@ -312,6 +312,9 @@ namespace {
     bool ConnectionPair(const GW::Constants::MapID from, const GW::Constants::MapID to, GW::Vec2f& exit, GW::Vec2f& entry)
     {
         for (const auto& connection : WorldMap::Connections()) {
+            if (connection.no_position) {
+                continue;
+            }
             if (connection.from == from && connection.to == to) {
                 exit = connection.from_game;
                 entry = connection.to_game;
@@ -486,6 +489,9 @@ namespace {
     bool PortalLine(const GW::Constants::MapID from, const GW::Constants::MapID to, GW::Vec2f& a, GW::Vec2f& b)
     {
         for (const auto& connection : WorldMap::Connections()) {
+            if (connection.no_position) {
+                continue;
+            }
             GW::Vec2f first, second;
             if (connection.from == from && connection.to == to) {
                 first = connection.from_world;
