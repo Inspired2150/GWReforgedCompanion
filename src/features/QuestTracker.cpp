@@ -874,6 +874,21 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                     where += std::format(" ({})", ContinentName(info->continent));
                 }
             }
+            // no way on foot from here: say which unlocked town to travel to by the map first (looked for now and then, not every frame)
+            std::string hub;
+            if (!where.empty()) {
+                static GW::Constants::MapID hub_from{}, hub_to{}, hub_map{};
+                static ULONGLONG hub_at = 0;
+                if (hub_from != map_id || hub_to != active_quest_map || GetTickCount64() - hub_at > 5000) {
+                    hub_from = map_id;
+                    hub_to = active_quest_map;
+                    hub_at = GetTickCount64();
+                    hub_map = WorldMap::FindMapPath(map_id, active_quest_map).empty() ? WorldMap::TravelHub(map_id, active_quest_map) : GW::Constants::MapID::None;
+                }
+                if (hub_map != GW::Constants::MapID::None && hub_from == map_id && hub_to == active_quest_map) {
+                    hub = GameData::MapName(hub_map)->string();
+                }
+            }
 
             if (!options.collapsed) {
                 // what is to be done, in italics like a story step, and what is done, struck through, in the order the quest log has them
@@ -888,6 +903,9 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                 y += 2.f;
                 if (!where.empty()) {
                     y += paint.Text(font, SMALL, TEXT_LEFT, y, SOFT_COLOR, "Travel to " + where + ".", right - TEXT_LEFT) + 3.f;
+                }
+                if (!hub.empty()) {
+                    y += paint.Text(italic, SMALL, TEXT_LEFT, y, EVENT_COLOR, "There is no way on foot from here. Travel to " + hub + " by the map first.", right - TEXT_LEFT) + 3.f;
                 }
                 // the way there goes through a mission outpost that is not yours yet: say so, rather than let the door refuse
                 if (const auto locked = active_quest_map != static_cast<GW::Constants::MapID>(0) ? WorldMap::LockedOnTheWay(map_id, active_quest_map) : GW::Constants::MapID::None; locked != GW::Constants::MapID::None) {

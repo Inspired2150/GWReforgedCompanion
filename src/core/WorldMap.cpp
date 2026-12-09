@@ -366,9 +366,13 @@ void WorldMap::Build()
             anchors[entry.to_map] = {connection.to_world.x - connection.to_game.x / GWINCHES_PER_WORLD_MAP_UNIT, connection.to_world.y + connection.to_game.y / GWINCHES_PER_WORLD_MAP_UNIT};
         }
         const auto distance = std::hypot(connection.to_world.x - connection.from_world.x, connection.to_world.y - connection.from_world.y);
-        adjacency[entry.from_map].push_back({entry.to_map, distance});
-        if (!connection.one_way) {
-            adjacency[entry.to_map].push_back({entry.from_map, distance});
+        // a jump the data keeps off the world map and that goes one way only (Beneath Lion's Arch to the Eye of the North, say) is a part
+        // of the story, not a road: no route is planned over it
+        if (!(connection.one_way && connection.no_draw)) {
+            adjacency[entry.from_map].push_back({entry.to_map, distance});
+            if (!connection.one_way) {
+                adjacency[entry.to_map].push_back({entry.from_map, distance});
+            }
         }
         connections.push_back(connection);
     }
@@ -546,6 +550,25 @@ GW::Constants::MapID WorldMap::LockedOnTheWay(const GW::Constants::MapID from, c
         }
     }
     return answer.locked;
+}
+
+GW::Constants::MapID WorldMap::TravelHub(const GW::Constants::MapID from, const GW::Constants::MapID to)
+{
+    Build();
+    auto best = GW::Constants::MapID::None;
+    size_t best_length = SIZE_MAX;
+    for (uint32_t id = 1; id < static_cast<uint32_t>(GW::Constants::MapID::Count); id++) {
+        const auto town = static_cast<GW::Constants::MapID>(id);
+        if (town == from || !adjacency.contains(id) || !IsPoint(town) || !GW::Map::GetIsMapUnlocked(town)) {
+            continue;
+        }
+        const auto path = FindMapPath(town, to);
+        if (path.size() >= 2 && path.size() < best_length) {
+            best_length = path.size();
+            best = town;
+        }
+    }
+    return best;
 }
 
 bool WorldMap::IsPoint(const GW::Constants::MapID map_id)

@@ -64,6 +64,10 @@ namespace WorldMap {
     // its door will not open; None when the way is open, or not known.
     GW::Constants::MapID LockedOnTheWay(GW::Constants::MapID from, GW::Constants::MapID to);
 
+    // When there is no way on foot from `from` to `to`: the unlocked town or outpost, which can be travelled to by the map, from which the
+    // way on foot to `to` is shortest. None if there is no such town.
+    GW::Constants::MapID TravelHub(GW::Constants::MapID from, GW::Constants::MapID to);
+
     // The maps to travel through, starting with `from` and ending with `to`.
     std::vector<GW::Constants::MapID> FindMapPath(GW::Constants::MapID from, GW::Constants::MapID to);
     // Game positions of the entrances on `from` that lead to `to`.
