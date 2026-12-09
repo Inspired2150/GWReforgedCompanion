@@ -34,6 +34,10 @@ public:
     void Draw(IDirect3DDevice9*) override;
     void Shutdown() override;
 
+    // Whether this foe has been seen using an elite skill. Only bosses carry one, so a foe that does is a boss even when the game has not marked it
+    // as one (the target of a bounty, say).
+    static bool UsedAnElite(uint32_t agent_id);
+
 private:
     void DrawPage();
 };

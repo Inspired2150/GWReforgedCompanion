@@ -388,6 +388,12 @@ void TargetFrame::Shutdown()
     SkillTooltip::Shutdown();
 }
 
+bool TargetFrame::UsedAnElite(const uint32_t agent_id)
+{
+    std::scoped_lock lock(mutex);
+    return seen_elites.contains(agent_id);
+}
+
 void TargetFrame::Update(float)
 {
     static GW::Constants::MapID map{};
@@ -450,7 +456,7 @@ void TargetFrame::Draw(IDirect3DDevice9*)
     const auto rows = (static_cast<int>(effects.size()) + per_row - 1) / per_row;
     const auto name_text = target_name ? target_name->string() : std::string();
     const auto elite = EliteOf(target, name_text);
-    const bool boss = options.show_boss_art && target->GetHasBossGlow();
+    const bool boss = options.show_boss_art && (target->GetHasBossGlow() || (target->allegiance == GW::Constants::Allegiance::Enemy && UsedAnElite(target->agent_id)));
     const bool elite_line = options.show_elite_skill && elite != GW::Constants::SkillID::No_Skill;
     const auto effects_top = (elite_line ? 54.f : 36.f) * scale;
     const auto height = effects_top + static_cast<float>(rows) * (icon_height + gap);

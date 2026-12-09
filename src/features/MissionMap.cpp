@@ -41,6 +41,7 @@
 #include "Minimap.h"
 #include "../core/DungeonExits.h"
 #include "FogOfWar.h"
+#include "TargetFrame.h"
 #include "MissionMap.h"
 #include "Navigation.h"
 #include "WorldMapConstants.h"
@@ -1376,7 +1377,7 @@ namespace {
             if (!view.Contains(pos)) {
                 continue;
             }
-            if (living->GetHasBossGlow()) {
+            if (living->GetHasBossGlow() || TargetFrame::UsedAnElite(living->agent_id)) {
                 bosses.push_back(pos);
                 continue;
             }
