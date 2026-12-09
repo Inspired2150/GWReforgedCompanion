@@ -50,6 +50,7 @@ namespace {
     std::atomic<int> bank_rect[4] = {0, 0, 0, 0}; // where the vault window is on the screen, for the game thread
     std::atomic<ULONGLONG> upgrade_busy_until = 0; // the game is asking about an upgrade: leave its windows alone
     std::atomic<uint32_t> upgrade_pending = 0; // an upgrade the player has picked up, waiting to be given to a piece
+    std::atomic<uint32_t> upgrade_mode = 0xB;  // what the held thing is to the game's mouse messages: 0xB an upgrade, 0xC a dye
     std::atomic<uint32_t> kit_pending = 0;     // a kit the player has picked up, waiting for the item to use it on
     std::atomic<int> window_rect[4] = {0, 0, 0, 0}; // where the window is on the screen, for the game thread
     int selected_bag = 0;
@@ -492,6 +493,7 @@ namespace {
                 case ItemType::Rune_Mod:
                     if (options.try_upgrades) {
                         // the game asks for the piece to upgrade: it is picked here, among the slots of this window
+                        upgrade_mode.store(0xB);
                         upgrade_pending.store(item->item_id);
                     }
                     else {
@@ -508,7 +510,14 @@ namespace {
                     }
                     break;
                 case ItemType::Dye:
-                    Toast("Use dyes from the game's own bags (B).");
+                    if (options.try_upgrades) {
+                        // the same way: the piece of armour to dye is picked here, and the game shows its own preview to apply or cancel
+                        upgrade_mode.store(0xC);
+                        upgrade_pending.store(item->item_id);
+                    }
+                    else {
+                        Toast("Use dyes from the game's own bags (B).");
+                    }
                     break;
                 default:
                     break;
@@ -598,9 +607,9 @@ namespace {
     // The game's own way of giving an upgrade to a piece, as it was seen in its log: it is told the upgrade is used, which holds it
     // on the cursor, and the slot of the piece is then told the mouse went up over it with that upgrade held. The game then asks
     // "Your <upgrade> will be applied to <piece>. Would you like to perform this upgrade?" in its own window, where the answer is given.
-    void GiveUpgradeTo(const uint32_t upgrade_id, const uint32_t slot_hash)
+    void GiveUpgradeTo(const uint32_t upgrade_id, const uint32_t slot_hash, const uint32_t mode = 0xB)
     {
-        GW::GameThread::Enqueue([upgrade_id, slot_hash] {
+        GW::GameThread::Enqueue([upgrade_id, slot_hash, mode] {
             if (!GW::Items::GetItemById(upgrade_id)) {
                 return;
             }
@@ -608,8 +617,8 @@ namespace {
             upgrade_busy_until.store(GetTickCount64() + 8000);
             GW::UI::SendUIMessage(GW::UI::UIMessage::kSendUseItem, reinterpret_cast<void*>(static_cast<uintptr_t>(upgrade_id)));
             Log::Log("inventory window: the game has been told the upgrade is used");
-            Later(250, [upgrade_id, slot_hash] {
-                GW::GameThread::Enqueue([upgrade_id, slot_hash] {
+            Later(250, [upgrade_id, slot_hash, mode] {
+                GW::GameThread::Enqueue([upgrade_id, slot_hash, mode] {
                     Log::Log("inventory window: finding the slot");
                     const auto window = FindByHash(WINDOW_HASH);
                     const auto slot = window ? FindByHash(slot_hash, window) : nullptr;
@@ -637,7 +646,7 @@ namespace {
                     uint32_t packet[8] = {};
                     std::memcpy(&packet[0], &x, 4);
                     std::memcpy(&packet[1], &y, 4);
-                    packet[2] = 0xB;
+                    packet[2] = mode;
                     packet[3] = upgrade_id;
                     packet[4] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(record));
                     std::memcpy(&packet[7], &x, 4);
@@ -2344,8 +2353,8 @@ namespace {
                             if (bank_open.load()) {
                                 MoveToVault(item->item_id);
                             }
-                            else if (item->type == GW::Constants::ItemType::Rune_Mod && !window_open.load()) {
-                                Toast("Open the inventory window (I) first, then double-click the upgrade.");
+                            else if ((item->type == GW::Constants::ItemType::Rune_Mod || item->type == GW::Constants::ItemType::Dye) && !window_open.load()) {
+                                Toast("Open the inventory window (I) first, then double-click it.");
                             }
                             else {
                                 UseOrEquip(item->item_id, agent_for_equip);
@@ -2919,7 +2928,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9*)
         const auto worn = FirstOfType(equipped, armour[i].type);
         const auto piece = Slot(draw_list, view, 4.f, 8.f + static_cast<float>(i) * 64.f, 46.f, worn, waiting_upgrade && worn, armour[i].label, Spot{Spot::Equipment, i, 0}, nullptr, armour[i].ghost);
         if (waiting_upgrade && worn && piece.clicked) {
-            GiveUpgradeTo(waiting_upgrade, ARMOUR_SLOT_HASH[i]);
+            GiveUpgradeTo(waiting_upgrade, ARMOUR_SLOT_HASH[i], upgrade_mode.load());
             upgrade_pending.store(0);
         }
     }
@@ -2957,7 +2966,10 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9*)
         const bool offhand_unused = held && offhand_item && IsTwoHanded(held);
         const auto offhand = Slot(draw_list, view, off_x, off_y, 46.f, offhand_item, active || (waiting_upgrade && offhand_item), offhand_labels[set], Spot{Spot::WeaponSet, set, 1}, offhand_unused ? "Not in use: a two-handed weapon takes both hands." : nullptr, "ghost_shield.png");
         // the game's own window shows the weapons in hand, so those are the ones an upgrade can be given to from here
-        if (waiting_upgrade && ((weapon.clicked && set_weapon(set)) || (offhand.clicked && offhand_item))) {
+        if (waiting_upgrade && upgrade_mode.load() == 0xC && ((weapon.clicked && set_weapon(set)) || (offhand.clicked && offhand_item))) {
+            Toast("Dyes go on armour.");
+        }
+        else if (waiting_upgrade && ((weapon.clicked && set_weapon(set)) || (offhand.clicked && offhand_item))) {
             if (is_hero || active) {
                 GiveUpgradeTo(waiting_upgrade, weapon.clicked ? WEAPON_SLOT_HASH : OFFHAND_SLOT_HASH);
                 upgrade_pending.store(0);
@@ -2996,7 +3008,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9*)
         else {
             const auto size = 14.f * u * Fonts::HudScale();
             const auto& upgrade_name = Decoded(upgrade->complete_name_enc);
-            const std::string text = "Click the piece to give " + (upgrade_name.empty() ? std::string("the upgrade") : upgrade_name) + " to";
+            const std::string text = upgrade_mode.load() == 0xC ? "Click the piece of armour to dye with " + (upgrade_name.empty() ? std::string("the dye") : upgrade_name) : "Click the piece to give " + (upgrade_name.empty() ? std::string("the upgrade") : upgrade_name) + " to";
             const auto text_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str()).x;
             const auto cancel_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, "Cancel").x + 16.f * u;
             const auto pad = 10.f * u;

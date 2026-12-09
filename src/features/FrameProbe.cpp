@@ -129,6 +129,7 @@ namespace {
     // ---- /probe watch: frames and messages are written to the log as they happen ----
     GW::HookEntry watch_entry;
     bool watching = false;
+    bool watch_registered = false; // the callbacks stay in place once made: taking them out while the game is dispatching to them crashed it
     ULONGLONG last_scan = 0;
     std::map<uint32_t, uint32_t> watched; // frame id -> hash, of the frames that were on screen at the last scan
     std::unordered_map<uint32_t, int> message_counts;
@@ -146,6 +147,9 @@ namespace {
     // Messages that come over and over (every frame, every mouse move) are written only the first few times, so that what you do stands out
     void OnWatchedMessage(GW::HookStatus*, const GW::UI::UIMessage message, void* wparam, void* lparam)
     {
+        if (!watching) {
+            return;
+        }
         const auto id = static_cast<uint32_t>(message);
         if (++message_counts[id] > 6) {
             return;
@@ -169,7 +173,7 @@ namespace {
     // The messages the game's frames get from the mouse: which frame, and what it is told
     void OnWatchedFrameMessage(GW::HookStatus*, const GW::UI::Frame* frame, const GW::UI::UIMessage message, void* wparam, void* lparam)
     {
-        if (!frame || frame_message_lines > 300) {
+        if (!watching || !frame || frame_message_lines > 300) {
             return;
         }
         const auto id = static_cast<uint32_t>(message);
@@ -198,9 +202,6 @@ namespace {
     void StartWatch()
     {
         frame_message_lines = 0;
-        for (const auto message : {GW::UI::UIMessage::kMouseClick, GW::UI::UIMessage::kMouseCoordsClick, GW::UI::UIMessage::kMouseUp, GW::UI::UIMessage::kMouseClick2, GW::UI::UIMessage::kMouseAction}) {
-            GW::UI::RegisterFrameUIMessageCallback(&watch_entry, message, OnWatchedFrameMessage, 0x8000);
-        }
         watched.clear();
         message_counts.clear();
         for (uint32_t id = 1; id < 4096; id++) {
@@ -209,21 +210,25 @@ namespace {
                 watched[id] = frame->relation.frame_hash_id;
             }
         }
-        for (uint32_t id = 0x10000000; id < 0x100001C0; id++) {
-            GW::UI::RegisterUIMessageCallback(&watch_entry, static_cast<GW::UI::UIMessage>(id), OnWatchedMessage, 0x8000);
+        if (!watch_registered) {
+            for (const auto message : {GW::UI::UIMessage::kMouseClick, GW::UI::UIMessage::kMouseCoordsClick, GW::UI::UIMessage::kMouseUp, GW::UI::UIMessage::kMouseClick2, GW::UI::UIMessage::kMouseAction}) {
+                GW::UI::RegisterFrameUIMessageCallback(&watch_entry, message, OnWatchedFrameMessage, 0x8000);
+            }
+            for (uint32_t id = 0x10000000; id < 0x100001C0; id++) {
+                GW::UI::RegisterUIMessageCallback(&watch_entry, static_cast<GW::UI::UIMessage>(id), OnWatchedMessage, 0x8000);
+            }
+            for (uint32_t id = 0x30000000; id < 0x30000030; id++) {
+                GW::UI::RegisterUIMessageCallback(&watch_entry, static_cast<GW::UI::UIMessage>(id), OnWatchedMessage, 0x8000);
+            }
+            GW::UI::RegisterUIMessageCallback(&watch_entry, GW::UI::UIMessage::kMouseClick2, OnWatchedMessage, 0x8000);
+            watch_registered = true;
         }
-        for (uint32_t id = 0x30000000; id < 0x30000030; id++) {
-            GW::UI::RegisterUIMessageCallback(&watch_entry, static_cast<GW::UI::UIMessage>(id), OnWatchedMessage, 0x8000);
-        }
-        GW::UI::RegisterUIMessageCallback(&watch_entry, GW::UI::UIMessage::kMouseClick2, OnWatchedMessage, 0x8000);
         watching = true;
         Log::Log("probe: watching %zu frames on screen; every new frame and every rare message is written from now on (/probe watch again to stop)", watched.size());
     }
 
     void StopWatch()
     {
-        GW::UI::RemoveUIMessageCallback(&watch_entry);
-        GW::UI::RemoveFrameUIMessageCallback(&watch_entry);
         watching = false;
         Log::Log("probe: stopped watching");
     }
@@ -521,8 +526,11 @@ void FrameProbe::Draw(IDirect3DDevice9*)
 
 void FrameProbe::Shutdown()
 {
-    if (watching) {
-        StopWatch();
+    watching = false;
+    if (watch_registered) {
+        GW::UI::RemoveUIMessageCallback(&watch_entry);
+        GW::UI::RemoveFrameUIMessageCallback(&watch_entry);
+        watch_registered = false;
     }
     GW::Chat::DeleteCommand(&command_entry);
 }
