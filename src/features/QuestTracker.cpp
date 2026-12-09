@@ -344,8 +344,36 @@ namespace {
             if (!hovered) {
                 return false;
             }
-            ImGui::SetTooltip("%s", tooltip);
+            if (tooltip && *tooltip) {
+                ImGui::SetTooltip("%s", tooltip);
+            }
             return ImGui::IsMouseReleased(ImGuiMouseButton_Left) && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 25.f;
+        }
+
+        // A line through each line of a text drawn at x, y with this wrap: a finished step
+        void Strike(ImFont* font, const float size, const float x, const float y, const ImU32 color, const std::string& text, const float wrap) const
+        {
+            const char* line = text.c_str();
+            const char* end = line + text.size();
+            float line_y = y;
+            while (line < end) {
+                const char* stop = wrap > 0.f ? font->CalcWordWrapPosition(size * scale, line, end, wrap * scale) : end;
+                if (stop <= line) {
+                    stop = end;
+                }
+                const char* shown_end = stop;
+                while (shown_end > line && (shown_end[-1] == ' ' || shown_end[-1] == '\n')) {
+                    shown_end--;
+                }
+                const auto width = font->CalcTextSizeA(size * scale, FLT_MAX, 0.f, line, shown_end).x / scale;
+                const auto from = At(x, line_y + size * 0.56f);
+                draw_list->AddLine(from, {from.x + width * scale, from.y}, color, std::max(1.f, std::floor(scale)));
+                line_y += size * 1.0f;
+                line = stop;
+                while (line < end && (*line == ' ' || *line == '\n')) {
+                    line++;
+                }
+            }
         }
 
         // Cuts a name short with dots when it does not fit on its line
@@ -363,11 +391,189 @@ namespace {
         }
     };
 
+    std::string Lower(std::string text)
+    {
+        std::ranges::transform(text, text.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return text;
+    }
+
+    std::string WithCommas(uint32_t value)
+    {
+        auto digits = std::to_string(value);
+        for (int at = static_cast<int>(digits.size()) - 3; at > 0; at -= 3) {
+            digits.insert(static_cast<size_t>(at), ",");
+        }
+        return digits;
+    }
+
+    // "Accumulate 10,000 unspent Luxon faction points": which faction, how many are asked for, and how many there are
+    struct FactionGoal {
+        const char* name = "";
+        uint32_t have = 0;
+        uint32_t need = 0;
+        ImU32 color = 0;
+    };
+
+    bool FactionGoalOf(const std::string& text, FactionGoal& goal)
+    {
+        const auto lower = Lower(text);
+        if (lower.find("faction") == std::string::npos) {
+            return false;
+        }
+        const auto world = GW::GetWorldContext();
+        if (!world) {
+            return false;
+        }
+        const bool unspent = lower.find("unspent") != std::string::npos;
+        const bool total = !unspent && (lower.find("earn") != std::string::npos || lower.find("total") != std::string::npos);
+        if (lower.find("luxon") != std::string::npos) {
+            goal.name = "Luxon";
+            goal.have = total ? world->total_earned_luxon : world->current_luxon;
+            goal.color = IM_COL32(104, 170, 255, 255);
+        }
+        else if (lower.find("kurzick") != std::string::npos) {
+            goal.name = "Kurzick";
+            goal.have = total ? world->total_earned_kurzick : world->current_kurzick;
+            goal.color = IM_COL32(226, 96, 92, 255);
+        }
+        else if (lower.find("imperial") != std::string::npos) {
+            goal.name = "Imperial";
+            goal.have = total ? world->total_earned_imperial : world->current_imperial;
+            goal.color = IM_COL32(222, 186, 70, 255);
+        }
+        else if (lower.find("balthazar") != std::string::npos) {
+            goal.name = "Balthazar";
+            goal.have = total ? world->total_earned_balth : world->current_balth;
+            goal.color = IM_COL32(176, 128, 224, 255);
+        }
+        else {
+            return false;
+        }
+        // the first number of a hundred or more, with or without commas
+        uint32_t number = 0;
+        bool in_number = false;
+        for (const char c : lower + " ") {
+            if (c >= '0' && c <= '9') {
+                number = number * 10 + static_cast<uint32_t>(c - '0');
+                in_number = true;
+            }
+            else if (c == ',' && in_number) {
+                continue;
+            }
+            else {
+                if (in_number && number >= 100) {
+                    goal.need = number;
+                    return true;
+                }
+                number = 0;
+                in_number = false;
+            }
+        }
+        return false;
+    }
+
+    // The reward and the story of a quest, as the quest log gives them
+    std::map<uint32_t, std::pair<std::wstring, std::unique_ptr<EncString>>> quest_texts;
+
+    const std::string& QuestText(const GW::Quest& quest)
+    {
+        static const std::string none;
+        if (!quest.description) {
+            return none;
+        }
+        auto& entry = quest_texts[static_cast<uint32_t>(quest.quest_id)];
+        if (!entry.second || entry.first != quest.description) {
+            entry.first = quest.description;
+            entry.second = std::make_unique<EncString>(quest.description);
+        }
+        return entry.second->string();
+    }
+
+    // A tooltip with a wrapped body
+    void WrappedTooltip(const std::string& heading, const std::string& body)
+    {
+        ImGui::BeginTooltip();
+        if (!heading.empty()) {
+            ImGui::TextUnformatted(heading.c_str());
+        }
+        if (!body.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(205, 205, 205, 255));
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.f);
+            ImGui::TextUnformatted(body.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndTooltip();
+    }
+
     struct Nearby {
         GW::Constants::QuestID quest_id;
         std::string name;
         float distance; // negative when the quest has no marker
     };
+
+    // The objectives of a quest in the order its log gives them: what is left in italics, what is done greyed and struck through. A goal of
+    // faction points shows how many there are against how many are asked for. Pointing at one tells more; clicking one of the story quest's
+    // makes that quest the active one. Returns the height reached.
+    float DrawObjectives(const Painter& paint, ImFont* font, ImFont* italic, const std::vector<std::unique_ptr<Objective>>& list, float y, const float left, const float right, const float open_size, const float done_size, const GW::Quest* quest,
+                         const bool click_activates)
+    {
+        const auto wrap = right - left;
+        for (const auto& objective : list) {
+            const auto& text = objective->text.string();
+            if (text.empty() || (objective->completed && options.completed_objectives == 2)) {
+                continue;
+            }
+            const bool done = objective->completed;
+            FactionGoal goal;
+            const bool faction = !done && FactionGoalOf(text, goal);
+            const auto size = done ? done_size : open_size;
+            ImFont* const used = done ? font : italic;
+            const auto height = paint.Measure(used, size, text, wrap).y;
+            const auto bar_room = faction ? 15.f : 0.f;
+            const auto row = height + bar_room + 3.f;
+            bool hovered = false;
+            const bool clicked = paint.Row(y, row, nullptr, hovered);
+            if (hovered) {
+                paint.draw_list->AddRectFilled(paint.At(left - 8.f, y - 1.f), paint.At(COLUMN - 4.f, y + row - 1.f), IM_COL32(255, 255, 255, 16));
+            }
+            const auto color = done ? (options.completed_objectives == 1 ? DONE_COLOR : SOFT_COLOR) : TEXT_COLOR;
+            paint.Text(used, size, left, y, color, text, wrap);
+            if (done) {
+                paint.Strike(used, size, left, y, color, text, wrap);
+            }
+            if (faction) {
+                const auto fraction = std::clamp(static_cast<float>(goal.have) / static_cast<float>(std::max(goal.need, 1u)), 0.f, 1.f);
+                const bool reached = goal.have >= goal.need;
+                const auto bar_width = std::min(wrap - 112.f, 150.f);
+                const auto top = y + height + 3.f;
+                paint.draw_list->AddRectFilled(paint.At(left, top), paint.At(left + bar_width, top + 7.f), IM_COL32(0, 0, 0, 170));
+                paint.draw_list->AddRectFilled(paint.At(left + 1.f, top + 1.f), paint.At(left + 1.f + (bar_width - 2.f) * fraction, top + 6.f), reached ? STORY_COLOR : goal.color);
+                paint.draw_list->AddRect(paint.At(left, top), paint.At(left + bar_width, top + 7.f), IM_COL32(255, 255, 255, 90));
+                paint.Text(font, SMALL, left + bar_width + 7.f, top - 4.f, reached ? STORY_COLOR : SOFT_COLOR, WithCommas(goal.have) + " / " + WithCommas(goal.need));
+            }
+            if (hovered) {
+                if (faction) {
+                    const bool reached = goal.have >= goal.need;
+                    WrappedTooltip(std::format("{} faction", goal.name), reached ? std::format("You have {} of the {} asked for. This is done: see who gave you the quest.", WithCommas(goal.have), WithCommas(goal.need))
+                                                                                  : std::format("You have {} of the {} asked for: {} to go.", WithCommas(goal.have), WithCommas(goal.need), WithCommas(goal.need - goal.have)));
+                }
+                else if (quest) {
+                    auto body = QuestText(*quest);
+                    if (body.size() > 700) {
+                        body.resize(700);
+                        body += "...";
+                    }
+                    WrappedTooltip(QuestName(*quest), body);
+                }
+            }
+            if (clicked && click_activates && quest) {
+                MakeActive(quest->quest_id);
+            }
+            y += row;
+        }
+        return y;
+    }
 } // namespace
 
 void QuestTracker::SetDistanceProvider(DistanceProvider provider)
@@ -545,6 +751,27 @@ void QuestTracker::Draw(IDirect3DDevice9*)
         return (a.distance < 0.f ? FLT_MAX : a.distance) < (b.distance < 0.f ? FLT_MAX : b.distance);
     });
     RefreshStoryObjectives(options.story_objectives ? story : nullptr);
+    // the active quest's objectives arrive when the game is asked for them, and change as the quest goes on
+    if (active) {
+        static GW::Constants::QuestID refreshed_for = GW::Constants::QuestID::None;
+        static std::wstring raw;
+        static ULONGLONG last_request = 0;
+        if (refreshed_for != active->quest_id) {
+            refreshed_for = active->quest_id;
+            raw.clear();
+        }
+        if (!active->objectives) {
+            const auto now = GetTickCount64();
+            if (now - last_request > 1000) {
+                last_request = now;
+                QuestGuard::RequestInfo(active);
+            }
+        }
+        else if (raw != active->objectives) {
+            raw = active->objectives;
+            objectives = ParseObjectives(active->objectives);
+        }
+    }
     if (!has_quest && !story && nearby.empty()) {
         return;
     }
@@ -620,8 +847,16 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             const auto title = active_quest_name.string();
             const auto title_wrap = wrap - (distance.empty() ? 0.f : distance_width + 8.f);
             const auto title_height = std::max(TITLE, paint.Measure(font, TITLE, title, title_wrap).y);
-            if (paint.Row(0.f, 5.f + title_height, options.collapsed ? "Click to show the objectives" : "Click to fold the objectives away", hovered)) {
+            if (paint.Row(0.f, 5.f + title_height, nullptr, hovered)) {
                 options.collapsed = !options.collapsed;
+            }
+            if (hovered) {
+                auto body = active ? QuestText(*active) : std::string();
+                if (body.size() > 700) {
+                    body.resize(700);
+                    body += "...";
+                }
+                WrappedTooltip(title, std::string(options.collapsed ? "Click to show the objectives." : "Click to fold the objectives away.") + (body.empty() ? "" : "\n\n" + body));
             }
             paint.Text(font, TITLE, TEXT_LEFT, 5.f, STORY_COLOR, title, title_wrap);
             if (!distance.empty()) {
@@ -640,28 +875,25 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             }
 
             if (!options.collapsed) {
-                // what is left to do, in italics like a story step
-                bool anything_left = false;
-                for (const auto& objective : objectives) {
-                    if (!objective->completed) {
-                        anything_left = true;
-                        y += paint.Text(italic, TITLE, TEXT_LEFT, y, TEXT_COLOR, objective->text.string(), wrap);
-                    }
-                }
+                // what is to be done, in italics like a story step, and what is done, struck through, in the order the quest log has them
+                const bool anything_left = std::ranges::any_of(objectives, [](const auto& objective) { return !objective->completed; });
+                y = DrawObjectives(paint, font, italic, objectives, y, TEXT_LEFT, right, TITLE, SMALL, active, false);
                 if (!anything_left && !objectives.empty()) {
-                    y += paint.Text(italic, TITLE, TEXT_LEFT, y, TEXT_COLOR, "All objectives complete.", wrap);
+                    y += paint.Text(italic, TITLE, TEXT_LEFT, y, TEXT_COLOR, "All objectives complete.", wrap) + 3.f;
                 }
-                y += 5.f;
-                if (options.completed_objectives != 2) {
-                    for (const auto& objective : objectives) {
-                        if (objective->completed) {
-                            y += paint.Text(font, SMALL, INDENT, y, options.completed_objectives == 1 ? DONE_COLOR : SOFT_COLOR, objective->text.string(), right - INDENT) + 3.f;
-                        }
-                    }
+                if (objectives.empty() && active) {
+                    y += paint.Text(italic, SMALL, TEXT_LEFT, y, DONE_COLOR, "Loading the objectives...", wrap) + 3.f;
                 }
+                y += 2.f;
                 if (!where.empty()) {
-                    y += paint.Text(font, SMALL, INDENT, y, SOFT_COLOR, "Travel to " + where + ".", right - INDENT) + 3.f;
+                    y += paint.Text(font, SMALL, TEXT_LEFT, y, SOFT_COLOR, "Travel to " + where + ".", right - TEXT_LEFT) + 3.f;
                 }
+            }
+            else {
+                // folded: say what is hidden, so that a tracker that shows nothing is not a tracker with nothing to do
+                const auto left = static_cast<int>(std::ranges::count_if(objectives, [](const auto& objective) { return !objective->completed; }));
+                const auto hint = left > 0 ? std::format("{} step{} to do. Click the name to unfold.", left, left == 1 ? "" : "s") : std::string("Click the name to unfold.");
+                y += paint.Text(italic, SMALL, TEXT_LEFT, y, DONE_COLOR, hint, wrap) + 3.f;
             }
             // never so short that the marker runs into what follows
             y = std::max(y + 8.f, 90.f);
@@ -683,20 +915,7 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             y += row;
             // what is left to do on it, though it is not the active quest and nothing leads you there
             if (options.story_objectives && !story_objectives.empty() && !options.collapsed) {
-                float line_y = y - 9.f;
-                for (const auto& objective : story_objectives) {
-                    if (!objective->completed) {
-                        line_y += paint.Text(italic, LINE, TEXT_LEFT, line_y, TEXT_COLOR, objective->text.string(), wrap) + 2.f;
-                    }
-                }
-                if (options.completed_objectives != 2) {
-                    for (const auto& objective : story_objectives) {
-                        if (objective->completed) {
-                            line_y += paint.Text(font, SMALL, INDENT, line_y, options.completed_objectives == 1 ? DONE_COLOR : SOFT_COLOR, objective->text.string(), right - INDENT) + 2.f;
-                        }
-                    }
-                }
-                y = line_y + 9.f;
+                y = DrawObjectives(paint, font, italic, story_objectives, y - 9.f, TEXT_LEFT, right, LINE, SMALL, story, true) + 9.f;
             }
         }
 
