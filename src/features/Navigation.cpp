@@ -329,6 +329,19 @@ namespace {
         return false;
     }
 
+    // The route over the world map ends where a dungeon begins: inside it there is no walk to draw there
+    std::vector<GW::Constants::MapID> UntilDungeon(std::vector<GW::Constants::MapID> path)
+    {
+        for (size_t i = 1; i < path.size(); i++) {
+            const auto info = GW::Map::GetMapInfo(path[i]);
+            if (info && info->type == GW::RegionType::Dungeon) {
+                path.resize(i + 1);
+                break;
+            }
+        }
+        return path;
+    }
+
     uint64_t DetailedKey(const std::vector<GW::Constants::MapID>& path, const Destination& destination, const GW::Constants::MapID current_map)
     {
         uint64_t hash = 1469598103934665603ull;
@@ -356,7 +369,7 @@ namespace {
         if (!destination.valid || destination.other_continent || !player) {
             return;
         }
-        const auto path = WorldMap::FindMapPath(GW::Map::GetMapID(), destination.map);
+        const auto path = UntilDungeon(WorldMap::FindMapPath(GW::Map::GetMapID(), destination.map));
         if (path.size() < 2) {
             detailed_world.ready = false;
             detailed_world.building = false;
@@ -375,7 +388,8 @@ namespace {
         }
 
         const auto index = detailed_world.index;
-        if (index + 1 >= detailed_world.path.size() && WorldMap::IsPoint(detailed_world.path[index]) && detailed_world.path[index] != GW::Map::GetMapID()) {
+        const auto last_info = GW::Map::GetMapInfo(detailed_world.path[index]);
+        if (index + 1 >= detailed_world.path.size() && (WorldMap::IsPoint(detailed_world.path[index]) || (last_info && last_info->type == GW::RegionType::Dungeon)) && detailed_world.path[index] != GW::Map::GetMapID()) {
             // the last zone is a town: the world map shows it as its icon, which the line already reaches
             detailed_world.index++;
             detailed_world.building = false;
@@ -387,12 +401,18 @@ namespace {
         if (index + 1 < detailed_world.path.size()) {
             if (!ConnectionPair(detailed_world.path[index], detailed_world.path[index + 1], exit, next_entry)) {
                 detailed_world.index++;
+                if (detailed_world.index >= detailed_world.path.size()) {
+                    detailed_world.building = false;
+                    detailed_world.ready = detailed_world.points.size() >= 2;
+                }
                 return;
             }
         }
         if (index + 1 >= detailed_world.path.size()) {
             if (!WorldMap::WorldToGame(destination.map, destination.world, exit)) {
                 detailed_world.index++;
+                detailed_world.building = false;
+                detailed_world.ready = detailed_world.points.size() >= 2;
                 return;
             }
         }
@@ -932,7 +952,7 @@ void Navigation::Draw(IDirect3DDevice9*)
         destination.valid = false; // not on the continent the map is showing
     }
     if (destination.valid) {
-        const auto path = WorldMap::FindMapPath(GW::Map::GetMapID(), destination.map);
+        const auto path = UntilDungeon(WorldMap::FindMapPath(GW::Map::GetMapID(), destination.map));
         const auto state = Snapshot();
         const auto player = GW::Agents::GetControlledCharacter();
         GW::Vec2f cursor{};
