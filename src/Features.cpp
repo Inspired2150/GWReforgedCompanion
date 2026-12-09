@@ -4,6 +4,7 @@
 #include "features/ActionBar.h"
 #include "features/DamageMeter.h"
 #include "features/ExperienceBar.h"
+#include "features/FogOfWar.h"
 #include "features/FrameProbe.h"
 #include "features/InventoryWindow.h"
 #include "features/ItemTools.h"
@@ -26,6 +27,7 @@ namespace {
         Registration()
         {
             Features::Add(&FrameProbe::Instance());
+            Features::Add(&FogOfWar::Instance());
             Features::Add(&Navigation::Instance());
             Features::Add(&NavigationTrail::Instance());
             Features::Add(&WorldCompletion::Instance());

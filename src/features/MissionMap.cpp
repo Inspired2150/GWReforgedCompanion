@@ -39,6 +39,7 @@
 #include "../ui/GwUi.h"
 #include "LootBeams.h"
 #include "Minimap.h"
+#include "FogOfWar.h"
 #include "MissionMap.h"
 #include "Navigation.h"
 #include "WorldMapConstants.h"
@@ -1635,6 +1636,7 @@ void MissionMap::Draw(IDirect3DDevice9*)
     const auto first_command = draw_list->CmdBuffer.Size - 1;
 
     DrawTerrain(draw_list, view);
+    FogOfWar::Overlay(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, false);
     if (options.show_navigation) {
         DrawNavigation(draw_list, view);
     }

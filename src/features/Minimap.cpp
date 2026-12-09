@@ -34,6 +34,7 @@
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "LootBeams.h"
+#include "FogOfWar.h"
 #include "Minimap.h"
 #include "MissionMap.h"
 #include "Navigation.h"
@@ -669,6 +670,8 @@ void Minimap::Draw(IDirect3DDevice9*)
                 GroundPicture::Draw(draw_list, picture, picture.walkable, to_screen, options.inside_texture * options.opacity, options.inside_brightness);
             }
         }
+        // ground you have not been near is shaded
+        FogOfWar::Overlay(draw_list, to_screen, true);
 
         if (options.show_ranges) {
             for (const auto& ring : options.range_rings) {
