@@ -45,16 +45,33 @@ void QuestGuard::Shutdown()
     GW::UI::RemoveUIMessageCallback(&hook_entry);
 }
 
-void QuestGuard::RequestInfo(const GW::Quest* quest)
+bool QuestGuard::RequestInfo(const GW::Quest* quest)
 {
     if (!quest) {
-        return;
+        return false;
     }
+    // A quest the game will not describe would be asked for again and again, and every time the active quest blinks
+    struct Asked {
+        int count = 0;
+        clock_t last = 0;
+    };
+    static std::map<uint32_t, Asked> asked;
+    auto& record = asked[static_cast<uint32_t>(quest->quest_id)];
+    const auto now = clock();
+    if (record.count >= 3 && now - record.last > 180 * CLOCKS_PER_SEC) {
+        record.count = 0; // a long while later: worth another try
+    }
+    if (record.count >= 3 || (record.count > 0 && now - record.last < 6 * CLOCKS_PER_SEC)) {
+        return false;
+    }
+    record.count++;
+    record.last = now;
     if (Settled()) {
         remembered = GW::QuestMgr::GetActiveQuestId();
     }
     guard_until = clock() + 3 * CLOCKS_PER_SEC;
     GW::QuestMgr::RequestQuestInfo(quest);
+    return true;
 }
 
 void QuestGuard::Update()

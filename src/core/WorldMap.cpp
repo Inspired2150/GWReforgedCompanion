@@ -234,6 +234,7 @@ namespace {
                         const auto on_town = ground(check.town, check.x, check.y);
                         const auto on_area = ground(check.area, check.x, check.y);
                         check.keep_in_town = on_town == 1 && on_area == 0;
+                        Log::Log("world map: portal at %.0f,%.0f filed under map %u (ground there: %d) with area map %u (ground there: %d)", check.x, check.y, check.town, on_town, check.area, on_area);
                         if (check.keep_in_town) {
                             kept++;
                             Log::Log("world map: the portal at %.0f,%.0f filed under map %u is on its ground and not on map %u's: it stays there", check.x, check.y, check.town, check.area);

@@ -1960,8 +1960,7 @@ void ItemTools::Update(float)
         last_quest_request = clock();
         if (const auto log = GW::QuestMgr::GetQuestLog()) {
             for (auto& quest : *log) {
-                if (!quest.objectives && !quest.IsCompleted()) {
-                    QuestGuard::RequestInfo(&quest);
+                if (!quest.objectives && !quest.IsCompleted() && quest.quest_id != GW::QuestMgr::GetActiveQuestId() && QuestGuard::RequestInfo(&quest)) {
                     break;
                 }
             }
