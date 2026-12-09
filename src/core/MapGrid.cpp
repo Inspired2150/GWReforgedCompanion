@@ -426,7 +426,7 @@ uint32_t MapGrid::Version()
     return version;
 }
 
-bool MapGrid::FindRoute(const Grid& grid, const ImVec2& from, const ImVec2& to, std::vector<ImVec2>& route, const int from_plane)
+bool MapGrid::FindRoute(const Grid& grid, const ImVec2& from, const ImVec2& to, std::vector<ImVec2>& route, const int from_plane, const bool allow_partial)
 {
     route.clear();
     // on the map you are on, follow the real connections: a flat grid walks through walls
@@ -505,15 +505,46 @@ bool MapGrid::FindRoute(const Grid& grid, const ImVec2& from, const ImVec2& to, 
             }
         }
     }
+    int reached = goal;
     if (!found) {
-        return false;
+        if (!allow_partial) {
+            return false;
+        }
+        // the goal is on ground cut off from the start: go as near to it as the ground that can be walked to allows
+        float nearest = FLT_MAX;
+        reached = -1;
+        for (int y = 0; y < grid.height; y++) {
+            for (int x = 0; x < grid.width; x++) {
+                if (cost[static_cast<size_t>(index(x, y))] == FLT_MAX) {
+                    continue;
+                }
+                const auto distance = static_cast<float>((x - goal_x) * (x - goal_x) + (y - goal_y) * (y - goal_y));
+                if (distance < nearest) {
+                    nearest = distance;
+                    reached = index(x, y);
+                }
+            }
+        }
+        if (reached < 0) {
+            return false;
+        }
     }
 
     std::vector<int> cells;
-    for (int at = goal; at != -1; at = parent[static_cast<size_t>(at)]) {
+    for (int at = reached; at != -1; at = parent[static_cast<size_t>(at)]) {
         cells.push_back(at);
     }
     std::ranges::reverse(cells);
+
+    // For the overview on the world map the walk is kept as the ground leads it, every few cells, and not pulled taut into a ruler line
+    if (allow_partial) {
+        route.push_back(from);
+        for (size_t i = 6; i + 1 < cells.size(); i += 6) {
+            route.push_back({grid.min_x + (static_cast<float>(cells[i] % grid.width) + 0.5f) * grid.cell, grid.min_y + (static_cast<float>(cells[i] / grid.width) + 0.5f) * grid.cell});
+        }
+        route.push_back(to);
+        return true;
+    }
 
     // Pull the path straight: keep a cell only where the walk from the last kept cell can no longer go direct
     std::vector<int> kept{cells.front()};

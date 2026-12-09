@@ -415,7 +415,7 @@ namespace {
             return; // asked again next frame
         }
         if (grid) {
-            MapGrid::FindRoute(*grid, {detailed_world.entry.x, detailed_world.entry.y}, {exit.x, exit.y}, local_route);
+            MapGrid::FindRoute(*grid, {detailed_world.entry.x, detailed_world.entry.y}, {exit.x, exit.y}, local_route, -1, true);
         }
         Log::Log("world route: map %u route=%zu entry=%.0f,%.0f exit=%.0f,%.0f", static_cast<unsigned>(detailed_world.path[index]), local_route.size(), detailed_world.entry.x, detailed_world.entry.y, exit.x, exit.y);
         if (local_route.size() < 2) {

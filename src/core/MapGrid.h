@@ -59,5 +59,6 @@ namespace MapGrid {
     uint32_t Version();
 
     // The shortest walk from one point to another, as a list of points from start to goal. False if there is none.
-    bool FindRoute(const Grid& grid, const ImVec2& from, const ImVec2& to, std::vector<ImVec2>& route, int from_plane = -1);
+    // With allow_partial, a goal that cannot be reached is walked as near to as the ground allows, and the rest is a straight line.
+    bool FindRoute(const Grid& grid, const ImVec2& from, const ImVec2& to, std::vector<ImVec2>& route, int from_plane = -1, bool allow_partial = false);
 } // namespace MapGrid
