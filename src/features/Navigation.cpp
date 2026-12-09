@@ -60,6 +60,7 @@ namespace {
         std::vector<GW::Vec2f> points;
         std::vector<size_t> breaks;
         std::vector<GW::Constants::MapID> break_maps; // the zone each leg of points is in
+        std::vector<char> break_guessed;              // a leg with no data on the ground to follow: a straight line, drawn dotted
     };
 
     DetailedWorldRoute detailed_world;
@@ -438,7 +439,8 @@ namespace {
             MapGrid::FindRoute(*grid, {detailed_world.entry.x, detailed_world.entry.y}, {exit.x, exit.y}, local_route, -1, !grid->mesh);
         }
         Log::Log("world route: map %u route=%zu entry=%.0f,%.0f exit=%.0f,%.0f", static_cast<unsigned>(detailed_world.path[index]), local_route.size(), detailed_world.entry.x, detailed_world.entry.y, exit.x, exit.y);
-        if (local_route.size() < 2) {
+        const bool guessed = local_route.size() < 2;
+        if (guessed) {
             local_route = {{detailed_world.entry.x, detailed_world.entry.y}, {exit.x, exit.y}};
         }
         for (const auto& point : local_route) {
@@ -449,6 +451,7 @@ namespace {
         }
         detailed_world.breaks.push_back(detailed_world.points.size());
         detailed_world.break_maps.push_back(detailed_world.path[index]);
+        detailed_world.break_guessed.push_back(guessed ? 1 : 0);
         detailed_world.entry = next_entry;
         detailed_world.index++;
         if (detailed_world.index >= detailed_world.path.size()) {
@@ -967,6 +970,7 @@ void Navigation::Draw(IDirect3DDevice9*)
         if (detailed_ready) {
             std::vector<std::vector<ImVec2>> segments;
             std::vector<GW::Constants::MapID> segment_maps;
+            std::vector<char> segment_guessed;
             std::vector<GW::Constants::MapID> segment_via; // a zone skipped before this one, because it lies off the map (a way underground, say)
             GW::Constants::MapID skipped = GW::Constants::MapID::None;
             const auto margin_x = 0.3f * (view.screen_max.x - view.screen_min.x);
@@ -990,6 +994,7 @@ void Navigation::Draw(IDirect3DDevice9*)
                     }
                     else {
                         segments.push_back(std::move(segment));
+                        segment_guessed.push_back(k < detailed_world.break_guessed.size() ? detailed_world.break_guessed[k] : 0);
                         segment_maps.push_back(detailed_world.break_maps[k]);
                         segment_via.push_back(skipped);
                         skipped = GW::Constants::MapID::None;
@@ -1014,11 +1019,26 @@ void Navigation::Draw(IDirect3DDevice9*)
                 }
             }
             // a soft dark edge first so the line reads over any terrain, then the line itself
-            for (const auto& segment : segments) {
-                draw_list->AddPolyline(segment.data(), static_cast<int>(segment.size()), IM_COL32(0, 0, 0, 120), ImDrawFlags_None, 4.5f);
+            for (size_t s = 0; s < segments.size(); s++) {
+                if (!segment_guessed[s]) {
+                    draw_list->AddPolyline(segments[s].data(), static_cast<int>(segments[s].size()), IM_COL32(0, 0, 0, 120), ImDrawFlags_None, 4.5f);
+                }
             }
-            for (const auto& segment : segments) {
-                draw_list->AddPolyline(segment.data(), static_cast<int>(segment.size()), IM_COL32(228, 192, 110, 235), ImDrawFlags_None, 2.2f);
+            for (size_t s = 0; s < segments.size(); s++) {
+                const auto& segment = segments[s];
+                if (!segment_guessed[s]) {
+                    draw_list->AddPolyline(segment.data(), static_cast<int>(segment.size()), IM_COL32(228, 192, 110, 235), ImDrawFlags_None, 2.2f);
+                    continue;
+                }
+                // no data on the ground of this zone: only where it is going is known, so it is dotted
+                for (size_t i = 0; i + 1 < segment.size(); i++) {
+                    const auto length = std::hypot(segment[i + 1].x - segment[i].x, segment[i + 1].y - segment[i].y);
+                    const auto dots = static_cast<int>(length / 7.f);
+                    for (int d = 0; d <= dots; d++) {
+                        const auto t = static_cast<float>(d) / static_cast<float>(std::max(dots, 1));
+                        draw_list->AddCircleFilled({segment[i].x + (segment[i + 1].x - segment[i].x) * t, segment[i].y + (segment[i + 1].y - segment[i].y) * t}, 1.7f, IM_COL32(228, 192, 110, 220));
+                    }
+                }
             }
             // Where the route jumps between zones that do not touch (a gate, a tunnel), the zones may sit far apart on the
             // map, even off it. A dotted link only joins neighbours; otherwise each end shows a ring and a stub that
