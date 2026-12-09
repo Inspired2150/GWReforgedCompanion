@@ -184,13 +184,14 @@ std::string GameMapIcons::DrawObjects(ImDrawList* draw_list, const ToScreen& to_
         }
         std::string lower = name;
         std::ranges::transform(lower, lower.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (lower.find("lost note") == std::string::npos && lower.find("dungeon map") == std::string::npos) {
+        const bool chest = MapIcons::IsDungeonChest(name);
+        if (!chest && lower.find("lost note") == std::string::npos && lower.find("dungeon map") == std::string::npos) {
             continue;
         }
         if (told.insert(encoded).second) {
             Log::Log("map object: \"%s\" is %s at %.0f,%.0f", name.c_str(), agent->GetAsAgentItem() ? "an item on the ground" : "an object", agent->pos.x, agent->pos.y);
         }
-        if (!MapIcons::Draw(draw_list, MapIcons::Icon::Note, at, size)) {
+        if (!MapIcons::Draw(draw_list, chest ? MapIcons::Icon::DungeonChest : MapIcons::Icon::Note, at, size)) {
             continue;
         }
         if (std::abs(mouse.x - at.x) <= half && std::abs(mouse.y - at.y) <= half) {

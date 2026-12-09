@@ -39,8 +39,12 @@ namespace MapIcons {
         Skull,          // skull.png 102453, the plain red skull: an ordinary enemy
         Bank,           // bank.png 733323, storage
         Note,           // note.png 563464, a lost note or a dungeon map
+        DungeonChest,   // dungeon_chest.png 156623, the chest at the end of a dungeon
         Count
     };
+
+    // Whether a name is that of the chest at the end of a dungeon (Chest of Kathandrax, Fendi's Chest...)
+    bool IsDungeonChest(const std::string& name);
 
     // Draws the icon centred on a point, size pixels across. False (and nothing drawn) if the art is not there.
     bool Draw(ImDrawList* draw_list, Icon icon, const ImVec2& centre, float size, ImU32 tint = IM_COL32_WHITE);

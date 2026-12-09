@@ -1241,7 +1241,7 @@ namespace {
             }
             else {
                 const bool chest = point.kind == PointKind::Chest;
-                const auto icon = point.kind == PointKind::Lock ? MapIcons::Icon::Lock : !chest ? MapIcons::Icon::Shrine : point.opened ? MapIcons::Icon::ChestOpened : MapIcons::Icon::Chest;
+                const auto icon = point.kind == PointKind::Lock ? MapIcons::Icon::Lock : !chest ? MapIcons::Icon::Shrine : MapIcons::IsDungeonChest(point.name) ? MapIcons::Icon::DungeonChest : point.opened ? MapIcons::Icon::ChestOpened : MapIcons::Icon::Chest;
                 if (!MapIcons::Draw(draw_list, icon, pos, radius * 2.4f, IM_COL32(255, 255, 255, static_cast<int>(shade)))) {
                     Badge(draw_list, pos, radius, chest ? ICON_FA_BOX : ICON_FA_PRAYING_HANDS, tint(chest ? CHEST_COLOR : SHRINE_COLOR), scale);
                 }
@@ -1546,7 +1546,7 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
                 continue;
             }
             const bool chest = point.kind == PointKind::Chest;
-            const auto icon = point.kind == PointKind::Lock ? MapIcons::Icon::Lock : !chest ? MapIcons::Icon::Shrine : point.opened ? MapIcons::Icon::ChestOpened : MapIcons::Icon::Chest;
+            const auto icon = point.kind == PointKind::Lock ? MapIcons::Icon::Lock : !chest ? MapIcons::Icon::Shrine : MapIcons::IsDungeonChest(point.name) ? MapIcons::Icon::DungeonChest : point.opened ? MapIcons::Icon::ChestOpened : MapIcons::Icon::Chest;
             if (!MapIcons::Draw(draw_list, icon, at, radius * 2.3f, IM_COL32(255, 255, 255, point.seen ? 255 : 150))) {
                 Badge(draw_list, at, radius, chest ? ICON_FA_BOX : ICON_FA_PRAYING_HANDS, chest ? CHEST_COLOR : SHRINE_COLOR, scale);
             }

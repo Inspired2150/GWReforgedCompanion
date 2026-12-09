@@ -6,11 +6,23 @@
 namespace {
     constexpr const char* names[] = {
         "exit", "dungeon", "stairs", "chest", "chest_opened", "shrine", "weapon_crafter", "weapons", "armor", "fashion", "rare_material", "material", "scroll",
-        "rune", "dye", "merchant", "trader", "skill_trainer", "guild", "priest", "npc", "quest", "marker", "flag", "door", "stairs_up", "stairs_down", "key", "lock", "boss", "dead_hero", "skull", "bank", "note"};
+        "rune", "dye", "merchant", "trader", "skill_trainer", "guild", "priest", "npc", "quest", "marker", "flag", "door", "stairs_up", "stairs_down", "key", "lock", "boss", "dead_hero", "skull", "bank", "note", "dungeon_chest"};
     static_assert(std::size(names) == static_cast<size_t>(MapIcons::Icon::Count));
 
     IDirect3DTexture9** textures[std::size(names)] = {};
 } // namespace
+
+bool MapIcons::IsDungeonChest(const std::string& name)
+{
+    // the chests that appear when a dungeon's last boss is beaten, by the names the Guild Wars Wiki gives them
+    static const std::set<std::string> names = {
+        "chest of kathandrax", "hidesplitter's chest", "murakai's chest", "prismatic chest", "havok's chest", "chest of burrows", "frostmaw's chest",
+        "dragrimmar chest", "destroyer chest", "zoldark's chest", "eldritch chest", "fendi's chest", "oola's chest", "arachni's spoils",
+        "chest of the slaver", "hierophant's chest", "mountain heart chest", "shiverpeak chest", "bogroot chest", "bogroot's chest", "chest of wintersday"};
+    std::string lower = name;
+    std::ranges::transform(lower, lower.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return names.contains(lower);
+}
 
 bool MapIcons::Draw(ImDrawList* draw_list, const Icon icon, const ImVec2& centre, const float size, const ImU32 tint)
 {
