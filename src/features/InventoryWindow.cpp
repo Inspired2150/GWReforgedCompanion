@@ -50,6 +50,7 @@ namespace {
     std::atomic<int> bank_rect[4] = {0, 0, 0, 0}; // where the vault window is on the screen, for the game thread
     std::atomic<ULONGLONG> upgrade_busy_until = 0; // the game is asking about an upgrade: leave its windows alone
     std::atomic<uint32_t> upgrade_pending = 0; // an upgrade the player has picked up, waiting to be given to a piece
+    std::atomic<uint32_t> kit_pending = 0;     // a kit the player has picked up, waiting for the item to use it on
     std::atomic<int> window_rect[4] = {0, 0, 0, 0}; // where the window is on the screen, for the game thread
     int selected_bag = 0;
 
@@ -301,13 +302,21 @@ namespace {
         }
     }
 
+    void UseKitOn(uint32_t kit_id, uint32_t item_id);
+
     bool bags_style = false; // the places are drawn flat, as in Guild Wars 2's Inventory window: set while the Bags window draws them
 
-    SlotResult Slot(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float size, const GW::Item* item, const bool highlight, const char* empty_label = nullptr, const Spot& spot = {}, const char* note = nullptr, const char* ghost = nullptr)
+    SlotResult Slot(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float size, const GW::Item* item, bool highlight, const char* empty_label = nullptr, const Spot& spot = {}, const char* note = nullptr, const char* ghost = nullptr)
     {
         SlotResult result;
         const auto min = view.At(dx, dy);
         const auto max = view.At(dx + size, dy + size);
+        // while a kit waits for an item, the items it can be used on are lit
+        if (const auto kit_id = kit_pending.load(); kit_id && item && spot.kind == Spot::BagSlot && item->item_id != kit_id) {
+            if (const auto kit = GW::Items::GetItemById(kit_id)) {
+                highlight = highlight || (ItemTools::IsIdentificationKit(kit) ? ItemTools::CanBeIdentified(item) : ItemTools::CanBeSalvaged(item));
+            }
+        }
         if (bags_style) {
             if (item) {
                 draw_list->AddRectFilled(min, max, IM_COL32(14, 12, 14, 255));
@@ -399,7 +408,12 @@ namespace {
                 hovered_drop = spot;
                 draw_list->AddRect(min, max, GOLD, 0.f, 0, 2.f);
             }
-            if (result.clicked && item && spot.kind != Spot::None && !drag.active && !upgrade_pending.load()) {
+            if (const auto kit_id = kit_pending.load(); kit_id && item && result.clicked && item->item_id != kit_id && spot.kind == Spot::BagSlot) {
+                UseKitOn(kit_id, item->item_id);
+                kit_pending.store(0);
+                result.clicked = false;
+            }
+            if (result.clicked && item && spot.kind != Spot::None && !drag.active && !upgrade_pending.load() && !kit_pending.load()) {
                 drag = {true, false, item->item_id, ImGui::GetMousePos(), spot};
             }
             if (item && !drag.active) {
@@ -485,8 +499,16 @@ namespace {
                     }
                     break;
                 case ItemType::Kit:
+                    if (ItemTools::IsIdentificationKit(item) || ItemTools::IsSalvageKit(item)) {
+                        // the game asks for the item to use it on: that is picked here, among the bags
+                        kit_pending.store(item->item_id);
+                    }
+                    else {
+                        Toast("Use this kit from the game's own bags (B).");
+                    }
+                    break;
                 case ItemType::Dye:
-                    Toast("Use kits and dyes from the game's own bags (B).");
+                    Toast("Use dyes from the game's own bags (B).");
                     break;
                 default:
                     break;
@@ -1020,6 +1042,72 @@ namespace {
     {
         toast = text;
         toast_until = GetTickCount64() + 3500;
+    }
+
+    // Uses the kit on the item that is clicked: an identification kit identifies it; a salvage kit starts a salvage, and the game's own
+    // salvage window then asks what to take, as it does when the kit is used from the game's bags
+    void UseKitOn(const uint32_t kit_id, const uint32_t item_id)
+    {
+        GW::GameThread::Enqueue([kit_id, item_id] {
+            const auto kit = GW::Items::GetItemById(kit_id);
+            const auto item = GW::Items::GetItemById(item_id);
+            if (!kit || !item) {
+                return;
+            }
+            if (ItemTools::IsIdentificationKit(kit)) {
+                if (ItemTools::CanBeIdentified(item)) {
+                    Log::Log("inventory window: identify item %u with kit %u", item_id, kit_id);
+                    GW::Items::IdentifyItem(kit_id, item_id);
+                }
+                else {
+                    Toast("That cannot be identified.");
+                }
+            }
+            else if (ItemTools::IsSalvageKit(kit)) {
+                if (ItemTools::CanBeSalvaged(item)) {
+                    Log::Log("inventory window: salvage item %u with kit %u", item_id, kit_id);
+                    GW::Items::SalvageStart(kit_id, item_id);
+                }
+                else {
+                    Toast("That cannot be salvaged.");
+                }
+            }
+        });
+    }
+
+    // The line shown while a kit waits for an item, with a way out. True when Cancel was pressed.
+    void KitPrompt(ImFont* font, const float u, const ImVec2& min, const ImVec2& max, const float from_bottom)
+    {
+        const auto kit_id = kit_pending.load();
+        if (!kit_id) {
+            return;
+        }
+        const auto kit = GW::Items::GetItemById(kit_id);
+        if (!kit) {
+            kit_pending.store(0);
+            return;
+        }
+        const auto size = 14.f * u * Fonts::HudScale();
+        const std::string text = std::string(ItemTools::IsIdentificationKit(kit) ? "Click the item to identify" : "Click the item to salvage") + " with " + (Decoded(kit->complete_name_enc).empty() ? std::string("the kit") : Decoded(kit->complete_name_enc));
+        const auto text_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str()).x;
+        const auto cancel_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, "Cancel").x + 16.f * u;
+        const auto pad = 10.f * u;
+        const auto total = text_width + pad * 3.f + cancel_width;
+        const ImVec2 box_min{std::round((min.x + max.x) / 2.f - total / 2.f), std::round(max.y - from_bottom * u)};
+        const ImVec2 box_max{std::round((min.x + max.x) / 2.f + total / 2.f), std::round(max.y - from_bottom * u + size + pad * 1.4f)};
+        auto* draw_list = ImGui::GetForegroundDrawList();
+        draw_list->AddRectFilled(box_min, box_max, IM_COL32(30, 28, 22, 248));
+        draw_list->AddRect(box_min, box_max, GOLD);
+        draw_list->AddText(font, size, {box_min.x + pad, box_min.y + pad * 0.7f}, CREAM, text.c_str());
+        const ImVec2 cancel_min{box_max.x - cancel_width - pad * 0.5f, box_min.y + pad * 0.35f};
+        const ImVec2 cancel_max{box_max.x - pad * 0.5f, box_max.y - pad * 0.35f};
+        const bool over_cancel = Over(cancel_min, cancel_max);
+        draw_list->AddRectFilled(cancel_min, cancel_max, over_cancel ? IM_COL32(86, 72, 46, 255) : IM_COL32(54, 46, 32, 255));
+        draw_list->AddRect(cancel_min, cancel_max, IM_COL32(236, 208, 140, 200));
+        draw_list->AddText(font, size, {cancel_min.x + 8.f * u, cancel_min.y + (cancel_max.y - cancel_min.y - size) / 2.f}, CREAM, "Cancel");
+        if (over_cancel && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            kit_pending.store(0);
+        }
     }
 
     // Why an item may not go into a weapon set; empty when it may. The game lets a shield or focus sit beside a two-handed
@@ -2337,6 +2425,7 @@ namespace {
             }
         }
 
+        KitPrompt(font, u, min, max, 140.f);
         // a notice, above the bottom bar
         if (GetTickCount64() < toast_until) {
             const auto size = 14.f * u * Fonts::HudScale();
@@ -2364,6 +2453,17 @@ void InventoryWindow::Init()
 void InventoryWindow::Update(float)
 {
     StepSort();
+    {
+        // what the game keeps of the item on the cursor, written to the log whenever it changes: for working out how it takes a dye
+        static uint32_t last[4] = {};
+        constexpr uintptr_t HELD_ITEM_RECORD = 0x815E38; // from the start of Gw.exe, build 39167
+        const auto record = reinterpret_cast<const uint32_t*>(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) + HELD_ITEM_RECORD);
+        if (!IsBadReadPtr(record, 16) && memcmp(last, record, sizeof(last)) != 0) {
+            memcpy(last, record, sizeof(last));
+            const auto item = last[2] ? GW::Items::GetItemById(last[2]) : nullptr;
+            Log::Log("held item record: %u %u %u %u (item %u is type %d)", last[0], last[1], last[2], last[3], last[2], item ? static_cast<int>(item->type) : -1);
+        }
+    }
     {
         std::vector<std::function<void()>> due;
         {
@@ -2886,6 +2986,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9*)
         }
     }
 
+    KitPrompt(font, u, min, max, 92.f);
     // an upgrade is waiting for a piece: say so, with a way out
     if (waiting_upgrade) {
         const auto upgrade = GW::Items::GetItemById(waiting_upgrade);

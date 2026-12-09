@@ -1862,6 +1862,11 @@ namespace {
     }
 } // namespace
 
+bool ItemTools::IsIdentificationKit(const GW::Item* item) { return item && ::IsIdentificationKit(item); }
+bool ItemTools::IsSalvageKit(const GW::Item* item) { return item && ::IsSalvageKit(item); }
+bool ItemTools::CanBeIdentified(const GW::Item* item) { return item && ::CanBeIdentified(item); }
+bool ItemTools::CanBeSalvaged(const GW::Item* item) { return item && item->bag && item->bag->IsInventoryBag() && ::IsSalvagable(item); }
+
 ImU32 ItemTools::RarityColor(const GW::Item* item)
 {
     return ::RarityColor(item);
