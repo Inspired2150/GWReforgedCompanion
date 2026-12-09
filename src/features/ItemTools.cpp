@@ -311,6 +311,7 @@ namespace {
     std::map<std::wstring, std::unique_ptr<EncString>> item_words;
     uint32_t wanted_refresh_item = 0;
     clock_t last_quest_request = 0;
+    clock_t quest_details_wanted_until = 0; // a quest item has been looked at: the quests are asked about their objectives until then
 
     QuestWords& WordsFor(const GW::Quest& quest)
     {
@@ -454,6 +455,7 @@ namespace {
         if (!item || item->type != GW::Constants::ItemType::Quest_Item) {
             return;
         }
+        quest_details_wanted_until = clock() + 12 * CLOCKS_PER_SEC;
         bool ready = true;
         const auto quests = QuestsFor(item, ready);
         if (!ready) {
@@ -1956,7 +1958,7 @@ void ItemTools::Update(float)
         }
     }
     // quests only describe themselves once the game has been asked
-    if (options.show_quest_info && clock() - last_quest_request > 2 * CLOCKS_PER_SEC) {
+    if (options.show_quest_info && clock() < quest_details_wanted_until && clock() - last_quest_request > 2 * CLOCKS_PER_SEC) {
         last_quest_request = clock();
         if (const auto log = GW::QuestMgr::GetQuestLog()) {
             for (auto& quest : *log) {

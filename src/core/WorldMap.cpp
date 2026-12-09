@@ -77,6 +77,8 @@ namespace {
         uint32_t area = 0;
         float x = 0.f;
         float y = 0.f;
+        float world_x = 0.f; // where that is on the world map
+        float world_y = 0.f;
         bool keep_in_town = false;
     };
     std::unordered_map<uint32_t, uint32_t> twins;
@@ -187,10 +189,10 @@ namespace {
                     continue;
                 }
                 if (from != twins.end()) {
-                    checks.push_back({index, true, entry.from_map, from->second, entry.from_x, entry.from_y, false});
+                    checks.push_back({index, true, entry.from_map, from->second, entry.from_x, entry.from_y, entry.from_wm_x, entry.from_wm_y, false});
                 }
                 if (to != twins.end()) {
-                    checks.push_back({index, false, entry.to_map, to->second, entry.to_x, entry.to_y, false});
+                    checks.push_back({index, false, entry.to_map, to->second, entry.to_x, entry.to_y, entry.to_wm_x, entry.to_wm_y, false});
                 }
             }
         }
@@ -234,7 +236,12 @@ namespace {
                         const auto on_town = ground(check.town, check.x, check.y);
                         const auto on_area = ground(check.area, check.x, check.y);
                         check.keep_in_town = on_town == 1 && on_area == 0;
-                        Log::Log("world map: portal at %.0f,%.0f filed under map %u (ground there: %d) with area map %u (ground there: %d)", check.x, check.y, check.town, on_town, check.area, on_area);
+                        {
+                            ImVec2 low{}, high{};
+                            const bool has = WorldMap::Bounds(static_cast<GW::Constants::MapID>(check.area), low, high);
+                            Log::Log("world map: portal at %.0f,%.0f (world map %.0f,%.0f) filed under map %u (ground there: %d) with area map %u (ground there: %d); the area on the world map: %s %.0f,%.0f to %.0f,%.0f", check.x, check.y, check.world_x, check.world_y, check.town, on_town, check.area, on_area,
+                                     has ? "yes" : "none", low.x, low.y, high.x, high.y);
+                        }
                         if (check.keep_in_town) {
                             kept++;
                             Log::Log("world map: the portal at %.0f,%.0f filed under map %u is on its ground and not on map %u's: it stays there", check.x, check.y, check.town, check.area);
