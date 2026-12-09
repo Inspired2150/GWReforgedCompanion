@@ -50,6 +50,11 @@ namespace MapGrid {
     // How many walkable pieces the map in an archive file has; 0 if it is not a map. Reads the archive.
     size_t FileTrapezoidCount(uint32_t file_id);
 
+    // The walkable pieces of a map in the archive, without making a grid of them; false if the file is not a map.
+    bool ReadFilePieces(uint32_t file_id, std::vector<Trapezoid>& out);
+    // Whether a point is on ground in such a list, or within `tolerance` game units of it.
+    bool OnGround(const std::vector<Trapezoid>& pieces, float x, float y, float tolerance);
+
     // Increases whenever a new grid is built, so callers can tell their cached results are stale.
     uint32_t Version();
 

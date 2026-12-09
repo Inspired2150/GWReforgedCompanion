@@ -10,8 +10,11 @@
 #include <GWCA/GameEntities/Map.h>
 #include <GWCA/Managers/MapMgr.h>
 
+#include "GameDat.h"
 #include "Log.h"
+#include "MapGrid.h"
 #include "Paths.h"
+#include "Worker.h"
 #include "WorldMap.h"
 
 // These are serialised with glaze, which cannot reflect types with internal linkage.
@@ -65,6 +68,22 @@ namespace {
     PortalJson pending_document;
     bool has_pending = false;
     bool built = false;
+
+    // A portal filed under a town whose coordinates may be the town's or those of the area round it
+    struct SideCheck {
+        size_t entry = 0;
+        bool from_side = true;
+        uint32_t town = 0;
+        uint32_t area = 0;
+        float x = 0.f;
+        float y = 0.f;
+        bool keep_in_town = false;
+    };
+    std::unordered_map<uint32_t, uint32_t> twins;
+    std::vector<SideCheck> checks;
+    std::mutex check_mutex;
+    std::atomic<int> check_stage = 0; // 0 not begun, 1 waiting for the archive, 2 being worked out, 3 done
+    ULONGLONG check_started = 0;
 
     // Whether the game's map information can be read yet. Asked without C++ objects so a bad read is caught.
     bool InfoReady()
@@ -139,10 +158,117 @@ void WorldMap::Init()
 }
 
 
+namespace {
+    // Works out, for each portal filed under a town that has an area round it, whether it is on the town's ground or the area's. It
+    // takes a moment (two map files for each pair), so it is done in the background, and the connections are built when it is done.
+    void BeginChecks()
+    {
+        if (check_stage == 0) {
+            check_stage = 1;
+            check_started = GetTickCount64();
+            auto& document = pending_document;
+            for (const auto& entry : document.connections) {
+                if (entry.from_x != entry.to_x || entry.from_y != entry.to_y) {
+                    continue;
+                }
+                const auto from_town = WorldMap::IsPoint(static_cast<GW::Constants::MapID>(entry.from_map));
+                const auto to_town = WorldMap::IsPoint(static_cast<GW::Constants::MapID>(entry.to_map));
+                if (from_town != to_town) {
+                    twins[from_town ? entry.from_map : entry.to_map] = from_town ? entry.to_map : entry.from_map;
+                }
+            }
+            Log::Log("world map: %zu towns share their coordinates with the area around them", twins.size());
+            for (size_t index = 0; index < document.connections.size(); index++) {
+                const auto& entry = document.connections[index];
+                const auto from = twins.find(entry.from_map);
+                const auto to = twins.find(entry.to_map);
+                const bool link = (from != twins.end() && from->second == entry.to_map) || (to != twins.end() && to->second == entry.from_map);
+                if (link) {
+                    continue;
+                }
+                if (from != twins.end()) {
+                    checks.push_back({index, true, entry.from_map, from->second, entry.from_x, entry.from_y, false});
+                }
+                if (to != twins.end()) {
+                    checks.push_back({index, false, entry.to_map, to->second, entry.to_x, entry.to_y, false});
+                }
+            }
+        }
+        if (check_stage == 1) {
+            // the archive is read through the game's own file, which is not there yet when the companion starts
+            if (GameDat::IsLoaded()) {
+                check_stage = 2;
+                Worker::Enqueue([] {
+                    const auto began = GetTickCount64();
+                    std::map<uint32_t, std::vector<MapGrid::Trapezoid>> pieces;
+                    const auto ground = [&pieces](const uint32_t map, const float x, const float y) {
+                        const auto file = WorldMap::FileId(static_cast<GW::Constants::MapID>(map));
+                        if (!file) {
+                            return -1;
+                        }
+                        auto found = pieces.find(map);
+                        if (found == pieces.end()) {
+                            if (pieces.size() > 8) {
+                                pieces.clear();
+                            }
+                            std::vector<MapGrid::Trapezoid> read;
+                            if (!MapGrid::ReadFilePieces(file, read)) {
+                                read.clear();
+                            }
+                            found = pieces.emplace(map, std::move(read)).first;
+                        }
+                        if (found->second.empty()) {
+                            return -1;
+                        }
+                        return MapGrid::OnGround(found->second, x, y, 250.f) ? 1 : 0;
+                    };
+                    size_t kept = 0;
+                    std::vector<SideCheck> done;
+                    {
+                        std::scoped_lock lock(check_mutex);
+                        done = checks;
+                    }
+                    // grouped by map, so that each file is read once
+                    std::ranges::sort(done, [](const SideCheck& a, const SideCheck& b) { return std::tie(a.town, a.area) < std::tie(b.town, b.area); });
+                    for (auto& check : done) {
+                        const auto on_town = ground(check.town, check.x, check.y);
+                        const auto on_area = ground(check.area, check.x, check.y);
+                        check.keep_in_town = on_town == 1 && on_area == 0;
+                        if (check.keep_in_town) {
+                            kept++;
+                            Log::Log("world map: the portal at %.0f,%.0f filed under map %u is on its ground and not on map %u's: it stays there", check.x, check.y, check.town, check.area);
+                        }
+                    }
+                    {
+                        std::scoped_lock lock(check_mutex);
+                        for (const auto& result : done) {
+                            for (auto& check : checks) {
+                                if (check.entry == result.entry && check.from_side == result.from_side) {
+                                    check.keep_in_town = result.keep_in_town;
+                                }
+                            }
+                        }
+                        check_stage = 3;
+                    }
+                    Log::Log("world map: %zu portals of towns checked against the ground in %llu ms, %zu stay in their town", done.size(), GetTickCount64() - began, kept);
+                });
+            }
+            else if (GetTickCount64() - check_started > 30000) {
+                Log::Log("world map: the archive could not be read, the portals of towns are moved to the area round them");
+                check_stage = 3;
+            }
+        }
+    }
+} // namespace
+
 // Builds the connections once the game's map information can be read (it cannot yet when the companion starts)
 void WorldMap::Build()
 {
     if (built || !has_pending || !InfoReady()) {
+        return;
+    }
+    if (check_stage < 3) {
+        BeginChecks();
         return;
     }
     built = true;
@@ -150,20 +276,17 @@ void WorldMap::Build()
     // A town and the explorable area around it share one set of coordinates (the portal between them has the same position
     // on both sides). Some portals of that area are filed under the town in the data, though their positions are the
     // area's: Arbor Bay's entrance to the Shards of Orr is filed under Vlox's Falls. Those are moved to the area, so a
-    // route to the dungeon starts at the entrance where it is, not in the town.
-    std::unordered_map<uint32_t, uint32_t> twin;
-    for (const auto& entry : document.connections) {
-        if (entry.from_x != entry.to_x || entry.from_y != entry.to_y) {
-            continue;
-        }
-        const auto from_town = IsPoint(static_cast<GW::Constants::MapID>(entry.from_map));
-        const auto to_town = IsPoint(static_cast<GW::Constants::MapID>(entry.to_map));
-        if (from_town != to_town) {
-            twin[from_town ? entry.from_map : entry.to_map] = from_town ? entry.to_map : entry.from_map;
-        }
+    // route to the dungeon starts at the entrance where it is, not in the town. Others, though, are the town's own (the
+    // exits of Kaineng Center to Raisu Pavilion and the Bukdek Byway): which is which was worked out from the ground each
+    // of the two maps has at the portal, and those stay where they are filed.
+    std::vector<char> keep_from(document.connections.size(), 0);
+    std::vector<char> keep_to(document.connections.size(), 0);
+    for (const auto& check : checks) {
+        (check.from_side ? keep_from : keep_to)[check.entry] = check.keep_in_town ? 1 : 0;
     }
-    Log::Log("world map: %zu towns share their coordinates with the area around them", twin.size());
-    for (auto& entry : document.connections) {
+    const auto& twin = twins;
+    for (size_t index = 0; index < document.connections.size(); index++) {
+        auto& entry = document.connections[index];
         const auto from = twin.find(entry.from_map);
         const auto to = twin.find(entry.to_map);
         const bool link = (from != twin.end() && from->second == entry.to_map) || (to != twin.end() && to->second == entry.from_map);
@@ -172,10 +295,10 @@ void WorldMap::Build()
         if (link || stays_in_town) {
             continue;
         }
-        if (from != twin.end()) {
+        if (from != twin.end() && !keep_from[index]) {
             entry.from_map = from->second;
         }
-        if (to != twin.end()) {
+        if (to != twin.end() && !keep_to[index]) {
             entry.to_map = to->second;
         }
     }

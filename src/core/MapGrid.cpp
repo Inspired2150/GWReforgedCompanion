@@ -383,6 +383,38 @@ std::shared_ptr<MapGrid::Grid> MapGrid::BuildForMap(const GW::Constants::MapID m
     return grid;
 }
 
+bool MapGrid::ReadFilePieces(const uint32_t file_id, std::vector<Trapezoid>& out)
+{
+    return file_id && ReadTrapezoids(file_id, out);
+}
+
+bool MapGrid::OnGround(const std::vector<Trapezoid>& pieces, const float x, const float y, const float tolerance)
+{
+    const auto inside = [&pieces](const float px, const float py) {
+        return std::ranges::any_of(pieces, [px, py](const Trapezoid& piece) {
+            if (py < piece.YB || py > piece.YT || piece.YT <= piece.YB) {
+                return false;
+            }
+            const auto t = (py - piece.YB) / (piece.YT - piece.YB);
+            const auto left = piece.XBL + t * (piece.XTL - piece.XBL);
+            const auto right = piece.XBR + t * (piece.XTR - piece.XBR);
+            return px >= std::min(left, right) && px <= std::max(left, right);
+        });
+    };
+    if (inside(x, y)) {
+        return true;
+    }
+    if (tolerance <= 0.f) {
+        return false;
+    }
+    for (const auto& [dx, dy] : {std::pair{1.f, 0.f}, {-1.f, 0.f}, {0.f, 1.f}, {0.f, -1.f}, {0.7f, 0.7f}, {-0.7f, 0.7f}, {0.7f, -0.7f}, {-0.7f, -0.7f}}) {
+        if (inside(x + dx * tolerance, y + dy * tolerance)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 size_t MapGrid::FileTrapezoidCount(const uint32_t file_id)
 {
     std::vector<Trapezoid> all;
