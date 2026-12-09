@@ -28,6 +28,7 @@
 #include "../core/MapIcons.h"
 #include "../core/MapGrid.h"
 #include "../core/MarkerLibrary.h"
+#include "../core/QuestGuard.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
@@ -434,7 +435,7 @@ namespace {
             draw_list->AddCircleFilled({at.x, at.y + radius * 0.45f}, bar * 0.62f, color);
         };
 
-        const auto active = GW::QuestMgr::GetActiveQuest();
+        const auto active = QuestGuard::ActiveQuest();
         if (active) {
             draw_one(*active, true);
         }

@@ -45,6 +45,19 @@ void QuestGuard::Shutdown()
     GW::UI::RemoveUIMessageCallback(&hook_entry);
 }
 
+GW::Constants::QuestID QuestGuard::ActiveQuestId()
+{
+    if (!Settled() && remembered != GW::Constants::QuestID::None && GW::QuestMgr::GetQuest(remembered)) {
+        return remembered;
+    }
+    return GW::QuestMgr::GetActiveQuestId();
+}
+
+GW::Quest* QuestGuard::ActiveQuest()
+{
+    return GW::QuestMgr::GetQuest(ActiveQuestId());
+}
+
 bool QuestGuard::RequestInfo(const GW::Quest* quest)
 {
     if (!quest) {

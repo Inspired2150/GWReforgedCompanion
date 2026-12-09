@@ -157,10 +157,10 @@ namespace {
     Destination ResolveDestination()
     {
         Destination destination;
-        const auto active = GW::QuestMgr::GetActiveQuest();
+        const auto active = QuestGuard::ActiveQuest();
         const bool marker_finite = active && std::isfinite(active->marker.x) && std::isfinite(active->marker.y);
         const bool quest_available = options.follow_quest && active && (marker_finite || active->map_to != GW::Constants::MapID::None);
-        if (has_custom && (!quest_available || (custom_overrides_quest && custom_quest_snapshot == GW::QuestMgr::GetActiveQuestId()))) {
+        if (has_custom && (!quest_available || (custom_overrides_quest && custom_quest_snapshot == QuestGuard::ActiveQuestId()))) {
             destination.valid = custom_map != GW::Constants::MapID::None;
             destination.map = custom_map;
             destination.world = custom_world;
@@ -710,7 +710,7 @@ void Navigation::SetWorldDestination(const GW::Vec2f& world, const GW::Constants
     options.marker_world_y = world.y;
     options.marker_map = static_cast<int>(map_id);
     custom_overrides_quest = true;
-    custom_quest_snapshot = GW::QuestMgr::GetActiveQuestId();
+    custom_quest_snapshot = QuestGuard::ActiveQuestId();
 }
 
 bool Navigation::SetDestinationToTarget()
@@ -841,7 +841,7 @@ void Navigation::Update(float)
             return;
         }
         const bool goal_changed = std::hypot(goal.x - route_goal.x, goal.y - route_goal.y) > 10.f || route_goal_map != goal_map;
-        const auto quest_id = destination.is_quest ? GW::QuestMgr::GetActiveQuestId() : GW::Constants::QuestID::None;
+        const auto quest_id = destination.is_quest ? QuestGuard::ActiveQuestId() : GW::Constants::QuestID::None;
         const bool quest_changed = route_quest_id != quest_id;
         // after the set distance, or at once if you have left the line
         const bool moved = std::hypot(here.x - route_origin.x, here.y - route_origin.y) > options.recalculate_distance || (route.size() >= 2 && StretchAt(route, here).second > OFF_ROUTE);
@@ -911,7 +911,7 @@ void Navigation::Draw(IDirect3DDevice9*)
                 }
             }
         }
-        if (const auto active = GW::QuestMgr::GetActiveQuest()) {
+        if (const auto active = QuestGuard::ActiveQuest()) {
             Log::Log("world map quests: active id=%u from=%u to=%u marker=%.0f,%.0f", static_cast<unsigned>(active->quest_id), static_cast<unsigned>(active->map_from), static_cast<unsigned>(active->map_to), active->marker.x, active->marker.y);
         }
     }
@@ -1151,7 +1151,7 @@ void Navigation::Draw(IDirect3DDevice9*)
             quest_icons.push_back({at, radius, quest.quest_id});
         };
         if (const auto log = GW::QuestMgr::GetQuestLog()) {
-            const auto active = GW::QuestMgr::GetActiveQuest();
+            const auto active = QuestGuard::ActiveQuest();
             for (const auto& quest : *log) {
                 if (active && quest.quest_id == active->quest_id) {
                     continue;
@@ -1159,7 +1159,7 @@ void Navigation::Draw(IDirect3DDevice9*)
                 draw_quest(quest, false);
             }
         }
-        if (const auto active = GW::QuestMgr::GetActiveQuest()) {
+        if (const auto active = QuestGuard::ActiveQuest()) {
             draw_quest(*active, true);
         }
     }
@@ -1185,7 +1185,7 @@ void Navigation::Draw(IDirect3DDevice9*)
     else if (!ImGui::GetIO().WantCaptureMouse) {
         if (const auto* icon = IconAt(ImGui::GetMousePos())) {
             if (const auto quest = GW::QuestMgr::GetQuest(icon->id)) {
-                DrawQuestTooltip(*quest, icon->id == GW::QuestMgr::GetActiveQuestId());
+                DrawQuestTooltip(*quest, icon->id == QuestGuard::ActiveQuestId());
             }
         }
     }
@@ -1195,7 +1195,7 @@ void Navigation::Draw(IDirect3DDevice9*)
             const auto& name = TextFor(*quest).name.string();
             ImGui::TextUnformatted(name.empty() ? "Quest" : name.c_str());
             ImGui::Separator();
-            const bool active = menu_quest == GW::QuestMgr::GetActiveQuestId();
+            const bool active = menu_quest == QuestGuard::ActiveQuestId();
             ImGui::BeginDisabled(active);
             if (ImGui::MenuItem(ICON_FA_FLAG "  Make active quest")) {
                 const auto id = menu_quest;

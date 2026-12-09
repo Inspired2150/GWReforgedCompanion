@@ -7,6 +7,11 @@
 namespace QuestGuard {
     void Init();
     void Shutdown();
+    // The quest you have chosen as your active one: not the one the game swaps in for a moment when it is asked about another quest, or
+    // when you arrive somewhere.
+    GW::Constants::QuestID ActiveQuestId();
+    GW::Quest* ActiveQuest();
+
     // Call every game frame.
     void Update();
 

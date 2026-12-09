@@ -617,7 +617,7 @@ void QuestTracker::Shutdown()
 
 void QuestTracker::Update(float)
 {
-    const auto quest_id = GW::QuestMgr::GetActiveQuestId();
+    const auto quest_id = QuestGuard::ActiveQuestId();
     if (quest_id == active_quest_id && !force_update) {
         return;
     }

@@ -26,6 +26,7 @@
 #include "../core/Input.h"
 #include "../core/MarkerLibrary.h"
 #include "../core/Paths.h"
+#include "../core/QuestGuard.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
 #include "../core/GameMapIcons.h"
@@ -1324,7 +1325,7 @@ namespace {
             draw_list->AddRectFilled({at.x - bar / 2.f, at.y - radius * 0.55f}, {at.x + bar / 2.f, at.y + radius * 0.12f}, color);
             draw_list->AddCircleFilled({at.x, at.y + radius * 0.45f}, bar * 0.62f, color);
         };
-        const auto active = GW::QuestMgr::GetActiveQuest();
+        const auto active = QuestGuard::ActiveQuest();
         if (active) {
             draw_one(*active, true);
         }
