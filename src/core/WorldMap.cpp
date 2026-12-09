@@ -405,6 +405,17 @@ bool WorldMap::MarkerPosition(const GW::Constants::MapID map_id, GW::Vec2f& worl
     return false;
 }
 
+GW::Constants::MapID WorldMap::TownOf(const GW::Constants::MapID area)
+{
+    Build();
+    for (const auto& [town, around] : twins) {
+        if (around == static_cast<uint32_t>(area)) {
+            return static_cast<GW::Constants::MapID>(town);
+        }
+    }
+    return GW::Constants::MapID::None;
+}
+
 bool WorldMap::IsPoint(const GW::Constants::MapID map_id)
 {
     const auto area = GW::Map::GetMapInfo(map_id);

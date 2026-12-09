@@ -44,6 +44,7 @@ public:
         bool calculating = false;
         bool pending = false;        // waiting for the map's pathing data before a route can be worked out
         bool unreachable = false;
+        GW::Constants::MapID locked_map = GW::Constants::MapID::None; // a mission outpost on the way that you have not unlocked: its door will not open
         float remaining = 0.f;       // game units left along the route on this map
         ImVec2 destination{};
         std::vector<ImVec2> route;   // from where you stand to the destination

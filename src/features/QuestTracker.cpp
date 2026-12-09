@@ -26,6 +26,7 @@
 #include "../core/WorldMap.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
+#include "Navigation.h"
 #include "QuestTracker.h"
 
 namespace {
@@ -887,6 +888,13 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                 y += 2.f;
                 if (!where.empty()) {
                     y += paint.Text(font, SMALL, TEXT_LEFT, y, SOFT_COLOR, "Travel to " + where + ".", right - TEXT_LEFT) + 3.f;
+                }
+                // the way there goes through a mission outpost that is not yours yet: say so, rather than let the door refuse
+                if (const auto locked = Navigation::Snapshot().locked_map; locked != GW::Constants::MapID::None) {
+                    const auto name = GameData::MapName(locked)->string();
+                    if (!name.empty()) {
+                        y += paint.Text(italic, SMALL, TEXT_LEFT, y, IM_COL32(236, 120, 104, 255), name + " is not unlocked yet, so its door will stay shut. Finish the missions before it first.", right - TEXT_LEFT) + 3.f;
+                    }
                 }
             }
             else {
