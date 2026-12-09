@@ -58,6 +58,10 @@ namespace WorldMap {
     // The town that stands inside an area (they share one set of coordinates), or None.
     GW::Constants::MapID TownOf(GW::Constants::MapID area);
 
+    // A mission outpost on the way from one map to another that you have not unlocked (the mission before it is not done), so that
+    // its door will not open; None when the way is open, or not known.
+    GW::Constants::MapID LockedOnTheWay(GW::Constants::MapID from, GW::Constants::MapID to);
+
     // The maps to travel through, starting with `from` and ending with `to`.
     std::vector<GW::Constants::MapID> FindMapPath(GW::Constants::MapID from, GW::Constants::MapID to);
     // Game positions of the entrances on `from` that lead to `to`.

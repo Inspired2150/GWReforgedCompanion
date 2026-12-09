@@ -647,17 +647,7 @@ Navigation::State Navigation::Snapshot()
         return state;
     }
     if (state.on_other_map) {
-        // a mission outpost on the way that is not unlocked yet (the mission before it is not done): the door to it will not open
-        const auto path = WorldMap::FindMapPath(GW::Map::GetMapID(), destination.map);
-        for (size_t i = 1; i < path.size() && state.locked_map == GW::Constants::MapID::None; i++) {
-            for (const auto candidate : {path[i], WorldMap::TownOf(path[i])}) {
-                const auto info = candidate != GW::Constants::MapID::None ? GW::Map::GetMapInfo(candidate) : nullptr;
-                if (info && info->type == GW::RegionType::MissionOutpost && !GW::Map::GetIsMapUnlocked(candidate)) {
-                    state.locked_map = candidate;
-                    break;
-                }
-            }
-        }
+        state.locked_map = WorldMap::LockedOnTheWay(GW::Map::GetMapID(), destination.map);
     }
     if (!state.on_other_map) {
         GW::Vec2f game;

@@ -416,6 +416,37 @@ GW::Constants::MapID WorldMap::TownOf(const GW::Constants::MapID area)
     return GW::Constants::MapID::None;
 }
 
+GW::Constants::MapID WorldMap::LockedOnTheWay(const GW::Constants::MapID from, const GW::Constants::MapID to)
+{
+    // asked for every quest on every frame, and the answer changes only when a mission is done
+    struct Answer {
+        GW::Constants::MapID locked = GW::Constants::MapID::None;
+        ULONGLONG at = 0;
+    };
+    static std::map<std::pair<uint32_t, uint32_t>, Answer> cache;
+    const auto now = GetTickCount64();
+    auto& answer = cache[{static_cast<uint32_t>(from), static_cast<uint32_t>(to)}];
+    if (answer.at && now - answer.at < 3000) {
+        return answer.locked;
+    }
+    answer.at = now;
+    answer.locked = GW::Constants::MapID::None;
+    if (from == to || to == GW::Constants::MapID::None) {
+        return answer.locked;
+    }
+    const auto path = FindMapPath(from, to);
+    for (size_t i = 1; i < path.size() && answer.locked == GW::Constants::MapID::None; i++) {
+        for (const auto candidate : {path[i], TownOf(path[i])}) {
+            const auto info = candidate != GW::Constants::MapID::None ? GW::Map::GetMapInfo(candidate) : nullptr;
+            if (info && (info->type == GW::RegionType::MissionOutpost || info->type == GW::RegionType::EotnMission || info->type == GW::RegionType::CooperativeMission || info->type == GW::RegionType::EliteMission) && !GW::Map::GetIsMapUnlocked(candidate)) {
+                answer.locked = candidate;
+                break;
+            }
+        }
+    }
+    return answer.locked;
+}
+
 bool WorldMap::IsPoint(const GW::Constants::MapID map_id)
 {
     const auto area = GW::Map::GetMapInfo(map_id);

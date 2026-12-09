@@ -890,7 +890,7 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                     y += paint.Text(font, SMALL, TEXT_LEFT, y, SOFT_COLOR, "Travel to " + where + ".", right - TEXT_LEFT) + 3.f;
                 }
                 // the way there goes through a mission outpost that is not yours yet: say so, rather than let the door refuse
-                if (const auto locked = Navigation::Snapshot().locked_map; locked != GW::Constants::MapID::None) {
+                if (const auto locked = active_quest_map != static_cast<GW::Constants::MapID>(0) ? WorldMap::LockedOnTheWay(map_id, active_quest_map) : GW::Constants::MapID::None; locked != GW::Constants::MapID::None) {
                     const auto name = GameData::MapName(locked)->string();
                     if (!name.empty()) {
                         y += paint.Text(italic, SMALL, TEXT_LEFT, y, IM_COL32(236, 120, 104, 255), name + " is not unlocked yet, so its door will stay shut. Finish the missions before it first.", right - TEXT_LEFT) + 3.f;
@@ -921,6 +921,16 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             paint.Icon("star", ICON_MIDDLE - 16.f, y + row / 2.f - 16.f, 32.f, 32.f);
             paint.Text(font, TITLE, TEXT_LEFT, y + 10.f, hovered ? TEXT_COLOR : EVENT_COLOR, name, wrap);
             y += row;
+            // the way there goes through a mission outpost that is not yours yet
+            {
+                GW::Vec2f unused;
+                const auto target = WorldMap::MarkerPosition(story->map_to, unused) ? story->map_to : story->map_from;
+                if (const auto locked = WorldMap::LockedOnTheWay(map_id, target); locked != GW::Constants::MapID::None) {
+                    if (const auto locked_name = GameData::MapName(locked)->string(); !locked_name.empty()) {
+                        y += paint.Text(italic, SMALL, TEXT_LEFT, y - 9.f, IM_COL32(236, 120, 104, 255), locked_name + " is not unlocked yet.", wrap) + 2.f - 9.f + 9.f;
+                    }
+                }
+            }
             // what is left to do on it, though it is not the active quest and nothing leads you there
             if (options.story_objectives && !story_objectives.empty() && !options.collapsed) {
                 y = DrawObjectives(paint, font, italic, story_objectives, y - 9.f, TEXT_LEFT, right, LINE, SMALL, story, true) + 9.f;
