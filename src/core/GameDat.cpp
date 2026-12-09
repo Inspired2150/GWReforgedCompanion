@@ -1,5 +1,7 @@
 #include "Common.h"
 
+#include <shared_mutex>
+
 #include <DirectXTex.h>
 
 #pragma warning(push)
@@ -47,6 +49,7 @@ namespace {
 #pragma pack(pop)
     static_assert(sizeof(MftEntry) == 24);
 
+    std::shared_mutex index_mutex; // the index is read by many threads, and read again when the game has downloaded more of the archive
     std::mutex load_mutex;
     std::atomic<bool> loaded{false};
     HANDLE mapping = nullptr;
@@ -245,10 +248,31 @@ namespace {
             CloseHandle(map);
             return false;
         }
+        const auto old_mapping = mapping;
         mapping = map;
         slots = std::move(new_slots);
         file_to_slot = std::move(new_index);
+        if (old_mapping) {
+            CloseHandle(old_mapping);
+        }
         return true;
+    }
+
+    // The game downloads maps and other files as they are first needed and adds them to the archive, so a file that was not
+    // there when the index was read may be there now. Read again, though not more than once in a while.
+    bool RefreshIndex()
+    {
+        static std::atomic<ULONGLONG> next_allowed{0};
+        const auto now = GetTickCount64();
+        auto allowed = next_allowed.load();
+        if (now < allowed || !next_allowed.compare_exchange_strong(allowed, now + 8000)) {
+            return false;
+        }
+        std::unique_lock lock(index_mutex);
+        const auto before = file_to_slot.size();
+        const bool done = ParseIndex();
+        Log::Log("Gw.dat: the index was read again: %zu entries, it had %zu", file_to_slot.size(), before);
+        return done;
     }
 
     bool EnsureLoaded()
@@ -491,7 +515,18 @@ bool GameDat::ReadFile(const uint32_t file_id, std::vector<uint8_t>& out, const 
     }
     std::vector<uint8_t> input;
     bool compressed = false;
-    if (!ReadRaw(file_id, stream_id, input, compressed)) {
+    bool read = false;
+    bool missing = false;
+    {
+        std::shared_lock lock(index_mutex);
+        read = ReadRaw(file_id, stream_id, input, compressed);
+        missing = !read && !file_to_slot.contains(file_id);
+    }
+    if (!read && missing && RefreshIndex()) {
+        std::shared_lock lock(index_mutex);
+        read = ReadRaw(file_id, stream_id, input, compressed);
+    }
+    if (!read) {
         return false;
     }
     if (compressed) {

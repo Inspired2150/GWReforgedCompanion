@@ -19,6 +19,7 @@ namespace {
     std::mutex mutex;
     Built built;                           // what the two textures show
     std::shared_ptr<const MapGrid::Grid> wanted; // the grid last asked for
+    ULONGLONG retry_at = 0; // the picture could not be made (the game has not downloaded the map yet): asked again then
     IDirect3DTexture9** whole = nullptr;
     IDirect3DTexture9** walkable = nullptr;
 
@@ -81,6 +82,8 @@ namespace {
             TerrainBake::Image image;
             if (!file_id || !GameDat::ReadFile(file_id, file, 1) || !TerrainBake::Bake(file.data(), file.size(), GameDat::ReadImage, image)) {
                 Log::Log("no ground picture for map %u (file %u)", static_cast<unsigned>(grid->map_id), file_id);
+                std::scoped_lock lock(mutex);
+                retry_at = GetTickCount64() + 6000;
                 return;
             }
             auto cut = CutToWalkable(image, *grid);
@@ -99,7 +102,15 @@ bool GroundPicture::Get(const std::shared_ptr<const MapGrid::Grid>& grid, Pictur
     if (!grid) {
         return false;
     }
-    if (grid != wanted) {
+    bool again = false;
+    {
+        std::scoped_lock lock(mutex);
+        again = retry_at && GetTickCount64() > retry_at && built.map != grid->map_id;
+        if (again) {
+            retry_at = 0;
+        }
+    }
+    if (grid != wanted || again) {
         Request(grid);
     }
     std::scoped_lock lock(mutex);

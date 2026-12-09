@@ -202,6 +202,7 @@ namespace {
     struct Loaded {
         MapGrid::LoadState state = MapGrid::LoadState::Pending;
         std::shared_ptr<const MapGrid::Grid> grid;
+        ULONGLONG failed_at = 0; // a map the game has not downloaded yet may be there later
     };
     std::unordered_map<uint32_t, Loaded> loaded_maps;
 
@@ -575,7 +576,10 @@ MapGrid::LoadState MapGrid::ForMap(const GW::Constants::MapID map_id, const uint
     {
         std::scoped_lock lock(mutex);
         const auto found = loaded_maps.find(key);
-        if (found != loaded_maps.end()) {
+        if (found != loaded_maps.end() && found->second.state == LoadState::Failed && GetTickCount64() - found->second.failed_at > 12000) {
+            loaded_maps.erase(found); // try again
+        }
+        else if (found != loaded_maps.end()) {
             grid = found->second.grid;
             return found->second.state;
         }
@@ -584,6 +588,7 @@ MapGrid::LoadState MapGrid::ForMap(const GW::Constants::MapID map_id, const uint
     if (!file_id) {
         std::scoped_lock lock(mutex);
         loaded_maps[key].state = LoadState::Failed;
+        loaded_maps[key].failed_at = GetTickCount64();
         return LoadState::Failed;
     }
     Worker::Enqueue([map_id, key, file_id] {
@@ -603,6 +608,7 @@ MapGrid::LoadState MapGrid::ForMap(const GW::Constants::MapID map_id, const uint
         auto& entry = loaded_maps[key];
         entry.grid = built_grid;
         entry.state = built_grid ? LoadState::Ready : LoadState::Failed;
+        entry.failed_at = GetTickCount64();
     });
     return LoadState::Pending;
 }
