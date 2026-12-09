@@ -161,8 +161,7 @@ void WorldMap::Init()
 
 
 namespace {
-    // Works out, for each portal filed under a town that has an area round it, whether it is on the town's ground or the area's. It
-    // takes a moment (two map files for each pair), so it is done in the background, and the connections are built when it is done.
+    // Finds the towns that have an area round them, and which of their portals are the town's own and not the area's
     void BeginChecks()
     {
         if (check_stage == 0) {
@@ -188,84 +187,18 @@ namespace {
                 if (link) {
                     continue;
                 }
+                // Kaineng Center is a city of its own whose exits (to Raisu Pavilion, to the Bukdek Byway) are in the city: Bejunkan Pier
+                // only leads into it, and a route that went out to the Pier for them led back in through the same door.
+                const auto own_exits = [](const uint32_t map) { return map == static_cast<uint32_t>(GW::Constants::MapID::Kaineng_Center_outpost) || map == static_cast<uint32_t>(GW::Constants::MapID::Kaineng_Center_Canthan_New_Year_outpost); };
                 if (from != twins.end()) {
-                    checks.push_back({index, true, entry.from_map, from->second, entry.from_x, entry.from_y, entry.from_wm_x, entry.from_wm_y, false});
+                    checks.push_back({index, true, entry.from_map, from->second, entry.from_x, entry.from_y, entry.from_wm_x, entry.from_wm_y, own_exits(entry.from_map)});
                 }
                 if (to != twins.end()) {
-                    checks.push_back({index, false, entry.to_map, to->second, entry.to_x, entry.to_y, entry.to_wm_x, entry.to_wm_y, false});
+                    checks.push_back({index, false, entry.to_map, to->second, entry.to_x, entry.to_y, entry.to_wm_x, entry.to_wm_y, own_exits(entry.to_map)});
                 }
             }
         }
-        if (check_stage == 1) {
-            // the archive is read through the game's own file, which is not there yet when the companion starts
-            if (GameDat::IsLoaded()) {
-                check_stage = 2;
-                Worker::Enqueue([] {
-                    const auto began = GetTickCount64();
-                    std::map<uint32_t, std::vector<MapGrid::Trapezoid>> pieces;
-                    const auto ground = [&pieces](const uint32_t map, const float x, const float y) {
-                        const auto file = WorldMap::FileId(static_cast<GW::Constants::MapID>(map));
-                        if (!file) {
-                            return -1;
-                        }
-                        auto found = pieces.find(map);
-                        if (found == pieces.end()) {
-                            if (pieces.size() > 8) {
-                                pieces.clear();
-                            }
-                            std::vector<MapGrid::Trapezoid> read;
-                            if (!MapGrid::ReadFilePieces(file, read)) {
-                                read.clear();
-                            }
-                            found = pieces.emplace(map, std::move(read)).first;
-                        }
-                        if (found->second.empty()) {
-                            return -1;
-                        }
-                        return MapGrid::OnGround(found->second, x, y, 250.f) ? 1 : 0;
-                    };
-                    size_t kept = 0;
-                    std::vector<SideCheck> done;
-                    {
-                        std::scoped_lock lock(check_mutex);
-                        done = checks;
-                    }
-                    // grouped by map, so that each file is read once
-                    std::ranges::sort(done, [](const SideCheck& a, const SideCheck& b) { return std::tie(a.town, a.area) < std::tie(b.town, b.area); });
-                    for (auto& check : done) {
-                        const auto on_town = ground(check.town, check.x, check.y);
-                        const auto on_area = ground(check.area, check.x, check.y);
-                        check.keep_in_town = on_town == 1 && on_area == 0;
-                        {
-                            ImVec2 low{}, high{};
-                            const bool has = WorldMap::Bounds(static_cast<GW::Constants::MapID>(check.area), low, high);
-                            Log::Log("world map: portal at %.0f,%.0f (world map %.0f,%.0f) filed under map %u (ground there: %d) with area map %u (ground there: %d); the area on the world map: %s %.0f,%.0f to %.0f,%.0f", check.x, check.y, check.world_x, check.world_y, check.town, on_town, check.area, on_area,
-                                     has ? "yes" : "none", low.x, low.y, high.x, high.y);
-                        }
-                        if (check.keep_in_town) {
-                            kept++;
-                            Log::Log("world map: the portal at %.0f,%.0f filed under map %u is on its ground and not on map %u's: it stays there", check.x, check.y, check.town, check.area);
-                        }
-                    }
-                    {
-                        std::scoped_lock lock(check_mutex);
-                        for (const auto& result : done) {
-                            for (auto& check : checks) {
-                                if (check.entry == result.entry && check.from_side == result.from_side) {
-                                    check.keep_in_town = result.keep_in_town;
-                                }
-                            }
-                        }
-                        check_stage = 3;
-                    }
-                    Log::Log("world map: %zu portals of towns checked against the ground in %llu ms, %zu stay in their town", done.size(), GetTickCount64() - began, kept);
-                });
-            }
-            else if (GetTickCount64() - check_started > 30000) {
-                Log::Log("world map: the archive could not be read, the portals of towns are moved to the area round them");
-                check_stage = 3;
-            }
-        }
+        check_stage = 3;
     }
 } // namespace
 
