@@ -329,6 +329,30 @@ namespace {
         if (!GameDat::ReadFile(file_id, bytes, stream_id) || bytes.size() < 4) {
             return false;
         }
+        // A model file ("ffna") can carry its picture as a chunk of its own (type 0xFA3): a few weapons keep their icon this way
+        if (memcmp(bytes.data(), "ffna", 4) == 0) {
+            constexpr uint32_t kInlineTexture = 0xFA3;
+            size_t at = 5;
+            bool found = false;
+            while (at + 8 <= bytes.size()) {
+                uint32_t id = 0, size = 0;
+                memcpy(&id, &bytes[at], 4);
+                memcpy(&size, &bytes[at + 4], 4);
+                if (at + 8 + static_cast<size_t>(size) > bytes.size()) {
+                    break;
+                }
+                if (id == kInlineTexture) {
+                    bytes.erase(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(at + 8));
+                    bytes.resize(size);
+                    found = true;
+                    break;
+                }
+                at += 8 + static_cast<size_t>(size);
+            }
+            if (!found || bytes.size() < 4) {
+                return false;
+            }
+        }
         if (memcmp(bytes.data(), "DDS", 3) == 0) {
             return DecodeDds(bytes.data(), bytes.size(), argb, width, height);
         }
