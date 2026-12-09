@@ -188,6 +188,9 @@ namespace {
         }
         if (now - asked > 4000) {
             for (const auto candidate : candidates) {
+                GameDat::Describe(candidate, "an item's picture");
+            }
+            for (const auto candidate : candidates) {
                 if (const auto texture = picture(candidate, 0); texture && *texture) {
                     return texture;
                 }

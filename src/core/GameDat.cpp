@@ -514,6 +514,36 @@ IDirect3DTexture9** GameDat::Texture(const uint32_t file_id, const uint32_t stre
     return slot;
 }
 
+void GameDat::Describe(const uint32_t file_id, const char* what)
+{
+    static std::set<uint32_t> told;
+    static std::mutex told_mutex;
+    {
+        std::scoped_lock lock(told_mutex);
+        if (!told.insert(file_id).second) {
+            return;
+        }
+    }
+    std::string name = what;
+    Worker::Enqueue([file_id, name] {
+        for (uint32_t stream = 0; stream < 4; stream++) {
+            std::vector<uint8_t> bytes;
+            if (!ReadFile(file_id, bytes, stream)) {
+                Log::Log("archive file %u (%s) stream %u: not readable", file_id, name.c_str(), stream);
+                continue;
+            }
+            char head[40] = {};
+            for (size_t i = 0; i < std::min<size_t>(bytes.size(), 12); i++) {
+                snprintf(head + i * 3, 4, "%02X ", bytes[i]);
+            }
+            std::vector<uint32_t> argb;
+            int width = 0, height = 0;
+            const bool picture = DecodeTexture(file_id, stream, argb, width, height);
+            Log::Log("archive file %u (%s) stream %u: %zu bytes, starts %s, %s %dx%d", file_id, name.c_str(), stream, bytes.size(), head, picture ? "a picture" : "not a picture", width, height);
+        }
+    });
+}
+
 IDirect3DTexture9** GameDat::DyedTexture(const uint32_t file_id, const uint32_t stream_id, const uint32_t dye)
 {
     DyeLook look{};
