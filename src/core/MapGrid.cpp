@@ -596,6 +596,9 @@ MapGrid::LoadState MapGrid::ForMap(const GW::Constants::MapID map_id, const uint
             built_grid->map_id = map_id;
         }
         Log::Log("map grid for map %u (file %u): %s, %zu trapezoids", static_cast<unsigned>(map_id), file_id, built_grid ? "ok" : "failed", all.size());
+        if (!built_grid) {
+            GameDat::Describe(file_id, "a map that could not be read");
+        }
         std::scoped_lock lock(mutex);
         auto& entry = loaded_maps[key];
         entry.grid = built_grid;
