@@ -691,16 +691,24 @@ bool WorldMap::PortalPositions(const GW::Constants::MapID from, const GW::Consta
 {
     Build();
     positions.clear();
+    std::vector<GW::Vec2f> shared; // where the town and the area round it are one place: that is the way from one to the other
     for (const auto& connection : connections) {
         if (connection.no_position) {
             continue;
         }
-        if (connection.from == from && connection.to == to) {
-            positions.push_back(connection.from_game);
+        const bool forward = connection.from == from && connection.to == to;
+        const bool backward = !connection.one_way && connection.to == from && connection.from == to;
+        if (!forward && !backward) {
+            continue;
         }
-        else if (!connection.one_way && connection.to == from && connection.from == to) {
-            positions.push_back(connection.to_game);
+        const auto& here = forward ? connection.from_game : connection.to_game;
+        positions.push_back(here);
+        if (connection.from_game.x == connection.to_game.x && connection.from_game.y == connection.to_game.y) {
+            shared.push_back(here);
         }
+    }
+    if (!shared.empty()) {
+        positions = shared;
     }
     return !positions.empty();
 }

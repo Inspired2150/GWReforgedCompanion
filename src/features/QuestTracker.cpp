@@ -904,6 +904,9 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                 if (!where.empty()) {
                     y += paint.Text(font, SMALL, TEXT_LEFT, y, SOFT_COLOR, "Travel to " + where + ".", right - TEXT_LEFT) + 3.f;
                 }
+                if (active && active_quest_map == map_id && !(std::isfinite(active->marker.x) && std::isfinite(active->marker.y))) {
+                    y += paint.Text(italic, SMALL, TEXT_LEFT, y, DONE_COLOR, "The game does not say where in this zone it goes, so there is no line to follow.", right - TEXT_LEFT) + 3.f;
+                }
                 if (!hub.empty()) {
                     y += paint.Text(italic, SMALL, TEXT_LEFT, y, EVENT_COLOR, "There is no way on foot from here. Travel to " + hub + " by the map first.", right - TEXT_LEFT) + 3.f;
                 }

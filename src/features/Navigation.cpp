@@ -312,22 +312,30 @@ namespace {
 
     bool ConnectionPair(const GW::Constants::MapID from, const GW::Constants::MapID to, GW::Vec2f& exit, GW::Vec2f& entry)
     {
+        bool found = false;
         for (const auto& connection : WorldMap::Connections()) {
             if (connection.no_position) {
                 continue;
             }
-            if (connection.from == from && connection.to == to) {
-                exit = connection.from_game;
-                entry = connection.to_game;
-                return true;
+            const bool forward = connection.from == from && connection.to == to;
+            const bool backward = !connection.one_way && connection.from == to && connection.to == from;
+            if (!forward && !backward) {
+                continue;
             }
-            if (!connection.one_way && connection.from == to && connection.to == from) {
-                exit = connection.to_game;
-                entry = connection.from_game;
+            // a town and the area round it are one place: where they share coordinates is the way from one to the other, and any other connection
+            // between them (a one-way one at the far side of the area, say) is not
+            const bool shared = connection.from_game.x == connection.to_game.x && connection.from_game.y == connection.to_game.y;
+            if (found && !shared) {
+                continue;
+            }
+            exit = forward ? connection.from_game : connection.to_game;
+            entry = forward ? connection.to_game : connection.from_game;
+            found = true;
+            if (shared) {
                 return true;
             }
         }
-        return false;
+        return found;
     }
 
     // The route over the world map ends where a dungeon begins: inside it there is no walk to draw there
