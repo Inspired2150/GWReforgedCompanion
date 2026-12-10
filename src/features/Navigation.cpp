@@ -12,6 +12,7 @@
 
 #include "../core/EncString.h"
 #include "../core/QuestGuard.h"
+#include "../core/QuestMarkers.h"
 #include "../core/GameData.h"
 #include "../core/Input.h"
 #include "../core/MapGrid.h"
@@ -174,6 +175,16 @@ namespace {
             if (marker_finite) {
                 bool exact = false;
                 found = WorldMap::PositionOnWorldMap(destination.map, {active->marker.x, active->marker.y}, destination.world, exact);
+            }
+            if (!found) {
+                // the game gives no marker for it now, but it has been seen to lead somewhere
+                GW::Constants::MapID learned_map{};
+                GW::Vec2f learned{};
+                bool exact = false;
+                if (QuestMarkers::Latest(active->quest_id, learned_map, learned) && WorldMap::PositionOnWorldMap(learned_map, learned, destination.world, exact)) {
+                    destination.map = learned_map;
+                    found = true;
+                }
             }
             if (!found && destination.map != GW::Map::GetMapID()) {
                 found = WorldMap::MarkerPosition(destination.map, destination.world);
@@ -1182,6 +1193,18 @@ void Navigation::Draw(IDirect3DDevice9*)
             // the quest's own marker where it can be trusted, the same spot the route leads to; else the zone's icon
             if (marker_finite) {
                 found = WorldMap::PositionOnWorldMap(map, {quest.marker.x, quest.marker.y}, world, exact);
+            }
+            if (!found) {
+                // where the quest was last seen to lead, when it has been followed before
+                GW::Constants::MapID learned_map{};
+                GW::Vec2f learned{};
+                if (QuestMarkers::Latest(quest.quest_id, learned_map, learned)) {
+                    const auto learned_info = GW::Map::GetMapInfo(learned_map);
+                    if (learned_info && learned_info->continent == view.continent) {
+                        map = learned_map;
+                        found = WorldMap::PositionOnWorldMap(learned_map, learned, world, exact);
+                    }
+                }
             }
             if (!found) {
                 found = WorldMap::MarkerPosition(map, world);

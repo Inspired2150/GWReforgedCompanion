@@ -18,6 +18,7 @@
 
 #include "../core/EncString.h"
 #include "../core/QuestGuard.h"
+#include "../core/QuestMarkers.h"
 #include "../core/Fonts.h"
 #include "../core/GameData.h"
 #include "../core/Log.h"
@@ -605,6 +606,7 @@ void QuestTracker::Init()
 
 void QuestTracker::Shutdown()
 {
+    QuestMarkers::Save();
     GW::UI::RemoveUIMessageCallback(&hook_entry);
     if (quest_log_callback) {
         GW::Hook::RemoveHook(quest_log_callback);
@@ -617,6 +619,7 @@ void QuestTracker::Shutdown()
 
 void QuestTracker::Update(float)
 {
+    QuestMarkers::Update();
     const auto quest_id = QuestGuard::ActiveQuestId();
     if (quest_id == active_quest_id && !force_update) {
         return;
@@ -1027,5 +1030,34 @@ void QuestTracker::DrawPage()
     Toggle("Folded", &options.collapsed, "Only the active quest's name. Clicking the name does the same.");
     Choice("Completed objectives", &options.completed_objectives, completed_names, 3);
     Toggle("Double-click a quest to travel", &options.double_click_to_travel, "In an outpost, double-click a quest log entry to travel to the closest outpost.");
+    EndCard();
+
+    // what has been learned of where quests lead: the game gives that only for the quest that is active
+    BeginCard("Learned quest places", ICON_FA_MAP_MARKER_ALT);
+    {
+        // the Guild Wars Wiki counts 721 quests
+        constexpr size_t kQuestsInTheGame = 721;
+        const auto known = QuestMarkers::Count();
+        size_t in_log = 0;
+        size_t in_log_known = 0;
+        if (const auto log = GW::QuestMgr::GetQuestLog()) {
+            for (const auto& quest : *log) {
+                if (!quest.name) {
+                    continue;
+                }
+                in_log++;
+                in_log_known += QuestMarkers::Known(quest.quest_id) ? 1 : 0;
+            }
+        }
+        const auto overall = std::min(1.f, static_cast<float>(known) / static_cast<float>(kQuestsInTheGame));
+        const auto text = std::format("{} of {} quests, {:.1f}%", known, kQuestsInTheGame, overall * 100.f);
+        ImGui::ProgressBar(overall, {-1.f, 0.f}, text.c_str());
+        if (in_log) {
+            const auto mine = static_cast<float>(in_log_known) / static_cast<float>(in_log);
+            const auto mine_text = std::format("In your quest log: {} of {} ({:.0f}%)", in_log_known, in_log, mine * 100.f);
+            ImGui::ProgressBar(mine, {-1.f, 0.f}, mine_text.c_str());
+        }
+        Note("Each time you follow a quest, the place the game marks for it is kept, so that quests you are not following can be shown where they go. It is saved in quest_markers.txt next to your settings.");
+    }
     EndCard();
 }
