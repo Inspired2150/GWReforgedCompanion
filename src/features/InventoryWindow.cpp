@@ -1268,6 +1268,14 @@ namespace {
                         else {
                             const bool sent = GW::Items::DropItem(found, found->quantity);
                             Log::Log("inventory window: the drop was %s", sent ? "sent" : "refused");
+                            // a drop the game accepts takes the item out of the bags: look again a moment later, and say what became of it
+                            Later(1500, [item_id] {
+                                GW::GameThread::Enqueue([item_id] {
+                                    const auto after = GW::Items::GetItemById(item_id);
+                                    const auto bag = after && after->bag ? static_cast<int>(after->bag->bag_id()) : -1;
+                                    Log::Log("inventory window: item %u a moment after the drop: %s (bag %d)", item_id, after ? "still there" : "gone", bag);
+                                });
+                            });
                         }
                     });
                 }
