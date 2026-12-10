@@ -51,6 +51,7 @@ namespace {
     std::atomic<ULONGLONG> upgrade_busy_until = 0; // the game is asking about an upgrade: leave its windows alone
     std::atomic<uint32_t> upgrade_pending = 0; // an upgrade the player has picked up, waiting to be given to a piece
     std::atomic<uint32_t> upgrade_mode = 0xB;  // what the held thing is to the game's mouse messages: 0xB an upgrade, 0xC a dye
+    std::atomic<uint32_t> destroy_pending = 0; // an item let go of over the world where it cannot be dropped: asked about before it is destroyed
     std::atomic<uint32_t> kit_pending = 0;     // a kit the player has picked up, waiting for the item to use it on
     std::atomic<int> window_rect[4] = {0, 0, 0, 0}; // where the window is on the screen, for the game thread
     int selected_bag = 0;
@@ -1084,6 +1085,55 @@ namespace {
         });
     }
 
+    // "Destroy it for good?", for an item let go of over the world in a town, where it cannot be dropped
+    void DestroyPrompt(ImFont* font, const float u, const ImVec2& min, const ImVec2& max, const float from_bottom)
+    {
+        const auto item_id = destroy_pending.load();
+        if (!item_id) {
+            return;
+        }
+        const auto item = GW::Items::GetItemById(item_id);
+        if (!item) {
+            destroy_pending.store(0);
+            return;
+        }
+        const auto size = 14.f * u * Fonts::HudScale();
+        const auto& name = Decoded(item->complete_name_enc);
+        const std::string text = "Destroy " + (name.empty() ? std::string("this item") : name) + (item->quantity > 1 ? std::format(" (all {})", static_cast<unsigned>(item->quantity)) : std::string()) + " for good? It cannot be dropped here.";
+        const auto text_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str()).x;
+        const auto destroy_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, "Destroy").x + 16.f * u;
+        const auto cancel_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, "Cancel").x + 16.f * u;
+        const auto pad = 10.f * u;
+        const auto total = text_width + pad * 4.f + destroy_width + cancel_width;
+        const ImVec2 box_min{std::round((min.x + max.x) / 2.f - total / 2.f), std::round(max.y - from_bottom * u)};
+        const ImVec2 box_max{std::round((min.x + max.x) / 2.f + total / 2.f), std::round(max.y - from_bottom * u + size + pad * 1.4f)};
+        auto* draw_list = ImGui::GetForegroundDrawList();
+        draw_list->AddRectFilled(box_min, box_max, IM_COL32(52, 20, 14, 248));
+        draw_list->AddRect(box_min, box_max, IM_COL32(220, 130, 70, 255));
+        draw_list->AddText(font, size, {box_min.x + pad, box_min.y + pad * 0.7f}, IM_COL32(255, 214, 180, 255), text.c_str());
+        const auto button = [&](const float right_edge, const float width, const char* label, const bool danger) {
+            const ImVec2 button_min{right_edge - width, box_min.y + pad * 0.35f};
+            const ImVec2 button_max{right_edge, box_max.y - pad * 0.35f};
+            const bool over = Over(button_min, button_max);
+            draw_list->AddRectFilled(button_min, button_max, danger ? (over ? IM_COL32(150, 52, 36, 255) : IM_COL32(110, 38, 28, 255)) : (over ? IM_COL32(86, 72, 46, 255) : IM_COL32(54, 46, 32, 255)));
+            draw_list->AddRect(button_min, button_max, IM_COL32(236, 208, 140, 200));
+            draw_list->AddText(font, size, {button_min.x + 8.f * u, button_min.y + (button_max.y - button_min.y - size) / 2.f}, CREAM, label);
+            return over && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+        };
+        if (button(box_max.x - pad * 0.5f, cancel_width, "Cancel", false)) {
+            destroy_pending.store(0);
+        }
+        else if (button(box_max.x - pad * 0.5f - cancel_width - pad * 0.5f, destroy_width, "Destroy", true)) {
+            destroy_pending.store(0);
+            GW::GameThread::Enqueue([item_id] {
+                if (const auto found = GW::Items::GetItemById(item_id)) {
+                    Log::Log("inventory window: destroying item %u", item_id);
+                    GW::Items::DestroyItem(item_id);
+                }
+            });
+        }
+    }
+
     // The line shown while a kit waits for an item, with a way out. True when Cancel was pressed.
     void KitPrompt(ImFont* font, const float u, const ImVec2& min, const ImVec2& max, const float from_bottom)
     {
@@ -1189,6 +1239,30 @@ namespace {
             return;
         }
         const auto item = GW::Items::GetItemById(item_id);
+        // let go over the world, outside all of these windows: dropped where it can be, destroyed (after asking) where it cannot
+        if (item && to.kind == Spot::None) {
+            const auto inside = [&mouse](const std::atomic<int> (&rect)[4], const bool shown) {
+                return shown && mouse.x >= static_cast<float>(rect[0].load()) && mouse.x < static_cast<float>(rect[2].load()) && mouse.y >= static_cast<float>(rect[1].load()) && mouse.y < static_cast<float>(rect[3].load());
+            };
+            const bool over_window = inside(window_rect, window_open.load()) || inside(bags_rect, bags_shown.load()) || inside(bank_rect, bank_open.load());
+            if (!over_window) {
+                if (from.kind != Spot::BagSlot) {
+                    Toast("Put it in the bags first.");
+                }
+                else if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable) {
+                    GW::GameThread::Enqueue([item_id] {
+                        if (const auto found = GW::Items::GetItemById(item_id)) {
+                            Log::Log("inventory window: dropping item %u (%u)", item_id, static_cast<unsigned>(found->quantity));
+                            GW::Items::DropItem(found, found->quantity);
+                        }
+                    });
+                }
+                else {
+                    destroy_pending.store(item_id);
+                }
+            }
+            return;
+        }
         if (!item || to.kind == Spot::None || (to.kind == from.kind && to.a == from.a && to.b == from.b)) {
             return;
         }
@@ -2435,6 +2509,7 @@ namespace {
         }
 
         KitPrompt(font, u, min, max, 140.f);
+        DestroyPrompt(font, u, min, max, 190.f);
         // a notice, above the bottom bar
         if (GetTickCount64() < toast_until) {
             const auto size = 14.f * u * Fonts::HudScale();
@@ -2999,6 +3074,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9*)
     }
 
     KitPrompt(font, u, min, max, 92.f);
+    DestroyPrompt(font, u, min, max, 140.f);
     // an upgrade is waiting for a piece: say so, with a way out
     if (waiting_upgrade) {
         const auto upgrade = GW::Items::GetItemById(waiting_upgrade);
