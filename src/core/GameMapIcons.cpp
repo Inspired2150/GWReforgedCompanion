@@ -49,6 +49,7 @@ namespace {
             case 191474: icon = MapIcons::Icon::Shrine; return true;     // resurrection shrine
             case 191482: icon = MapIcons::Icon::Merchant; return true;   // someone who trades
             case 302777: icon = MapIcons::Icon::Key; return true;        // a key
+            case 302779: icon = MapIcons::Icon::Boss; return true;       // a boss, as the game marks it: the red skull
             case 302781: icon = MapIcons::Icon::Scroll; return true;     // a scroll
             case 302783: // to the level above
             case 302784: { // to the level below
