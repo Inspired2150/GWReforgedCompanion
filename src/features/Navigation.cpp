@@ -310,8 +310,8 @@ namespace {
         return MapGrid::ForMap(map_id, WorldMap::FileId(map_id), grid);
     }
 
-    // `near` is where the walk on `from` starts: of several ways between a town and the area round it, the one closest to it is taken
-    bool ConnectionPair(const GW::Constants::MapID from, const GW::Constants::MapID to, GW::Vec2f& exit, GW::Vec2f& entry, const GW::Vec2f* near = nullptr)
+    // `walk_from` is where the walk on `from` starts: of several ways between a town and the area round it, the one closest to it is taken
+    bool ConnectionPair(const GW::Constants::MapID from, const GW::Constants::MapID to, GW::Vec2f& exit, GW::Vec2f& entry, const GW::Vec2f* walk_from = nullptr)
     {
         bool found = false;
         float best = FLT_MAX;
@@ -329,7 +329,7 @@ namespace {
             // between them (a one-way one at the far side of the area, say) is not
             const bool shared = connection.from_game.x == connection.to_game.x && connection.from_game.y == connection.to_game.y;
             const auto here = forward ? connection.from_game : connection.to_game;
-            const auto distance = near ? std::hypot(here.x - near->x, here.y - near->y) : 0.f;
+            const auto distance = walk_from ? std::hypot(here.x - walk_from->x, here.y - walk_from->y) : 0.f;
             if (found && (!shared_chosen && !shared)) {
                 continue;
             }
