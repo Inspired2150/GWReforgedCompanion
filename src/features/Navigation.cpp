@@ -310,9 +310,12 @@ namespace {
         return MapGrid::ForMap(map_id, WorldMap::FileId(map_id), grid);
     }
 
-    bool ConnectionPair(const GW::Constants::MapID from, const GW::Constants::MapID to, GW::Vec2f& exit, GW::Vec2f& entry)
+    // `near` is where the walk on `from` starts: of several ways between a town and the area round it, the one closest to it is taken
+    bool ConnectionPair(const GW::Constants::MapID from, const GW::Constants::MapID to, GW::Vec2f& exit, GW::Vec2f& entry, const GW::Vec2f* near = nullptr)
     {
         bool found = false;
+        float best = FLT_MAX;
+        bool shared_chosen = false;
         for (const auto& connection : WorldMap::Connections()) {
             if (connection.no_position) {
                 continue;
@@ -325,15 +328,22 @@ namespace {
             // a town and the area round it are one place: where they share coordinates is the way from one to the other, and any other connection
             // between them (a one-way one at the far side of the area, say) is not
             const bool shared = connection.from_game.x == connection.to_game.x && connection.from_game.y == connection.to_game.y;
-            if (found && !shared) {
+            const auto here = forward ? connection.from_game : connection.to_game;
+            const auto distance = near ? std::hypot(here.x - near->x, here.y - near->y) : 0.f;
+            if (found && (!shared_chosen && !shared)) {
                 continue;
             }
-            exit = forward ? connection.from_game : connection.to_game;
+            if (found && shared_chosen && (!shared || distance >= best)) {
+                continue;
+            }
+            if (found && !shared_chosen && shared) {
+                best = FLT_MAX; // a shared one beats any other
+            }
+            exit = here;
             entry = forward ? connection.to_game : connection.from_game;
             found = true;
-            if (shared) {
-                return true;
-            }
+            shared_chosen = shared;
+            best = std::min(best, distance);
         }
         return found;
     }
@@ -408,7 +418,8 @@ namespace {
         GW::Vec2f exit{};
         GW::Vec2f next_entry{};
         if (index + 1 < detailed_world.path.size()) {
-            if (!ConnectionPair(detailed_world.path[index], detailed_world.path[index + 1], exit, next_entry)) {
+            const GW::Vec2f walk_start{detailed_world.entry.x, detailed_world.entry.y};
+            if (!ConnectionPair(detailed_world.path[index], detailed_world.path[index + 1], exit, next_entry, &walk_start)) {
                 detailed_world.index++;
                 if (detailed_world.index >= detailed_world.path.size()) {
                     detailed_world.building = false;
