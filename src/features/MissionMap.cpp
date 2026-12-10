@@ -1377,7 +1377,7 @@ namespace {
             if (!view.Contains(pos)) {
                 continue;
             }
-            if (living->GetHasBossGlow() || TargetFrame::UsedAnElite(living->agent_id)) {
+            if (GameData::IsBoss(living)) {
                 bosses.push_back(pos);
                 continue;
             }

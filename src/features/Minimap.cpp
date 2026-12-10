@@ -748,7 +748,7 @@ void Minimap::Draw(IDirect3DDevice9*)
                     const auto radius = options.agent_size * (living->agent_id == target_id ? 1.35f : 1.f);
                     // someone with a service gets their icon instead of a dot
                     const bool has_icon = options.show_townspeople && living->login_number == 0 && living->allegiance != GW::Constants::Allegiance::Enemy && MissionMap::HasServiceAt(living->pos.x, living->pos.y);
-                    const bool boss = living->allegiance == GW::Constants::Allegiance::Enemy && living->GetIsAlive() && (living->GetHasBossGlow() || TargetFrame::UsedAnElite(living->agent_id));
+                    const bool boss = living->GetIsAlive() && GameData::IsBoss(living);
                     if (boss) {
                         deferred_bosses.push_back({at, living->agent_id == target_id});
                     }

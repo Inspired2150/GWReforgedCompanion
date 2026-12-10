@@ -233,6 +233,31 @@ uint32_t GameData::MaxHp(const GW::AgentLiving* agent)
     return found != remembered.end() ? found->second : 0;
 }
 
+bool GameData::IsBoss(const GW::AgentLiving* agent)
+{
+    if (!agent || agent->allegiance != GW::Constants::Allegiance::Enemy) {
+        return false;
+    }
+    if (agent->GetHasBossGlow()) {
+        return true;
+    }
+    const auto max_hp = MaxHp(agent);
+    if (!max_hp || !agent->level) {
+        return false;
+    }
+    constexpr float kTimesTheUsual = 2.5f;
+    const auto usual = static_cast<float>(agent->level) * 20.f + 80.f;
+    const bool boss = static_cast<float>(max_hp) >= usual * kTimesTheUsual;
+    if (boss) {
+        // written once for each such foe, to tune the 2.5 by
+        static std::set<uint32_t> told;
+        if (told.size() < 60 && told.insert(agent->agent_id).second) {
+            Log::Log("boss by health: agent %u model %u level %u has %u health, %.1f times the usual", agent->agent_id, agent->player_number, agent->level, max_hp, static_cast<float>(max_hp) / usual);
+        }
+    }
+    return boss;
+}
+
 void GameData::FormatValue(char* buffer, const size_t size, const float value)
 {
     if (value < 1000.f) {
