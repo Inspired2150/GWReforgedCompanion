@@ -212,11 +212,12 @@ uint32_t GameData::MaxHp(const GW::AgentLiving* agent)
         return 0;
     }
     uint32_t known = 0;
-    if (agent->max_hp > 0 && agent->max_hp < 100000) {
+    // The game does not know a foe's health until it has been hit: until then it says 1, which is a placeholder and not a health
+    if (agent->max_hp > 1 && agent->max_hp < 100000) {
         known = agent->max_hp;
     }
     else if (const auto map_agent = GW::Agents::GetMapAgentByID(agent->agent_id)) {
-        if (map_agent->max_health > 0.f && map_agent->max_health < 100000.f) {
+        if (map_agent->max_health > 1.5f && map_agent->max_health < 100000.f) {
             known = static_cast<uint32_t>(std::lround(map_agent->max_health));
         }
     }
