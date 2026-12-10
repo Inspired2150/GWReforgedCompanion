@@ -56,9 +56,8 @@ namespace {
                 // dungeon's icon and the way up the stairs.
                 const auto info = GW::Map::GetMapInfo(GW::Map::GetMapID());
                 const auto dungeon = info && info->type == GW::RegionType::Dungeon;
-                // the way up from the first level of a dungeon is the way out of it: the exit door; from the deeper ones, the stairs
-                const auto first_level = dungeon && WorldMap::DungeonLevel(GW::Map::GetMapID()) == 1;
-                icon = !dungeon ? MapIcons::Icon::Exit : file_id == 302783 ? (first_level ? MapIcons::Icon::Exit : MapIcons::Icon::StairsUp) : MapIcons::Icon::Dungeon;
+                // the way up in a dungeon, from any level, is drawn as the exit door; the way down as the dungeon's icon
+                icon = !dungeon || file_id == 302783 ? MapIcons::Icon::Exit : MapIcons::Icon::Dungeon;
                 return true;
             }
             default: return false;
