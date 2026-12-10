@@ -80,6 +80,10 @@ Everything is set up from the GW Companion window, which has its own floating bu
 | **Inventory** | **Vault** |
 | ![Inventory](docs/screenshots/inventory.png) | ![Vault](docs/screenshots/vault.png) |
 
+**Mission map with the fog of war**
+
+![Mission map with the fog of war](docs/screenshots/mission-map-fog-of-war.jpg)
+
 The Guild Wars 2 style pieces are drawn from ArenaNet's textures, see [Art](#art) below.
 
 ## Using it
