@@ -659,6 +659,37 @@ namespace {
         });
     }
 
+    // The game's own way of dropping an item, as its log shows it when one is dragged out of the bags onto the ground: the item is held (the game's
+    // record of it says {5, 0, item id}), and the world's frame is told the mouse went up over it with that item held (type 5: an item). The drop
+    // message that GWCA sends is taken and not acted on by this version of the game.
+    bool DropIntoWorld(const uint32_t item_id)
+    {
+        constexpr uint32_t WORLD_PARENT_HASH = 140452905u; // the frame whose sixth child is the world
+        const auto parent = FindByHash(WORLD_PARENT_HASH);
+        const auto world = parent ? GW::UI::GetChildFrame(parent, 6) : nullptr;
+        constexpr uintptr_t HELD_ITEM_RECORD = 0x815E38; // from the start of Gw.exe, build 39167
+        const auto record = reinterpret_cast<uint32_t*>(reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr)) + HELD_ITEM_RECORD);
+        if (!world || IsBadReadPtr(record, 16) || IsBadWritePtr(record, 16) || record[0] > 3 || record[1] > 1) {
+            Log::Log("inventory window: the world frame is %s, the held-item record %s", world ? "found" : "not found", IsBadReadPtr(record, 16) ? "unreadable" : "not as expected");
+            return false;
+        }
+        record[0] = 5;
+        record[1] = 0;
+        record[2] = item_id;
+        record[3] = 0;
+        const float x = -0.36f;
+        const float y = -0.35f;
+        uint32_t packet[8] = {};
+        std::memcpy(&packet[0], &x, 4);
+        std::memcpy(&packet[1], &y, 4);
+        packet[2] = 5;
+        packet[3] = item_id;
+        packet[4] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(record));
+        std::memcpy(&packet[7], &x, 4);
+        GW::UI::SendFrameUIMessage(world, GW::UI::UIMessage::kMouseUp, &packet);
+        return true;
+    }
+
     // The game's strip of hero tabs: frames as big as one tab, in a row below the title
     void ClickGameTab(const size_t index, const float u, const uint32_t agent_id)
     {
@@ -1266,7 +1297,8 @@ namespace {
                             Toast("An item that has been customized cannot be dropped.");
                         }
                         else {
-                            const bool sent = GW::Items::DropItem(found, found->quantity);
+                            // the way the game does it, and the message GWCA sends only if that cannot be done
+                            const bool sent = DropIntoWorld(item_id) || GW::Items::DropItem(found, found->quantity);
                             Log::Log("inventory window: the drop was %s", sent ? "sent" : "refused");
                             // a drop the game accepts takes the item out of the bags: look again a moment later, and say what became of it
                             Later(1500, [item_id] {
