@@ -17,6 +17,7 @@
 #include "Paths.h"
 #include "Textures.h"
 #include "Worker.h"
+#include "WorldMap.h"
 
 namespace {
     // The game's colours for an icon, by the number it gives: none, blue, red, yellow, teal, purple, green, none
@@ -55,7 +56,9 @@ namespace {
                 // dungeon's icon and the way up the stairs.
                 const auto info = GW::Map::GetMapInfo(GW::Map::GetMapID());
                 const auto dungeon = info && info->type == GW::RegionType::Dungeon;
-                icon = !dungeon ? MapIcons::Icon::Exit : file_id == 302783 ? MapIcons::Icon::StairsUp : MapIcons::Icon::Dungeon;
+                // the way up from the first level of a dungeon is the way out of it: the exit door; from the deeper ones, the stairs
+                const auto first_level = dungeon && WorldMap::DungeonLevel(GW::Map::GetMapID()) == 1;
+                icon = !dungeon ? MapIcons::Icon::Exit : file_id == 302783 ? (first_level ? MapIcons::Icon::Exit : MapIcons::Icon::StairsUp) : MapIcons::Icon::Dungeon;
                 return true;
             }
             default: return false;
@@ -185,7 +188,7 @@ std::string GameMapIcons::DrawObjects(ImDrawList* draw_list, const ToScreen& to_
         std::string lower = name;
         std::ranges::transform(lower, lower.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
         const bool chest = MapIcons::IsDungeonChest(name);
-        if (!chest && lower.find("lost note") == std::string::npos && lower.find("dungeon map") == std::string::npos) {
+        if (!chest && lower.find("lost note") == std::string::npos && lower.find("dungeon map") == std::string::npos && lower.find("area map") == std::string::npos) {
             continue;
         }
         if (told.insert(encoded).second) {

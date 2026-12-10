@@ -68,6 +68,9 @@ namespace WorldMap {
     // way on foot to `to` is shortest. None if there is no such town.
     GW::Constants::MapID TravelHub(GW::Constants::MapID from, GW::Constants::MapID to);
 
+    // Which level of its dungeon a map is (1 for the first, the one entered from outside), or 0 if it is not a dungeon level of the list.
+    int DungeonLevel(GW::Constants::MapID map_id);
+
     // The maps to travel through, starting with `from` and ending with `to`.
     std::vector<GW::Constants::MapID> FindMapPath(GW::Constants::MapID from, GW::Constants::MapID to);
     // Game positions of the entrances on `from` that lead to `to`.

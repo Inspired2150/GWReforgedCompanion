@@ -510,6 +510,18 @@ bool WorldMap::MarkerPosition(const GW::Constants::MapID map_id, GW::Vec2f& worl
     return false;
 }
 
+int WorldMap::DungeonLevel(const GW::Constants::MapID map_id)
+{
+    for (const auto& levels : kDungeons) {
+        for (size_t i = 0; i < std::size(levels); i++) {
+            if (levels[i] && levels[i] == static_cast<uint32_t>(map_id)) {
+                return static_cast<int>(i) + 1;
+            }
+        }
+    }
+    return 0;
+}
+
 GW::Constants::MapID WorldMap::TownOf(const GW::Constants::MapID area)
 {
     Build();
