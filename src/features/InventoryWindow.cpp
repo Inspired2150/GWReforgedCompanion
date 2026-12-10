@@ -1251,9 +1251,23 @@ namespace {
                 }
                 else if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable) {
                     GW::GameThread::Enqueue([item_id] {
-                        if (const auto found = GW::Items::GetItemById(item_id)) {
-                            Log::Log("inventory window: dropping item %u (%u)", item_id, static_cast<unsigned>(found->quantity));
-                            GW::Items::DropItem(found, found->quantity);
+                        const auto found = GW::Items::GetItemById(item_id);
+                        if (!found) {
+                            return;
+                        }
+                        const auto bag = found->bag ? static_cast<int>(found->bag->bag_id()) : -1;
+                        // as GWToolbox's drop command has it: only the backpack and the bags, and not what has been customized
+                        const bool in_bags = bag >= static_cast<int>(GW::Constants::Bag::Backpack) && bag <= static_cast<int>(GW::Constants::Bag::Bag_2);
+                        Log::Log("inventory window: dropping item %u (%u) type %u interaction 0x%X bag %d customized %d", item_id, static_cast<unsigned>(found->quantity), static_cast<unsigned>(found->type), found->interaction, bag, (found->customized && *found->customized) ? 1 : 0);
+                        if (!in_bags) {
+                            Toast("Only items in the backpack and the bags can be dropped.");
+                        }
+                        else if (found->customized && *found->customized) {
+                            Toast("An item that has been customized cannot be dropped.");
+                        }
+                        else {
+                            const bool sent = GW::Items::DropItem(found, found->quantity);
+                            Log::Log("inventory window: the drop was %s", sent ? "sent" : "refused");
                         }
                     });
                 }
