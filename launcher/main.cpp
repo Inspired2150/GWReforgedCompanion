@@ -148,6 +148,43 @@ namespace {
 
     // ---- loading and unloading ----
 
+    template <class T>
+    bool Read(const HANDLE process, const uintptr_t at, T& value)
+    {
+        return ReadProcessMemory(process, reinterpret_cast<LPCVOID>(at), &value, sizeof(value), nullptr) != 0;
+    }
+
+    // Where a function GW Companion offers is, going by the copy in the game's memory: right whichever build was loaded,
+    // even when the file on disk has been replaced since.
+    uintptr_t RemoteFunction(const HANDLE process, const uintptr_t base, const char* name)
+    {
+        IMAGE_DOS_HEADER dos = {};
+        IMAGE_NT_HEADERS32 headers = {};
+        IMAGE_EXPORT_DIRECTORY exports = {};
+        if (!Read(process, base, dos) || !Read(process, base + dos.e_lfanew, headers)) {
+            return 0;
+        }
+        const auto directory = headers.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+        if (!directory.VirtualAddress || !Read(process, base + directory.VirtualAddress, exports)) {
+            return 0;
+        }
+        const std::string wanted = name;
+        for (DWORD i = 0; i < exports.NumberOfNames; i++) {
+            DWORD name_at = 0;
+            std::string found(wanted.size() + 1, 1);
+            if (!Read(process, base + exports.AddressOfNames + i * sizeof(DWORD), name_at) || !ReadProcessMemory(process, reinterpret_cast<LPCVOID>(base + name_at), found.data(), found.size(), nullptr)) {
+                continue;
+            }
+            WORD ordinal = 0;
+            DWORD function = 0;
+            if (found.back() == 0 && found.compare(0, wanted.size(), wanted) == 0 && Read(process, base + exports.AddressOfNameOrdinals + i * sizeof(WORD), ordinal) &&
+                Read(process, base + exports.AddressOfFunctions + ordinal * sizeof(DWORD), function)) {
+                return base + function;
+            }
+        }
+        return 0;
+    }
+
     bool RunRemote(const HANDLE process, LPTHREAD_START_ROUTINE routine, LPVOID argument, DWORD& exit_code)
     {
         const auto thread = CreateRemoteThread(process, nullptr, 0, routine, argument, 0, nullptr);
@@ -193,34 +230,27 @@ namespace {
         return ok;
     }
 
-    bool Unload(const Client& client, std::string& error)
+    // Runs one of GW Companion's functions inside the game. `missing` is what to say if that copy does not have it.
+    bool Call(const Client& client, const char* name, const char* missing, std::string& error)
     {
-        if (!client.module_base) {
-            return true;
-        }
-        const auto local = LoadLibraryExW(dll_path.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
-        if (!local) {
-            error = "Could not read GWCompanion.dll to find how to unload it.";
-            return false;
-        }
-        const auto function = reinterpret_cast<uintptr_t>(GetProcAddress(local, "Unload"));
-        const auto offset = function - reinterpret_cast<uintptr_t>(local);
-        FreeLibrary(local);
-        if (!function) {
-            error = "This GWCompanion.dll cannot be unloaded from outside. Use Unload in its own window.";
-            return false;
-        }
         const auto process = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ, FALSE, client.pid);
         if (!process) {
-            error = "Could not open the Guild Wars process.";
+            error = GetLastError() == ERROR_ACCESS_DENIED ? "Windows would not let the launcher into Guild Wars. Run the launcher as administrator." : "Could not open the Guild Wars process.";
             return false;
         }
-        DWORD result = 0;
-        const bool ok = RunRemote(process, reinterpret_cast<LPTHREAD_START_ROUTINE>(client.module_base + offset), nullptr, result);
-        CloseHandle(process);
-        if (!ok) {
-            error = "Could not ask GW Companion to unload.";
+        const auto function = client.module_base ? RemoteFunction(process, client.module_base, name) : 0;
+        bool ok = false;
+        if (!function) {
+            error = missing;
         }
+        else {
+            DWORD result = 0;
+            ok = RunRemote(process, reinterpret_cast<LPTHREAD_START_ROUTINE>(function), nullptr, result);
+            if (!ok) {
+                error = "Guild Wars did not answer.";
+            }
+        }
+        CloseHandle(process);
         return ok;
     }
 
@@ -371,6 +401,7 @@ namespace {
         }
         const Client* to_load = nullptr;
         const Client* to_unload = nullptr;
+        const Client* to_show = nullptr;
         for (size_t i = 0; i < clients.size(); i++) {
             const auto& client = clients[i];
             const ImVec2 min{origin.x, y};
@@ -392,6 +423,11 @@ namespace {
                 if (ImGui::Button(ICON_FA_POWER_OFF "  Unload", button_size)) {
                     to_unload = &client;
                 }
+                // opens the companion window in the game, and brings its compass button back if it was hidden
+                ImGui::SetCursorScreenPos({max.x - button_size.x * 2.f - 24.f, min.y + (row_height - button_size.y) / 2.f});
+                if (ImGui::Button(ICON_FA_COG "  Settings", button_size)) {
+                    to_show = &client;
+                }
             }
             else {
                 ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(96, 78, 42, 255));
@@ -407,9 +443,22 @@ namespace {
         if (to_load) {
             LoadInto(*to_load);
         }
+        else if (to_show) {
+            std::string error;
+            if (Call(*to_show, "ShowSettings", "The copy in the game is older than this launcher. Unload it, then load it again.", error)) {
+                SetStatus("Opened the settings in the game.", GwUi::kGold);
+                if (IsIconic(to_show->window)) {
+                    ShowWindow(to_show->window, SW_RESTORE);
+                }
+                SetForegroundWindow(to_show->window);
+            }
+            else {
+                SetStatus(error, GwUi::kRed);
+            }
+        }
         else if (to_unload) {
             std::string error;
-            if (Unload(*to_unload, error)) {
+            if (Call(*to_unload, "Unload", "This copy cannot be unloaded from outside. Use Unload in its own window.", error)) {
                 SetStatus("Asked GW Companion to unload.", GwUi::kGold);
             }
             else {

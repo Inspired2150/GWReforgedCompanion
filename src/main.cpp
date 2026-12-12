@@ -1,6 +1,7 @@
 #include "core/Common.h"
 
 #include "core/Host.h"
+#include "ui/CompanionWindow.h"
 
 namespace {
     DWORD WINAPI HostThread(LPVOID module)
@@ -20,6 +21,12 @@ extern "C" __declspec(dllexport) const char* GWCompanionVersion = GW_COMPANION_V
 extern "C" __declspec(dllexport) void __cdecl Unload()
 {
     Host::RequestUnload();
+}
+
+// The launcher calls this to open the companion window, bringing back its button if that was hidden.
+extern "C" __declspec(dllexport) void __cdecl ShowSettings()
+{
+    CompanionWindow::Reveal();
 }
 
 BOOL WINAPI DllMain(const HMODULE module, const DWORD reason, LPVOID)

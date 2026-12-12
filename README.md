@@ -19,7 +19,7 @@ at once is not recommended.
 Nothing else needs installing. The program is not code-signed, so Windows may say it "protected your PC" the first time:
 choose **More info**, then **Run anyway**. Some antivirus programs dislike any program that loads into a game.
 
-- The gold compass on the screen opens the settings.
+- The gold compass on the screen opens the settings. If you hide it, the launcher's **Settings** button brings it back.
 - To have it load by itself, leave the launcher open and tick **Load automatically when a client starts**.
 - To update, unload it (from the launcher or the **About** page), download again and replace the folder. Your settings
   stay in `Documents\GWReforgedCompanion`.

@@ -13,6 +13,8 @@
 #include <shellapi.h>
 
 namespace {
+    std::atomic<bool> reveal_wanted = false; // asked for from outside the game's threads
+
     struct Page {
         std::string name;
         const char* icon = nullptr;
@@ -94,7 +96,7 @@ namespace {
             Choice("Game panel font", &settings.hud_font, names, count, "The lettering of the panels drawn over the game, such as the inventory window. The fonts come with Windows.");
         }
         SliderFloat("Game panel text size", &settings.hud_scale, 0.8f, 1.8f, "%.2f", "How big the text of those panels is drawn, if it is hard to read.");
-        Toggle("Show the floating button", &settings.show_button, "The compass on the screen that opens this window. Bring it back from the launcher if you hide it.");
+        Toggle("Show the floating button", &settings.show_button, "The compass on the screen that opens this window. If you hide it, the Settings button in the launcher brings it back.");
         if (settings.show_button) {
             SliderFloat("Button size", &settings.button_size, 28.f, 96.f, "%.0f px");
             Toggle("Lock the button", &settings.lock_button, "Otherwise drag it wherever you like.");
@@ -159,8 +161,18 @@ void CompanionWindow::Close()
     settings.open = false;
 }
 
+void CompanionWindow::Reveal()
+{
+    reveal_wanted = true;
+}
+
 void CompanionWindow::Draw(IDirect3DDevice9*)
 {
+    if (reveal_wanted.exchange(false)) {
+        settings.show_button = true;
+        settings.open = true;
+        Settings::Save();
+    }
     Fonts::UiScale() = std::clamp(settings.ui_scale, 0.7f, 2.2f);
     TooltipFade::Delay() = std::clamp(settings.tooltip_delay, 0.f, 1.f);
     Fonts::HudScale() = std::clamp(settings.hud_scale, 0.7f, 2.2f);

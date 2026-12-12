@@ -36,6 +36,9 @@ public:
     static void Open(const char* page = nullptr);
     static void Close();
 
+    // Show the window and its button again, whatever was hidden. From any thread.
+    static void Reveal();
+
 private:
     void DrawButton();
     void DrawWindow();
