@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../core/GwTooltip.h"
 
 #include <cwctype>
 
@@ -1157,10 +1158,7 @@ namespace {
 
     void DrawRowTooltip(const Segment& segment, const int mode, const std::wstring& key, const uint64_t amount)
     {
-        const auto size = ImGui::GetFontSize();
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {std::floor(size * 0.6f), std::floor(size * 0.45f)});
-        ImGui::BeginTooltip();
+        GwTooltip::Begin();
         ImGui::TextUnformatted(AgentName(key));
         const auto found = segment.players.find(key);
         if (mode == HealingTaken || mode == EnemyTaken) {
@@ -1193,8 +1191,7 @@ namespace {
             }
         }
         ImGui::TextDisabled("Click for the full breakdown");
-        ImGui::EndTooltip();
-        ImGui::PopStyleVar(2);
+        GwTooltip::End();
     }
 }
 
@@ -1459,9 +1456,7 @@ void DamageMeter::DrawToolbar()
         const auto extent = icon_font->CalcTextSizeA(icon_size, FLT_MAX, 0.f, glyph);
         draw_list->AddText(icon_font, icon_size, {std::floor(x + (height - extent.x) / 2.f), std::floor(origin.y + (height - extent.y) / 2.f)}, hovered ? GwUi::kGold : TEXT_MUTED, glyph);
         if (hovered) {
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.f);
-            ImGui::SetTooltip("%s", tip);
-            ImGui::PopStyleVar();
+            GwTooltip::Tip("%s", tip);
         }
         return clicked;
     };

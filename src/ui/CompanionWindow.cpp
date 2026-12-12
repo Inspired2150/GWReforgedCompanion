@@ -1,6 +1,7 @@
 #include "../core/Common.h"
 
 #include "../core/Fonts.h"
+#include "../core/GwTooltip.h"
 #include "../core/Host.h"
 #include "../core/Paths.h"
 #include "../core/Settings.h"
@@ -124,6 +125,7 @@ namespace {
 void CompanionWindow::Init()
 {
     Settings::Register("GW Companion", &settings);
+    GwUi::HelpTip = [](const char* help) { GwTooltip::Tip("%s", help); };
     RegisterPage("About", ICON_FA_INFO_CIRCLE, "What is loaded, and how to take it out again", DrawAboutPage, 1000.f);
 }
 
@@ -232,7 +234,7 @@ void CompanionWindow::DrawButton()
             draw_list->AddText({centre.x - glyph.x / 2.f, centre.y - glyph.y / 2.f}, hovered || settings.open ? GwUi::kGold : GwUi::kCream, ICON_FA_COMPASS);
         }
         if (hovered && !held) {
-            ImGui::SetTooltip(settings.lock_button ? "GW Companion" : "GW Companion\nDrag to move");
+            GwTooltip::Tip("%s", settings.lock_button ? "GW Companion" : "GW Companion\nDrag to move");
         }
         if (ImGui::BeginPopupContextItem("##buttonmenu")) {
             ImGui::MenuItem("Lock the button", nullptr, &settings.lock_button);

@@ -219,10 +219,18 @@ namespace GwUi {
 
     inline float ControlX() { return Card().inner_left + RowWidth() * kLabelShare; }
 
+    // How a row's help is shown: the Companion paints its own tooltip; the launcher, which shares these widgets, does not
+    inline void (*HelpTip)(const char*) = nullptr;
+
     inline void RowTooltip(const char* help)
     {
         if (help && help[0] && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
-            ImGui::SetTooltip("%s", help);
+            if (HelpTip) {
+                HelpTip(help);
+            }
+            else {
+                ImGui::SetTooltip("%s", help);
+            }
         }
     }
 

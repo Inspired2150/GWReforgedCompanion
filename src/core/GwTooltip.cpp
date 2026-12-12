@@ -247,3 +247,58 @@ void GwTooltip::Show(const std::vector<Panel>& panels)
     ImGui::PopStyleVar(4);
     ImGui::PopStyleColor(2);
 }
+
+void GwTooltip::Begin()
+{
+    const auto k = Scale();
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 255, 255, 255));
+    ImGui::PushStyleColor(ImGuiCol_TextDisabled, IM_COL32(170, 170, 170, 255));
+    ImGui::PushStyleColor(ImGuiCol_Separator, IM_COL32(255, 255, 255, 40));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {PAD * k, PAD * k});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {6.f * k, 2.f * k});
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
+    // the size the other tooltips use, whatever the interface's own text size is set to
+    ImGui::PushFont(Fonts::Quest(), BODY * k / std::max(0.1f, ImGui::GetStyle().FontScaleMain));
+    ImGui::BeginTooltip();
+    // the panel goes underneath, once it is known how much it has to hold
+    const auto draw_list = ImGui::GetWindowDrawList();
+    draw_list->ChannelsSplit(2);
+    draw_list->ChannelsSetCurrent(1);
+    ImGui::BeginGroup();
+}
+
+void GwTooltip::End()
+{
+    ImGui::EndGroup();
+    const auto k = Scale();
+    const auto draw_list = ImGui::GetWindowDrawList();
+    const auto min = ImGui::GetWindowPos();
+    const auto held = ImGui::GetItemRectMax();
+    draw_list->ChannelsSetCurrent(0);
+    draw_list->PushClipRectFullScreen();
+    Box(draw_list, min, {held.x + PAD * k, held.y + PAD * k});
+    draw_list->PopClipRect();
+    draw_list->ChannelsMerge();
+    ImGui::EndTooltip();
+    ImGui::PopFont();
+    ImGui::PopStyleVar(5);
+    ImGui::PopStyleColor(5);
+}
+
+void GwTooltip::Tip(const char* format, ...)
+{
+    char text[1024];
+    va_list arguments;
+    va_start(arguments, format);
+    vsnprintf(text, sizeof(text), format, arguments);
+    va_end(arguments);
+    Begin();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + WIDEST * Scale());
+    ImGui::TextUnformatted(text);
+    ImGui::PopTextWrapPos();
+    End();
+}

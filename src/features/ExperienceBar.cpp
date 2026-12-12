@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../core/GwTooltip.h"
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Context/WorldContext.h>
@@ -244,7 +245,7 @@ void ExperienceBar::Draw(IDirect3DDevice9*)
     const bool hovered = !ImGui::GetIO().WantCaptureMouse && mouse.x >= 0.f && mouse.x <= display.x && mouse.y >= top - 2.f && mouse.y <= bottom;
     if (hovered) {
         const auto unlocked = CountUnlockedSkills(world);
-        ImGui::BeginTooltip();
+        GwTooltip::Begin();
         if (progress.at_max_level) {
             ImGui::Text("%u / %u experience towards your next skill point", progress.into, progress.needed);
         }
@@ -256,7 +257,7 @@ void ExperienceBar::Draw(IDirect3DDevice9*)
         ImGui::Text("Skill points available: %u", world->current_skill_points);
         ImGui::Text("Skill points earned in total: %u", world->total_earned_skill_points);
         ImGui::Text("Skills unlocked on this character: %u", unlocked);
-        ImGui::EndTooltip();
+        GwTooltip::End();
     }
 }
 

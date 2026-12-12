@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../core/GwTooltip.h"
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Context/MapContext.h>
@@ -299,16 +300,10 @@ namespace {
             Text(draw_list, font, text_size, {min.x + std::round(48.f * u), row_min.y + (row - text_size) / 2.f - 0.5f * u}, finished ? IM_COL32(246, 212, 110, 255) : IM_COL32(240, 236, 226, 255), numbers);
             if (ImGui::IsMouseHoveringRect(row_min, row_max, false)) {
                 ImGui::SetNextFrameWantCaptureMouse(true);
-                ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(0, 0, 0, 224));
-                ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(157, 157, 157, 255));
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.f);
-                ImGui::BeginTooltip();
+                GwTooltip::Begin();
                 ImGui::TextColored({0.96f, 0.84f, 0.45f, 1.f}, "%s", descriptions[i].tooltip);
                 ImGui::Text("%u of %u in %s", counts.done[i], counts.total[i], where);
-                ImGui::EndTooltip();
-                ImGui::PopStyleVar(2);
-                ImGui::PopStyleColor(2);
+                GwTooltip::End();
             }
         }
         return height;

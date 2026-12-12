@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../core/GwTooltip.h"
 
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Agent.h>
@@ -82,14 +83,9 @@ namespace {
 
     void Tooltip(const std::function<void()>& contents)
     {
-        ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(0, 0, 0, 224));
-        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(157, 157, 157, 255));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
-        ImGui::BeginTooltip();
+        GwTooltip::Begin();
         contents();
-        ImGui::EndTooltip();
-        ImGui::PopStyleVar();
-        ImGui::PopStyleColor(2);
+        GwTooltip::End();
     }
 
     // The pet's health bar painted like the target frame's: a feathered grainy fill that ends like a brush stroke, over a

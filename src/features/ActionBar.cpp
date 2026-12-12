@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../core/GwTooltip.h"
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Context/WorldContext.h>
@@ -413,7 +414,7 @@ namespace {
             }
             if (Hovering(min, max)) {
                 if (effect.count > 0) {
-                    ImGui::SetTooltip("Controlling %d minion%s", effect.count, effect.count == 1 ? "" : "s");
+                    GwTooltip::Tip("Controlling %d minion%s", effect.count, effect.count == 1 ? "" : "s");
                     continue;
                 }
                 SkillTooltip::Show(effect.skill_id, effect.rank, effect.remaining, effect.upkeep_id ? "Maintained. Double-click to stop." : nullptr);

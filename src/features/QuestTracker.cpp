@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../core/GwTooltip.h"
 
 #include <GWCA/Constants/QuestIDs.h>
 #include <GWCA/Context/WorldContext.h>
@@ -347,7 +348,7 @@ namespace {
                 return false;
             }
             if (tooltip && *tooltip) {
-                ImGui::SetTooltip("%s", tooltip);
+                GwTooltip::Tip("%s", tooltip);
             }
             return ImGui::IsMouseReleased(ImGuiMouseButton_Left) && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 25.f;
         }
@@ -494,7 +495,7 @@ namespace {
     // A tooltip with a wrapped body
     void WrappedTooltip(const std::string& heading, const std::string& body)
     {
-        ImGui::BeginTooltip();
+        GwTooltip::Begin();
         if (!heading.empty()) {
             ImGui::TextUnformatted(heading.c_str());
         }
@@ -505,7 +506,7 @@ namespace {
             ImGui::PopTextWrapPos();
             ImGui::PopStyleColor();
         }
-        ImGui::EndTooltip();
+        GwTooltip::End();
     }
 
     struct Nearby {

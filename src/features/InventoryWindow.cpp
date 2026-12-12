@@ -130,14 +130,9 @@ namespace {
 
     void Tooltip(const std::function<void()>& contents)
     {
-        ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(0, 0, 0, 230));
-        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(157, 157, 157, 255));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
-        ImGui::BeginTooltip();
+        GwTooltip::Begin();
         contents();
-        ImGui::EndTooltip();
-        ImGui::PopStyleVar();
-        ImGui::PopStyleColor(2);
+        GwTooltip::End();
     }
 
     const std::string& Decoded(const wchar_t* encoded)

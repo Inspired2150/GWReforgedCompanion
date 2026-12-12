@@ -32,6 +32,12 @@ namespace GwTooltip {
         std::vector<Line> lines;
     };
 
+    // An ordinary tooltip in the painted panel: what is drawn between the two goes on it, with ImGui's own widgets
+    void Begin();
+    void End();
+    // One of a few words, as printf writes them
+    void Tip(const char* format, ...);
+
     // A tooltip for something on a map: what it is (further lines of the text in grey) and how far off it is. `at` is
     // where it is drawn and `to_screen` how the map places game positions, which the distance is read from.
     void Map(const std::string& text, const ImVec2& at, const std::function<ImVec2(float, float)>& to_screen);

@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../core/GwTooltip.h"
 
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Map.h>
@@ -645,9 +646,8 @@ namespace {
     void DrawQuestTooltip(const GW::Quest& quest, const bool active)
     {
         auto& text = TextFor(quest);
-        GwUi::PushTheme();
-        ImGui::BeginTooltip();
-        ImGui::PushTextWrapPos(330.f * GwUi::Scale());
+        GwTooltip::Begin();
+        ImGui::PushTextWrapPos(330.f * GwTooltip::Scale());
         const auto& name = text.name.string();
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(GwUi::kGold), "%s", name.empty() ? "Quest" : name.c_str());
         if (active) {
@@ -678,8 +678,7 @@ namespace {
         ImGui::Separator();
         ImGui::TextDisabled("Right-click for options");
         ImGui::PopTextWrapPos();
-        ImGui::EndTooltip();
-        GwUi::PopTheme();
+        GwTooltip::End();
     }
 } // namespace
 

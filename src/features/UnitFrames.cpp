@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../core/GwTooltip.h"
 
 #include <fstream>
 
@@ -417,7 +418,7 @@ namespace {
     void AuraTooltip(const Aura& aura)
     {
         if (aura.count > 0) {
-            ImGui::SetTooltip("Controlling %d minion%s", aura.count, aura.count == 1 ? "" : "s");
+            GwTooltip::Tip("Controlling %d minion%s", aura.count, aura.count == 1 ? "" : "s");
             return;
         }
         SkillTooltip::Show(aura.skill_id, aura.rank, aura.remaining > 0.5f ? aura.remaining : 0.f);
@@ -914,7 +915,7 @@ namespace {
             if (max_hp > 0) {
                 GameData::FormatValue(points, sizeof(points), agent->hp * static_cast<float>(max_hp));
             }
-            ImGui::SetTooltip("%s\nLevel %u\n%s%s%.0f%%", NameOf(agent).c_str(), static_cast<unsigned>(agent->level), points, max_hp > 0 ? " | " : "", agent->hp * 100.f);
+            GwTooltip::Tip("%s\nLevel %u\n%s%s%.0f%%", NameOf(agent).c_str(), static_cast<unsigned>(agent->level), points, max_hp > 0 ? " | " : "", agent->hp * 100.f);
         }
 
         if (settings.show_debuffs) {
