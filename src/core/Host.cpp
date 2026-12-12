@@ -19,6 +19,7 @@
 #include "Feature.h"
 #include "GameDat.h"
 #include "FigureCapture.h"
+#include "WorldSnapshot.h"
 #include "GameTooltip.h"
 #include "MapFiles.h"
 #include "GameData.h"
@@ -208,6 +209,7 @@ namespace {
         GW::Render::SetResetCallback([](IDirect3DDevice9*) {
             ImGui_ImplDX9_InvalidateDeviceObjects();
             FigureCapture::Release();
+            WorldSnapshot::Release();
         });
         AttachWndProc();
         imgui_ready = true;

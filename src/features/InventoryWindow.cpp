@@ -1,5 +1,6 @@
 #include "../core/Common.h"
 #include "../core/FigureCapture.h"
+#include "../core/WorldSnapshot.h"
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Context/WorldContext.h>
@@ -3503,6 +3504,7 @@ namespace {
 
 void InventoryWindow::Init()
 {
+    WorldSnapshot::Init();
     Settings::Register("Inventory Window", &options);
     CompanionWindow::RegisterPage("Inventory Window", ICON_FA_BOX_OPEN, "Your inventory, in the manner of Guild Wars 2's Hero window", [this] { DrawPage(); }, 17.f);
     for (const auto message : {GW::UI::UIMessage::kMouseClick, GW::UI::UIMessage::kMouseCoordsClick, GW::UI::UIMessage::kMouseUp}) {
@@ -3624,6 +3626,7 @@ void InventoryWindow::Shutdown()
     GW::UI::RemoveFrameUIMessageCallback(&vault_click_entry);
     window_open.store(false);
     FigureCapture::Shutdown();
+    WorldSnapshot::Shutdown();
 }
 
 void InventoryWindow::Draw(IDirect3DDevice9* device)
@@ -3653,6 +3656,8 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
 {
     visible = options.visible;
     window_open.store(false);
+    const auto world_behind = WorldSnapshot::Take(); // the screen before the game's interface, if it was asked for last frame
+    WorldSnapshot::Want(false);
     if (!options.visible || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
         return;
     }
@@ -3695,6 +3700,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         return;
     }
     window_open.store(true);
+    WorldSnapshot::Want(true);
 
     const auto game_min = window->position.GetTopLeftOnScreen(window);
     const auto game_max = window->position.GetBottomRightOnScreen(window);
@@ -3718,8 +3724,8 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     // how far the game's window reaches from the middle of its figure
     const ImVec2 reach_before{game_centre.x - game_min.x, game_centre.y - game_min.y};
     const ImVec2 reach_after{game_max.x - game_centre.x, game_max.y - game_centre.y};
-    const float width = std::max(1017.f * k, to_figure.x + reach_after.x + 4.f);
-    const float height = std::max(767.f * k, to_figure.y + reach_after.y + 4.f);
+    const float width = 1017.f * k;
+    const float height = 767.f * k;
     static bool moving = false;
     static ImVec2 grab{};
     ImVec2 origin = options.hero_x >= 0.f ? ImVec2{options.hero_x * display.x, options.hero_y * display.y} : ImVec2{game_centre.x - to_figure.x, game_centre.y - to_figure.y};
@@ -3793,18 +3799,28 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     const auto press = [](const GW::UI::ControlAction action) { GW::GameThread::Enqueue([action] { GW::UI::Keypress(action); }); };
     const auto clicked = [] { return ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active; };
 
+    // the game's own window is put out of sight: what was there before the game drew its interface is painted back over it
+    if (world_behind && !GW::UI::GetIsWorldMapShowing()) {
+        const float margin = 14.f * game_u;
+        const ImVec2 from{std::max(0.f, game_min.x - margin), std::max(0.f, game_min.y - margin)};
+        const ImVec2 to{std::min(display.x, game_max.x + margin), std::min(display.y, game_max.y + margin)};
+        draw_list->AddImage(world_behind, from, to, {from.x / display.x, from.y / display.y}, {to.x / display.x, to.y / display.y});
+    }
+
     // ---- the window: the painted body, the black rail down its left, the title bar and the emblem over its corner ----
     {
-        // Guild Wars 2's Hero window paint: warm at the top left, slate to the right, its edges ragged and thinning out.
-        // The black rail is the same paint's left edge, blackened, so that it ends as raggedly.
+        // Guild Wars 2's Hero window paint: warm at the top left, slate to the right, its edges ragged and thinning out
+        // to the right and below. Its left edge is straight, where the rail stands beside it.
         if (const auto paint = Art("hero_window.png")) {
-            const auto paint_min = P(101.f, 88.f);
-            const auto paint_max = P(right_x + 4.f, bottom_y + 12.f);
-            draw_list->AddImage(paint, paint_min, paint_max);
-            const auto rail_max = P(148.f, bottom_y + 12.f);
-            draw_list->AddImage(paint, paint_min, rail_max, {0.f, 0.f}, {(rail_max.x - paint_min.x) / (paint_max.x - paint_min.x), 1.f}, IM_COL32(0, 0, 0, 255));
-            draw_list->AddImage(paint, paint_min, rail_max, {0.f, 0.f}, {(rail_max.x - paint_min.x) / (paint_max.x - paint_min.x), 1.f}, IM_COL32(0, 0, 0, 255));
+            draw_list->PushClipRect(P(147.f, 86.f), P(right_x + 40.f, bottom_y + 20.f), true);
+            draw_list->AddImage(paint, P(121.f, 84.f), P(right_x + 37.f, bottom_y + 11.f));
+            draw_list->PopClipRect();
         }
+        // the rail: black, a little see-through, sharp at its left and fading away toward the bottom
+        constexpr ImU32 ink = IM_COL32(5, 4, 4, 246);
+        constexpr ImU32 gone = IM_COL32(5, 4, 4, 0);
+        draw_list->AddRectFilled(P(105.f, 95.f), P(147.f, 560.f), ink);
+        draw_list->AddRectFilledMultiColor(P(105.f, 560.f), P(147.f, bottom_y), ink, ink, gone, gone);
         Stroke(draw_list, "title_bar.png", P(140.f, 52.f), P(right_x, 98.f), 0.f, 0.f, 886.f / 1024.f, 54.f / 64.f);
         Stroke(draw_list, "title_end.png", P(right_x - 88.f, 52.f), P(right_x + 2.f, 98.f), 13.f / 128.f, 2.f / 64.f, 112.f / 128.f, 55.f / 64.f);
         HeaderIcon(draw_list, view, "header_inventory.png", 122.f - LEFT, 70.f - TOP, 64.f, 64.f, 124.f);
@@ -3901,8 +3917,8 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         const auto members = Members();
         for (size_t i = 0; i < 9; i++) {
             const float x = 425.f + 68.f * static_cast<float>(i);
-            const auto tab_min = P(x, 100.f);
-            const auto tab_max = P(x + 65.f, 140.f);
+            const auto tab_min = P(x, 106.f);
+            const auto tab_max = P(x + 65.f, 136.f);
             const bool there = i < members.size();
             const bool chosen = there && members[i].agent_id == agent_id;
             if (chosen) {
@@ -3917,18 +3933,18 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             }
             if (!there) {
                 if (const auto lock = Art("tile_lock.png")) {
-                    draw_list->AddImage(lock, P(x + 17.f, 106.f), P(x + 49.f, 138.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(150, 150, 150, 220));
+                    draw_list->AddImage(lock, P(x + 19.f, 108.f), P(x + 47.f, 136.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(150, 150, 150, 220));
                 }
                 continue;
             }
             const auto& member = members[i];
             if (const auto portrait = PortraitOf(member); portrait && *portrait) {
                 // the face: the middle of the picture's upper part
-                draw_list->AddImage(*portrait, P(x + 2.f, 101.f), P(x + 63.f, 139.f), {0.18f, 0.12f}, {0.82f, 0.47f}, chosen ? IM_COL32_WHITE : IM_COL32(168, 168, 168, 255));
+                draw_list->AddImage(*portrait, P(x + 2.f, 107.f), P(x + 63.f, 136.f), {0.18f, 0.16f}, {0.82f, 0.43f}, chosen ? IM_COL32_WHITE : IM_COL32(168, 168, 168, 255));
             }
             else if (member.profession) {
                 if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(member.profession)); icon && *icon) {
-                    draw_list->AddImage(*icon, P(x + 18.f, 107.f), P(x + 48.f, 137.f));
+                    draw_list->AddImage(*icon, P(x + 20.f, 108.f), P(x + 46.f, 134.f));
                 }
             }
             if (Over(tab_min, tab_max) && !chosen && clicked()) {
@@ -4451,10 +4467,10 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
 
         // "Attributes" on its black brush stroke, and the figures on a darker panel under it
         if (const auto shade = Art("well_ink.png")) {
-            draw_list->AddImage(shade, P(868.f, 240.f), P(1100.f, 576.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(70, 72, 78, 215));
+            draw_list->AddImage(shade, P(872.f, 248.f), P(1088.f, 566.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(70, 72, 78, 225));
         }
         if (const auto brush = Art("header_brush.png")) {
-            draw_list->AddImage(brush, P(876.f, 224.f), P(1096.f, 263.f));
+            draw_list->AddImage(brush, P(876.f, 224.f), P(1084.f, 263.f));
         }
         text(893.f, 235.f, 15.f, CREAM, "Attributes");
 
@@ -4517,6 +4533,9 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     }
 
     // ---- where Guild Wars 2 has its trinkets: the bags you carry, then the costume and the pet ----
+    if (const auto shade = Art("well_ink.png")) {
+        draw_list->AddImage(shade, P(872.f, 550.f), P(1088.f, 786.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(70, 72, 78, 150));
+    }
     constexpr const char* bag_labels[4] = {"Belt pouch", "Bag 1", "Bag 2", "Equipment pack"};
     for (int i = 0; i < (is_hero ? 0 : 4); i++) {
         const auto item = ItemOfBag(BagByIndex(player_inventory, i + 1));
