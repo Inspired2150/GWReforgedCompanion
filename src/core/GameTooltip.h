@@ -2,9 +2,21 @@
 
 #include <GWCA/Managers/UIMgr.h>
 
+namespace GW {
+    struct Item;
+}
+
 // The game's own tooltip: where it is on screen (the companion draws after the game, so anything it paints would
 // otherwise cover the text), and what it says, for showing the words in a panel of our own.
 namespace GameTooltip {
+    // The thing on the ground that the game's tooltip is about, or null
+    const GW::Item* GroundItem();
+    // While the mouse is over a map of ours, the game's worded tooltips are not painted. Render thread.
+    void BlockOverMap(bool over);
+    // Game thread, once the game is up and before it goes
+    void StartBlocking();
+    void StopBlocking();
+
     // The tooltip is a window directly under the top frame; its outer rectangle is the whole panel.
     inline bool IsTooltipFrame(const GW::UI::Frame* frame)
     {

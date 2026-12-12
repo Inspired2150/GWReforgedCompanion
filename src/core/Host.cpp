@@ -18,6 +18,7 @@
 
 #include "Feature.h"
 #include "GameDat.h"
+#include "GameTooltip.h"
 #include "MapFiles.h"
 #include "GameData.h"
 #include "QuestGuard.h"
@@ -240,6 +241,7 @@ namespace {
             QuestGuard::Init();
             WindowKeeper::Init();
             MapFiles::Init();
+            GameTooltip::StartBlocking();
             Settings::Load();
             last_save = clock();
         }
@@ -257,6 +259,7 @@ namespace {
     void RenderTeardown()
     {
         Settings::Save();
+        GameTooltip::StopBlocking();
         for (const auto feature : Features::All()) {
             feature->Shutdown();
         }

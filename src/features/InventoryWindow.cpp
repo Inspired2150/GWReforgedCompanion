@@ -22,6 +22,7 @@
 #include "../core/Fonts.h"
 #include "../core/GameData.h"
 #include "../core/GameDat.h"
+#include "../core/GameTooltip.h"
 #include "../core/GwTooltip.h"
 #include "../core/Log.h"
 #include "../core/Settings.h"
@@ -1244,6 +1245,23 @@ namespace {
         using GW::Constants::ItemType;
         Places places;
         const bool armour = IsArmourPiece(item);
+        if (armour) {
+            // diagnostic: how a piece is held and marked, the first few times, to check the rule for heroes
+            static std::set<uint32_t> told;
+            if (told.size() < 24 && told.insert(item->item_id).second) {
+                const auto inventory = GW::Items::GetInventory();
+                Log::Log("armour places: item %u type %u bag type %d your own %d interaction %08X", item->item_id, static_cast<unsigned>(item->type), item->bag ? static_cast<int>(item->bag->bag_type) : -1,
+                         inventory && item->bag == inventory->equipped_items ? 1 : 0, item->interaction);
+            }
+        }
+        // every piece of a hero's armour takes an insignia and a rune, though the marks on what heroes come with do not
+        // say so. A hero's is what is worn and is not on your own character.
+        if (armour && item->bag && item->bag->bag_type == GW::Constants::BagType::Equipped) {
+            if (const auto inventory = GW::Items::GetInventory(); inventory && item->bag != inventory->equipped_items) {
+                places.prefix = places.suffix = true;
+                return places;
+            }
+        }
         // unique (green) items take nothing, and nothing is known about an item not yet identified
         if ((!armour && !IsWeaponOrOffhand(item)) || ItemTools::RarityColor(item) == IM_COL32(96, 235, 96, 255) || ItemTools::CanBeIdentified(item)) {
             return places;
@@ -3506,6 +3524,15 @@ void InventoryWindow::Draw(IDirect3DDevice9* device)
     DrawInventory(device);
     DrawBank();
     DrawBags();
+    // a thing on the ground is described in the same tooltip as the things in the bags, in place of the game's own
+    if (const auto item = GameTooltip::GroundItem(); item && !ImGui::GetIO().WantCaptureMouse && GW::Map::GetInstanceType() != GW::Constants::InstanceType::Loading) {
+        GW::GameThread::Enqueue([] {
+            if (GameTooltip::GroundItem()) {
+                GameTooltip::Hide();
+            }
+        });
+        ItemTooltip(item, nullptr, false, true);
+    }
     if (finish_pending) {
         FinishDrag(finish_agent, finish_player, finish_worn, finish_set);
     }

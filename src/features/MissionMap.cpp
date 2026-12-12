@@ -1659,10 +1659,16 @@ void MissionMap::Draw(IDirect3DDevice9*)
     const auto view = CurrentView();
     if (!view.valid) {
         last_view = {};
+        GameTooltip::BlockOverMap(false);
         return;
     }
     last_view = view;
     tooltip.clear();
+    // the game's tooltips for its icons are not to be painted: they are shown in our panel
+    {
+        const auto mouse = ImGui::GetMousePos();
+        GameTooltip::BlockOverMap(mouse.x >= view.top_left.x && mouse.x < view.bottom_right.x && mouse.y >= view.top_left.y && mouse.y < view.bottom_right.y);
+    }
     auto* draw_list = ImGui::GetBackgroundDrawList();
     draw_list->PushClipRect(view.top_left, view.bottom_right, true);
     draw_list->AddDrawCmd();
