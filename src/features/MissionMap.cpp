@@ -285,6 +285,30 @@ namespace {
         return false;
     }
 
+    // The fixed point comes from the map's exits. An instance can carry its map's number and still be other ground, as a
+    // mission does beside the outpost it starts from; the game's own place for you on its map then disagrees with it, and
+    // that place is what to go by.
+    bool AnchorHolds(const GW::Vec2f& anchor, const GW::Vec2f& shown, const GW::Vec2f& at)
+    {
+        constexpr float SLACK = 40.f; // world map units
+        static uint32_t doubted = 0;
+        const auto instance = (static_cast<uint32_t>(GW::Map::GetMapID()) << 2) | static_cast<uint32_t>(GW::Map::GetInstanceType());
+        if (instance == doubted) {
+            return false;
+        }
+        if (!std::isfinite(shown.x) || !std::isfinite(shown.y) || (shown.x == 0.f && shown.y == 0.f)) {
+            return true; // nothing to hold it against
+        }
+        const auto dx = anchor.x + at.x / GWINCHES_PER_WORLD_MAP_UNIT - shown.x;
+        const auto dy = anchor.y - at.y / GWINCHES_PER_WORLD_MAP_UNIT - shown.y;
+        if (dx * dx + dy * dy < SLACK * SLACK) {
+            return true;
+        }
+        doubted = instance;
+        Log::Log("mission map: map %u's exits put you %.0f, %.0f from where the game shows you; going by the game", static_cast<unsigned>(GW::Map::GetMapID()), dx, dy);
+        return false;
+    }
+
     ImU32 ParseToolboxColor(const std::string& text)
     {
         const auto value = static_cast<uint32_t>(strtoul(text.c_str(), nullptr, 0));
@@ -432,12 +456,12 @@ namespace {
         if (!(gameplay->mission_map_zoom > 0.f) || !std::isfinite(gameplay->mission_map_zoom) || !context->h003c) {
             return view;
         }
-        view.map_world_anchor_valid = MapWorldAnchor(GW::Map::GetMapID(), view.map_world_anchor);
-        if (!view.map_world_anchor_valid && (!std::isfinite(context->player_mission_map_pos.x) || !std::isfinite(context->player_mission_map_pos.y))) {
-            return view;
-        }
         const auto player = GW::Agents::GetControlledCharacter();
         if (!player) {
+            return view;
+        }
+        view.map_world_anchor_valid = MapWorldAnchor(GW::Map::GetMapID(), view.map_world_anchor) && AnchorHolds(view.map_world_anchor, context->player_mission_map_pos, {player->pos.x, player->pos.y});
+        if (!view.map_world_anchor_valid && (!std::isfinite(context->player_mission_map_pos.x) || !std::isfinite(context->player_mission_map_pos.y))) {
             return view;
         }
         view.top_left = {top_left.x, top_left.y};
