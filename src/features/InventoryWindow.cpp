@@ -123,10 +123,14 @@ namespace {
         return font->CalcTextSizeA(size * Fonts::HudScale(), FLT_MAX, 0.f, text).x;
     }
 
+    // while a scrolling part is drawn, what is scrolled out of it takes no mouse
+    float over_top = -FLT_MAX;
+    float over_bottom = FLT_MAX;
+
     bool Over(const ImVec2& min, const ImVec2& max)
     {
         const auto mouse = ImGui::GetMousePos();
-        return mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
+        return mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y && mouse.y >= over_top && mouse.y < over_bottom && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
     }
 
     void Tooltip(const std::function<void()>& contents)
@@ -2964,8 +2968,10 @@ namespace {
         }
         bags_shown.store(true);
         // all measures are in the units of Guild Wars 2's Inventory window at its normal size: 48 wide places 53 apart, a rail 40
-        // wide with tiles of 36, a search 24 high, a bar of 44 along the bottom. Dragging the corner sets how many places across.
+        // wide with tiles of 36, a search 24 high, a bar of 44 along the bottom. Dragging the corner sets how many places across
+        // and how tall the window is; what does not fit is scrolled to.
         static bool resizing = false;
+        static ImVec2 corner_grab{}; // where on the corner it was taken hold of
         constexpr float STRIDE = 53.f;
         constexpr float CELL = 48.f;
         constexpr float GRID_X = 53.f;
@@ -2973,6 +2979,7 @@ namespace {
         constexpr float GRID_Y = 160.f;
         constexpr float BAR = 44.f;
         constexpr int KIT_PLACES = 6;
+        constexpr float SHORTEST = 53.f + 5.f * 40.f + 6.f + BAR; // the rail of bags always shows
 
         const auto display = ImGui::GetIO().DisplaySize;
         View view;
@@ -2984,7 +2991,7 @@ namespace {
                 resizing = false;
             }
             else {
-                const auto across = ((mouse.x - options.bags_x * display.x) / u - GRID_X - 9.f) / STRIDE;
+                const auto across = ((mouse.x - corner_grab.x - options.bags_x * display.x) / u - GRID_X - 9.f) / STRIDE;
                 options.bags_columns = std::clamp(static_cast<int>(std::lround(across)), 10, 18);
                 ImGui::SetNextFrameWantCaptureMouse(true);
                 ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNWSE);
@@ -3038,15 +3045,60 @@ namespace {
                 }
             }
         }
+        // while something is searched for, only what matches is shown, drawn together: no empty places, nothing dimmed
+        static char query[64] = "";
+        const std::string needle = Lower(query);
+        const bool searching = !needle.empty();
+        struct Place {
+            int bag;
+            uint32_t slot;
+            const GW::Item* item;
+        };
+        const auto shown_in = [&](const std::vector<BagRef>& group) {
+            std::vector<Place> shown;
+            for (const auto& entry : group) {
+                for (uint32_t slot = 0; slot < entry.bag->items.size(); slot++) {
+                    const auto item = entry.bag->items[slot];
+                    if (!searching || (item && ItemMatches(item, needle))) {
+                        shown.push_back({entry.index, slot, item});
+                    }
+                }
+            }
+            return shown;
+        };
+        const auto main_shown = shown_in(main_group);
+        const auto pack_shown = shown_in(pack_group);
+        auto tools = ToolsIn(inventory);
+        if (searching) {
+            std::erase_if(tools, [&](const Tool& tool) { return !ItemMatches(tool.item, needle); });
+        }
         const auto rows_of = [cols](const size_t count) { return static_cast<int>((count + static_cast<size_t>(cols) - 1) / static_cast<size_t>(cols)); };
-        const int main_rows = main_group.empty() ? 0 : std::max(4, rows_of(main_places));
-        const int pack_rows = pack_group.empty() || pack_folded ? 0 : rows_of(pack_places);
         constexpr float CATEGORY = 26.f; // the bar with the pack's name
-        const float main_bottom = GRID_Y + static_cast<float>(main_rows) * STRIDE;
-        const float pack_bar_y = main_group.empty() ? GRID_Y : main_bottom + 6.f;
+        const bool kits_shown = !searching || !tools.empty();
+        const float grid_y = kits_shown ? GRID_Y : KITS_Y;
+        const int main_rows = searching ? rows_of(main_shown.size()) : main_group.empty() ? 0 : std::max(4, rows_of(main_places));
+        const bool pack_there = searching ? !pack_shown.empty() : !pack_group.empty();
+        const bool pack_open = searching || !pack_folded;
+        const int pack_rows = !pack_there || !pack_open ? 0 : rows_of(pack_shown.size());
+        const float main_bottom = grid_y + static_cast<float>(main_rows) * STRIDE;
+        const float pack_bar_y = main_rows == 0 ? grid_y : main_bottom + 6.f;
         const float pack_grid_y = pack_bar_y + CATEGORY + 6.f;
-        const float content_bottom = pack_group.empty() ? main_bottom : pack_grid_y + static_cast<float>(pack_rows) * STRIDE;
-        const float HEIGHT = content_bottom + 4.f + BAR;
+        const float content_bottom = pack_there ? pack_grid_y + static_cast<float>(pack_rows) * STRIDE : main_bottom;
+
+        // the height that would just hold everything, searched or not, so that typing does not change the window
+        const int all_rows = main_group.empty() ? 0 : std::max(4, rows_of(main_places));
+        float fitted = GRID_Y + static_cast<float>(all_rows) * STRIDE;
+        if (!pack_group.empty()) {
+            fitted += (all_rows == 0 ? 0.f : 6.f) + CATEGORY + 6.f + static_cast<float>(pack_folded ? 0 : rows_of(pack_places)) * STRIDE;
+        }
+        fitted += 4.f + BAR;
+        const float tallest = std::max(SHORTEST, display.y / u - 4.f);
+        if (resizing) {
+            const float wanted = (mouse.y - corner_grab.y - options.bags_y * display.y) / u;
+            // close to what just fits, it goes back to fitting
+            options.bags_height = std::abs(wanted - fitted) < 14.f ? 0.f : std::clamp(wanted, SHORTEST, tallest);
+        }
+        const float HEIGHT = std::clamp(options.bags_height > 0.f ? options.bags_height : fitted, SHORTEST, tallest);
 
         // where it is: dragged by its header, and kept on the screen
         static bool moving = false;
@@ -3128,7 +3180,6 @@ namespace {
         }
 
         // the search: a dark box the width of the window, with a stroke of ink under its left end
-        static char query[64] = "";
         draw_list->AddRectFilled(view.At(46.f, 71.f), view.At(WIDTH - 6.f, 95.f), IM_COL32(8, 5, 4, 130));
         draw_list->AddRect(view.At(46.f, 71.f), view.At(WIDTH - 6.f, 95.f), IM_COL32(8, 6, 5, 235));
         if (const auto stroke = Art("brush_blob.png")) {
@@ -3170,7 +3221,6 @@ namespace {
                 ToggleSort(std::move(sort_places));
             });
         }
-        const std::string needle = Lower(query);
 
         // the rail of bags: tiles of 36 with a grey rim, forty apart; chosen, a bag shows only its own places. A bag the
         // character does not have shows as locked.
@@ -3222,51 +3272,102 @@ namespace {
         {
             bags_style = true;
             const auto agent_for_equip = inventory_agent.load() ? inventory_agent.load() : GW::Agents::GetControlledCharacterId();
+
+            // what does not fit between the search and the bottom bar is scrolled to
+            constexpr float TOP = KITS_Y - 3.f;
+            const float bottom = HEIGHT - BAR - 1.f;
+            const float max_scroll = std::max(0.f, content_bottom + 2.f - bottom);
+            static float scroll = 0.f;
+            static bool dragging_thumb = false;
+            static float thumb_grab = 0.f;
+            static std::string scrolled_for;
+            if (scrolled_for != needle) {
+                scrolled_for = needle;
+                scroll = 0.f;
+            }
+            const auto content_min = view.At(40.f, TOP);
+            const auto content_max = view.At(WIDTH, bottom);
+            if (Over(content_min, content_max)) {
+                scroll -= ImGui::GetIO().MouseWheel * STRIDE;
+            }
+            if (max_scroll > 0.f) {
+                const float track = bottom - TOP - 4.f;
+                const float thumb = std::max(26.f, track * (bottom - TOP) / (bottom - TOP + max_scroll));
+                const auto thumb_top = [&] { return TOP + 2.f + (track - thumb) * std::clamp(scroll / max_scroll, 0.f, 1.f); };
+                const float left = WIDTH - 11.f;
+                const bool hover = Over(view.At(left - 2.f, TOP), view.At(WIDTH, bottom));
+                if (hover && !drag.active && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                    dragging_thumb = true;
+                    const float at = (mouse.y - view.At(0.f, 0.f).y) / u;
+                    thumb_grab = at >= thumb_top() && at < thumb_top() + thumb ? at - thumb_top() : thumb / 2.f;
+                }
+                if (dragging_thumb) {
+                    ImGui::SetNextFrameWantCaptureMouse(true);
+                    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                        dragging_thumb = false;
+                    }
+                    else if (track > thumb) {
+                        const float at = (mouse.y - view.At(0.f, 0.f).y) / u - thumb_grab;
+                        scroll = max_scroll * (at - TOP - 2.f) / (track - thumb);
+                    }
+                }
+                scroll = std::clamp(scroll, 0.f, max_scroll);
+                draw_list->AddRectFilled(view.At(left, TOP + 2.f), view.At(left + 6.f, bottom - 2.f), IM_COL32(8, 6, 5, 190));
+                draw_list->AddRectFilled(view.At(left, thumb_top()), view.At(left + 6.f, thumb_top() + thumb), hover || dragging_thumb ? IM_COL32(226, 212, 186, 240) : IM_COL32(176, 164, 146, 225));
+            }
+            else {
+                scroll = 0.f;
+                dragging_thumb = false;
+            }
+
+            draw_list->PushClipRect(content_min, content_max, true);
+            over_top = content_min.y;
+            over_bottom = content_max.y;
+            const auto in_view = [&](const float y, const float height) { return y + height > TOP && y < bottom; };
+
             // the row of framed places, where Guild Wars 2 keeps its shared ones: the kits and keys you carry
-            {
-                const auto tools = ToolsIn(inventory);
-                for (int place = 0; place < KIT_PLACES; place++) {
+            if (kits_shown && in_view(KITS_Y - scroll, CELL)) {
+                const int count = searching ? std::min(KIT_PLACES, static_cast<int>(tools.size())) : KIT_PLACES;
+                for (int place = 0; place < count; place++) {
                     const float gx = GRID_X + static_cast<float>(place) * STRIDE;
                     const auto tool = static_cast<size_t>(place) < tools.size() ? tools[static_cast<size_t>(place)] : Tool{};
-                    const auto result = Slot(draw_list, view, gx, KITS_Y, CELL, tool.item, false, nullptr, Spot{}, nullptr, nullptr, static_cast<int>(tool.count));
-                    Brackets(draw_list, view, gx, KITS_Y, CELL);
+                    const auto result = Slot(draw_list, view, gx, KITS_Y - scroll, CELL, tool.item, false, nullptr, Spot{}, nullptr, nullptr, static_cast<int>(tool.count));
+                    Brackets(draw_list, view, gx, KITS_Y - scroll, CELL);
                     if (tool.item && result.double_clicked) {
                         UseOrEquip(tool.item->item_id, agent_for_equip);
                     }
                 }
             }
-            const auto draw_group = [&](const std::vector<BagRef>& group, const float top) {
-                size_t position = 0;
-                for (const auto& entry : group) {
-                    for (uint32_t slot = 0; slot < entry.bag->items.size(); slot++, position++) {
-                        const auto item = entry.bag->items[slot];
-                        const float gx = GRID_X + static_cast<float>(position % static_cast<size_t>(cols)) * STRIDE;
-                        const float gy = top + static_cast<float>(position / static_cast<size_t>(cols)) * STRIDE;
-                        const auto result = Slot(draw_list, view, gx, gy, CELL, item, false, nullptr, Spot{Spot::BagSlot, entry.index, static_cast<int>(slot)});
-                        if (!needle.empty() && !ItemMatches(item, needle)) {
-                            draw_list->AddRectFilled(view.At(gx, gy), view.At(gx + CELL, gy + CELL), IM_COL32(18, 12, 10, 190));
+            const auto draw_group = [&](const std::vector<Place>& shown, const float top) {
+                for (size_t position = 0; position < shown.size(); position++) {
+                    const auto& [bag_index, slot, item] = shown[position];
+                    const float gx = GRID_X + static_cast<float>(position % static_cast<size_t>(cols)) * STRIDE;
+                    const float gy = top + static_cast<float>(position / static_cast<size_t>(cols)) * STRIDE - scroll;
+                    if (!in_view(gy, CELL)) {
+                        continue;
+                    }
+                    const auto result = Slot(draw_list, view, gx, gy, CELL, item, false, nullptr, Spot{Spot::BagSlot, bag_index, static_cast<int>(slot)});
+                    if (item && result.double_clicked) {
+                        drag = {};
+                        if (bank_open.load()) {
+                            MoveToVault(item->item_id);
                         }
-                        if (item && result.double_clicked) {
-                            drag = {};
-                            if (bank_open.load()) {
-                                MoveToVault(item->item_id);
-                            }
-                            else if ((item->type == GW::Constants::ItemType::Rune_Mod || item->type == GW::Constants::ItemType::Dye) && !window_open.load()) {
-                                Toast("Open the inventory window (I) first, then double-click it.");
-                            }
-                            else {
-                                UseOrEquip(item->item_id, agent_for_equip);
-                            }
+                        else if ((item->type == GW::Constants::ItemType::Rune_Mod || item->type == GW::Constants::ItemType::Dye) && !window_open.load()) {
+                            Toast("Open the inventory window (I) first, then double-click it.");
+                        }
+                        else {
+                            UseOrEquip(item->item_id, agent_for_equip);
                         }
                     }
                 }
             };
-            draw_group(main_group, GRID_Y);
-            if (!pack_group.empty()) {
+            draw_group(main_shown, grid_y);
+            if (pack_there) {
                 // the category bar: the bag's name at the left, a triangle at the right that folds the category
                 const float right_edge = GRID_X + static_cast<float>(cols) * STRIDE - (STRIDE - CELL);
-                const auto bar_min = view.At(GRID_X, pack_bar_y);
-                const auto bar_max = view.At(right_edge, pack_bar_y + CATEGORY);
+                const float bar_y = pack_bar_y - scroll;
+                const auto bar_min = view.At(GRID_X, bar_y);
+                const auto bar_max = view.At(right_edge, bar_y + CATEGORY);
                 const bool bar_hover = Over(bar_min, bar_max);
                 draw_list->AddRectFilled(bar_min, bar_max, bar_hover ? IM_COL32(26, 21, 19, 235) : IM_COL32(10, 8, 7, 200));
                 draw_list->AddRect(bar_min, bar_max, IM_COL32(70, 60, 52, 220));
@@ -3277,22 +3378,26 @@ namespace {
                         title = named;
                     }
                 }
-                Shadow(draw_list, font, 14.f * u, view.At(GRID_X + 10.f, pack_bar_y + 5.f), IM_COL32(240, 236, 226, 255), title.c_str());
-                const auto triangle_centre = view.At(right_edge - 20.f, pack_bar_y + CATEGORY / 2.f);
+                Shadow(draw_list, font, 14.f * u, view.At(GRID_X + 10.f, bar_y + 5.f), IM_COL32(240, 236, 226, 255), title.c_str());
+                const auto triangle_centre = view.At(right_edge - 20.f, bar_y + CATEGORY / 2.f);
                 const float r = 5.f * u;
-                if (pack_folded) {
+                if (!pack_open) {
                     draw_list->AddTriangleFilled({triangle_centre.x - r * 0.7f, triangle_centre.y - r}, {triangle_centre.x - r * 0.7f, triangle_centre.y + r}, {triangle_centre.x + r, triangle_centre.y}, IM_COL32(246, 242, 232, 255));
                 }
                 else {
                     draw_list->AddTriangleFilled({triangle_centre.x - r, triangle_centre.y - r * 0.6f}, {triangle_centre.x + r, triangle_centre.y - r * 0.6f}, {triangle_centre.x, triangle_centre.y + r * 0.8f}, IM_COL32(246, 242, 232, 255));
                 }
-                if (bar_hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active) {
+                if (bar_hover && !searching && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active) {
                     pack_folded = !pack_folded;
                 }
-                if (!pack_folded) {
-                    draw_group(pack_group, pack_grid_y);
+                if (pack_open) {
+                    draw_group(pack_shown, pack_grid_y);
                 }
             }
+
+            over_top = -FLT_MAX;
+            over_bottom = FLT_MAX;
+            draw_list->PopClipRect();
             bags_style = false;
         }
 
@@ -3363,7 +3468,7 @@ namespace {
             }
         }
 
-        // the corner: drag it to set how many places there are across
+        // the corner: drag it to set how wide and how tall the window is
         {
             if (const auto picture = Art("resize.png")) {
                 draw_list->AddImage(picture, view.At(WIDTH - 60.f, HEIGHT - 61.f), view.At(WIDTH + 3.f, HEIGHT + 2.f));
@@ -3373,8 +3478,10 @@ namespace {
                 ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNWSE);
                 if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                     resizing = true;
-                    // the left edge stays where it is while the right one is pulled
+                    corner_grab = {mouse.x - max.x, mouse.y - max.y};
+                    // the top left corner stays where it is while the other is pulled
                     options.bags_x = origin.x / display.x;
+                    options.bags_y = origin.y / display.y;
                 }
             }
         }
@@ -3785,11 +3892,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9*)
         ToggleSort(std::move(places));
     }
     const std::string bag_needle = Lower(bag_query);
-    const auto dim_unless_found = [&](const float dx, const float dy, const GW::Item* item) {
-        if (!bag_needle.empty() && !ItemMatches(item, bag_needle)) {
-            draw_list->AddRectFilled(view.At(dx, dy), view.At(dx + 46.f, dy + 46.f), IM_COL32(10, 9, 8, 175));
-        }
-    };
+    const bool bag_searching = !bag_needle.empty(); // then only what matches is shown, drawn together
     // one grid for the pack, the belt pouch and the two bags, as if they were a single bag
     {
         int position = 0;
@@ -3800,10 +3903,13 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9*)
                 continue;
             }
             const auto slots = static_cast<int>(bag->items.size());
-            for (int slot = 0; slot < slots && position < max_slots; slot++, position++) {
+            for (int slot = 0; slot < slots && position < max_slots; slot++) {
                 const auto item = bag->items[static_cast<size_t>(slot)];
+                if (bag_searching && !(item && ItemMatches(item, bag_needle))) {
+                    continue;
+                }
                 const auto result = Slot(draw_list, view, -290.f + static_cast<float>(position % 5) * 48.f, 16.f + BAG_SHIFT + static_cast<float>(position / 5) * 48.f, 46.f, item, false, nullptr, Spot{Spot::BagSlot, bag_index, slot});
-                dim_unless_found(-290.f + static_cast<float>(position % 5) * 48.f, 16.f + BAG_SHIFT + static_cast<float>(position / 5) * 48.f, item);
+                position++;
                 if (item && result.double_clicked) {
                     drag = {};
                     if (bank_open.load()) {
@@ -3834,10 +3940,13 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9*)
     // the equipment pack's own places: armour, weapons and the like are kept there
     if (pack_slots > 0) {
         SectionTitle(draw_list, view, -290.f, 690.f + BAG_SHIFT, "Equipment pack");
-        for (int slot = 0; slot < pack_slots; slot++) {
+        for (int slot = 0, position = 0; slot < pack_slots; slot++) {
             const auto item = equipment_pack->items[static_cast<size_t>(slot)];
-            const auto result = Slot(draw_list, view, -290.f + static_cast<float>(slot % 5) * 48.f, 716.f + BAG_SHIFT + static_cast<float>(slot / 5) * 48.f, 46.f, item, false, nullptr, Spot{Spot::BagSlot, 4, slot});
-            dim_unless_found(-290.f + static_cast<float>(slot % 5) * 48.f, 716.f + BAG_SHIFT + static_cast<float>(slot / 5) * 48.f, item);
+            if (bag_searching && !(item && ItemMatches(item, bag_needle))) {
+                continue;
+            }
+            const auto result = Slot(draw_list, view, -290.f + static_cast<float>(position % 5) * 48.f, 716.f + BAG_SHIFT + static_cast<float>(position / 5) * 48.f, 46.f, item, false, nullptr, Spot{Spot::BagSlot, 4, slot});
+            position++;
             if (item && result.double_clicked) {
                 drag = {};
                 if (bank_open.load()) {

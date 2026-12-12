@@ -75,8 +75,8 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
 **Inventory, bags and vault**
 - The Inventory (I) shows the character or hero you pick, with their gear, attributes and weapon details. You can put
   a rune, insignia, inscription or staff wrapping onto a character's or hero's gear from the window.
-- The Bags window (B) is laid out like Guild Wars 2's: all your bags as one grid, with a search box, a sort, a row for
-  your kits and keys, your equipment pack as a section of its own, and your gold and faction points along the bottom.
+- The Bags window (B) is laid out like Guild Wars 2's: all your bags as one grid, with a search box that leaves only what matches,
+  a sort, a size you can drag both ways, a row for your kits and keys, your equipment pack as a section of its own, and your gold and faction points along the bottom.
   Double-click an identification or salvage kit, and then click the item to use it on. Drag an item out of the bags onto
   the world to drop it, or, in a town where it cannot be dropped, to destroy it after a prompt.
 - The vault is one resizable window for all your storage panes. You can search it, drag items between it and your bags,
