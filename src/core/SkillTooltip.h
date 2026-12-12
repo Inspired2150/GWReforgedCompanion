@@ -10,8 +10,8 @@ namespace SkillTooltip {
     // extra is one more line.
     void Show(GW::Constants::SkillID skill_id, int rank, float remaining = 0.f, const char* extra = nullptr);
 
-    // For a skill on your own bar: with your rank and what it costs, standing above the point given (its bottom left).
-    void ShowOnBar(GW::Constants::SkillID skill_id, const ImVec2& above);
+    // For a skill on your own bar: with your rank and what it costs.
+    void ShowOnBar(GW::Constants::SkillID skill_id);
 
     void Shutdown();
 } // namespace SkillTooltip

@@ -1245,13 +1245,15 @@ namespace {
         using GW::Constants::ItemType;
         Places places;
         const bool armour = IsArmourPiece(item);
-        if (armour) {
-            // diagnostic: how a piece is held and marked, the first few times, to check the rule for heroes
+        const bool customized = item->customized && *item->customized;
+        {
+            // diagnostic: how a piece is held and marked, the first few times, to check the slot rules
             static std::set<uint32_t> told;
-            if (told.size() < 24 && told.insert(item->item_id).second) {
+            if (told.size() < 40 && told.insert(item->item_id).second) {
                 const auto inventory = GW::Items::GetInventory();
-                Log::Log("armour places: item %u type %u bag type %d your own %d interaction %08X", item->item_id, static_cast<unsigned>(item->type), item->bag ? static_cast<int>(item->bag->bag_type) : -1,
-                         inventory && item->bag == inventory->equipped_items ? 1 : 0, item->interaction);
+                Log::Log("gear places: model %u type %u bag type %d your own %d interaction %08X customized %d inscribable %d unidentified %d | %s", item->model_id, static_cast<unsigned>(item->type),
+                         item->bag ? static_cast<int>(item->bag->bag_type) : -1, inventory && item->bag == inventory->equipped_items ? 1 : 0, item->interaction, customized ? 1 : 0, item->GetIsInscribable() ? 1 : 0,
+                         ItemTools::CanBeIdentified(item) ? 1 : 0, Decoded(item->complete_name_enc).c_str());
             }
         }
         // every piece of a hero's armour takes an insignia and a rune, though the marks on what heroes come with do not
@@ -1262,8 +1264,9 @@ namespace {
                 return places;
             }
         }
-        // unique (green) items take nothing, and nothing is known about an item not yet identified
-        if ((!armour && !IsWeaponOrOffhand(item)) || ItemTools::RarityColor(item) == IM_COL32(96, 235, 96, 255) || ItemTools::CanBeIdentified(item)) {
+        // Unique (green) items take nothing, and nothing is known about an item not yet identified. What heroes come with
+        // carries no mark of being identified; a customized weapon is one in use, with nothing hidden.
+        if ((!armour && !IsWeaponOrOffhand(item)) || ItemTools::RarityColor(item) == IM_COL32(96, 235, 96, 255) || (ItemTools::CanBeIdentified(item) && !customized)) {
             return places;
         }
         const bool caster_hand = item->type == ItemType::Wand || item->type == ItemType::Offhand || item->type == ItemType::Shield;

@@ -1711,9 +1711,15 @@ void MissionMap::Draw(IDirect3DDevice9*)
         tooltip = drop;
         tooltip_at = drop_at;
     }
-    // the game's tooltips lie under what we paint, so leave their place open
-    if (ImVec2 tip_min, tip_max; GameTooltip::Rect(tip_min, tip_max)) {
-        GameTooltip::CutOut(draw_list, first_command, tip_min, tip_max);
+    // The game's tooltips lie under what we paint, so their place is left open; except for those shown in our own panel,
+    // which the paint keeps out of sight from their first frame.
+    {
+        const auto mouse = ImGui::GetMousePos();
+        const bool over = mouse.x >= view.top_left.x && mouse.x < view.bottom_right.x && mouse.y >= view.top_left.y && mouse.y < view.bottom_right.y;
+        std::wstring words;
+        if (ImVec2 tip_min, tip_max; !(over && GameTooltip::Text(words)) && GameTooltip::Rect(tip_min, tip_max)) {
+            GameTooltip::CutOut(draw_list, first_command, tip_min, tip_max);
+        }
     }
     draw_list->PopClipRect();
 

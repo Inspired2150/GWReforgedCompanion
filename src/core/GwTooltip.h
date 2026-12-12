@@ -4,6 +4,9 @@
 // screen 1440 high and are scaled to the one in use. Render thread, inside an ImGui frame.
 namespace GwTooltip {
     float Scale();
+    // Puts the next tooltip, of this size, above the cursor: its left edge over the cursor, a little clear of it. Below
+    // only when there is no room above.
+    void Place(const ImVec2& size);
 
     // The panel: the art, as see-through as it is, inside its edge
     void Box(ImDrawList* draw_list, const ImVec2& min, const ImVec2& max);

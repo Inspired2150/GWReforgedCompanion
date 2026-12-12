@@ -299,7 +299,7 @@ namespace {
 
         if (data && Hovering(min, max)) {
             draw_list->AddRectFilled(min, max, IM_COL32(255, 255, 255, 34));
-            SkillTooltip::ShowOnBar(skill.skill_id, {min.x, min.y - 8.f * scale});
+            SkillTooltip::ShowOnBar(skill.skill_id);
             if (options.clickable && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                 GW::GameThread::Enqueue([slot] {
                     const auto target = GW::Agents::GetTarget();

@@ -16,6 +16,8 @@ namespace {
     constexpr float WIDEST = 330.f;
     constexpr float NARROWEST = 170.f;
 
+    ImVec2 last_size{220.f, 60.f}; // how big the last tooltip made of widgets came out
+
     ImVec2 Measure(ImFont* font, const float size, const std::string& text, const float wrap = 0.f)
     {
         return font->CalcTextSizeA(size, FLT_MAX, wrap, text.c_str());
@@ -130,6 +132,19 @@ namespace {
     }
 } // namespace
 
+void GwTooltip::Place(const ImVec2& size)
+{
+    const auto display = ImGui::GetIO().DisplaySize;
+    const auto mouse = ImGui::GetMousePos();
+    const auto gap = 30.f * Scale();
+    const auto x = std::clamp(mouse.x, 0.f, std::max(0.f, display.x - size.x));
+    auto y = mouse.y - gap - size.y;
+    if (y < 0.f) {
+        y = std::min(mouse.y + gap, std::max(0.f, display.y - size.y));
+    }
+    ImGui::SetNextWindowPos({x, y}, ImGuiCond_Always);
+}
+
 float GwTooltip::Scale()
 {
     return ImGui::GetIO().DisplaySize.y / 1440.f;
@@ -200,6 +215,7 @@ void GwTooltip::Map(const std::string& text, const ImVec2& at, const std::functi
     ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
+    Place(whole);
     if (ImGui::BeginTooltip()) {
         const auto draw_list = ImGui::GetWindowDrawList();
         const auto min = ImGui::GetCursorScreenPos();
@@ -234,6 +250,7 @@ void GwTooltip::Show(const std::vector<Panel>& panels)
     ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
+    Place(whole);
     if (ImGui::BeginTooltip()) {
         const auto draw_list = ImGui::GetWindowDrawList();
         auto at = ImGui::GetCursorScreenPos();
@@ -251,6 +268,7 @@ void GwTooltip::Show(const std::vector<Panel>& panels)
 void GwTooltip::Begin()
 {
     const auto k = Scale();
+    Place(last_size);
     ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 255, 255, 255));
@@ -281,6 +299,7 @@ void GwTooltip::End()
     draw_list->ChannelsSetCurrent(0);
     draw_list->PushClipRectFullScreen();
     Box(draw_list, min, {held.x + PAD * k, held.y + PAD * k});
+    last_size = {held.x + PAD * k - min.x, held.y + PAD * k - min.y};
     draw_list->PopClipRect();
     draw_list->ChannelsMerge();
     ImGui::EndTooltip();

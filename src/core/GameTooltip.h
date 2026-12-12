@@ -11,11 +11,10 @@ namespace GW {
 namespace GameTooltip {
     // The thing on the ground that the game's tooltip is about, or null
     const GW::Item* GroundItem();
-    // While the mouse is over a map of ours, the game's worded tooltips are not painted. Render thread.
+    // While the mouse is over a map of ours, the game's worded tooltips are put out of sight. Render thread.
     void BlockOverMap(bool over);
-    // Game thread, once the game is up and before it goes
-    void StartBlocking();
-    void StopBlocking();
+    // Puts away what is shown in our own way. Every game frame, on the game thread.
+    void Tick();
 
     // The tooltip is a window directly under the top frame; its outer rectangle is the whole panel.
     inline bool IsTooltipFrame(const GW::UI::Frame* frame)

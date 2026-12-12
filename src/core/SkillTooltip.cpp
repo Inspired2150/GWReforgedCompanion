@@ -214,9 +214,8 @@ namespace {
     };
 
     // Measured from Guild Wars 2 on a screen 1440 high
-    void Draw(const GW::Constants::SkillID skill_id, const GW::Skill& skill, const int rank, const std::string& attribute, const float remaining, const char* extra, const std::vector<Cost>& costs, const ImVec2* above)
+    void Draw(const GW::Constants::SkillID skill_id, const GW::Skill& skill, const int rank, const std::string& attribute, const float remaining, const char* extra, const std::vector<Cost>& costs)
     {
-        const auto display = ImGui::GetIO().DisplaySize;
         const auto k = GwTooltip::Scale();
         const auto regular = Fonts::Quest();
         const auto italic = Fonts::QuestItalic();
@@ -270,9 +269,7 @@ namespace {
         }
         const ImVec2 size{width + pad * 2.f, std::ceil(height) + pad * 2.f};
 
-        if (above) {
-            ImGui::SetNextWindowPos({std::clamp(above->x, 0.f, std::max(0.f, display.x - size.x)), std::max(0.f, above->y - size.y)});
-        }
+        GwTooltip::Place(size);
         ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(0, 0, 0, 0));
         ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
@@ -322,17 +319,17 @@ void SkillTooltip::Show(const GW::Constants::SkillID skill_id, const int rank, c
     if (!skill) {
         return;
     }
-    Draw(skill_id, *skill, std::min(rank, 21), OwnRank(*skill).attribute, remaining, extra, {}, nullptr);
+    Draw(skill_id, *skill, std::min(rank, 21), OwnRank(*skill).attribute, remaining, extra, {});
 }
 
-void SkillTooltip::ShowOnBar(const GW::Constants::SkillID skill_id, const ImVec2& above)
+void SkillTooltip::ShowOnBar(const GW::Constants::SkillID skill_id)
 {
     const auto skill = GW::SkillbarMgr::GetSkillConstantData(skill_id);
     if (!skill) {
         return;
     }
     const auto rank = OwnRank(*skill);
-    Draw(skill_id, *skill, std::min(rank.level, 21), rank.attribute, 0.f, nullptr, Costs(*skill), &above);
+    Draw(skill_id, *skill, std::min(rank.level, 21), rank.attribute, 0.f, nullptr, Costs(*skill));
 }
 
 void SkillTooltip::Shutdown()

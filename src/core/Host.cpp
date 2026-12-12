@@ -241,7 +241,6 @@ namespace {
             QuestGuard::Init();
             WindowKeeper::Init();
             MapFiles::Init();
-            GameTooltip::StartBlocking();
             Settings::Load();
             last_save = clock();
         }
@@ -254,12 +253,12 @@ namespace {
         for (const auto feature : Features::All()) {
             feature->Update(delta);
         }
+        GameTooltip::Tick();
     }
 
     void RenderTeardown()
     {
         Settings::Save();
-        GameTooltip::StopBlocking();
         for (const auto feature : Features::All()) {
             feature->Shutdown();
         }
