@@ -4,8 +4,9 @@ GW Companion is an overlay for Guild Wars 1 that gives the game's interface a Gu
 action bar, minimap, inventory and a few other pieces are replaced with cleaner versions drawn on top of the game, and
 a handful of things the game never had are added along the way, like a proper vault window and a damage meter.
 
-It runs on its own, with its own launcher and settings, and it happily sits next to GWToolbox++ if you use that too.
-It started from a copy of GWToolbox++'s code but is a separate project now (credits are in [NOTICE.md](NOTICE.md)).
+It runs on its own, with its own launcher and settings. It started from a copy of GWToolbox++'s code but is a separate
+project now (credits are in [NOTICE.md](NOTICE.md)). The two have grown to do many of the same things, so running both
+at once is not recommended.
 
 ## Download
 
@@ -17,6 +18,15 @@ It started from a copy of GWToolbox++'s code but is a separate project now (cred
 
 Nothing else needs installing. The program is not code-signed, so Windows may say it "protected your PC" the first time:
 choose **More info**, then **Run anyway**. Some antivirus programs dislike any program that loads into a game.
+
+- The gold compass on the screen opens the settings.
+- To have it load by itself, leave the launcher open and tick **Load automatically when a client starts**.
+- To update, unload it (from the launcher or the **About** page), download again and replace the folder. Your settings
+  stay in `Documents\GWReforgedCompanion`.
+
+**Use at your own risk.** GW Companion reads and draws over a running game client, like other community tools do. It
+does not play the game for you, though it will sort your bags, or identify and salvage in bulk, when you ask it to. It
+is not endorsed by ArenaNet, and you are responsible for following the game's rules.
 
 ## What you get
 
@@ -39,20 +49,22 @@ choose **More info**, then **Run anyway**. Some antivirus programs dislike any p
   zone's own ground textures, read from your Gw.dat.
 - A soft fog of war over the ground you have not been near yet, so what is explored shows at a glance. It starts
   fresh every time you enter a zone.
-- Exits and dungeon entrances are marked, and pointing at one tells you where it leads. The way out of a dungeon is
-  learned from where you appear the first time you walk in. Shrines, chests, merchants, collectors, storage, rune
-  vendors, lost notes and dungeon maps and the like get their own icons, enemies show up as skulls (a horned one for
-  bosses, told by the game's boss mark or by their health), the chest at the end of a dungeon has its own icon, and
-  fallen heroes are marked so you can find them.
+- Exits and dungeon entrances are marked, and pointing at one tells you where it leads and how far away it is. The way
+  out of a dungeon is learned from where you appear the first time you walk in. Shrines, chests, merchants, friendly
+  NPCs, collectors, storage, rune vendors, lost notes, dungeon maps and the like get their own icons, animals you can
+  charm get a paw, enemies show up as skulls (a horned one for bosses, told by the game's boss mark or by their
+  health), the chest at the end of a dungeon has its own icon, and fallen heroes are marked so you can find them.
+- Left-click a dot on the minimap to target it, or hold Ctrl and click to ping a spot for your party.
 - Navigation: set a marker, or follow your active quest, and a line leads you there on the minimap, the mission map,
   the world map and on the ground in front of you. It goes through other zones when it has to, and to the boat if the
   place is on another continent. It leads to a dungeon's entrance too (a guess from where the dungeon's icon is on the
   world map, when the data does not know it), and when there is no way on foot from where you are, it names the
   unlocked town to travel to by the map first.
 - Fast travel: hold a key to open a wheel of your cities and let go to travel there.
-- On the world map you can hover and right-click quest markers to make a quest active, and the top left corner shows
-  how much of the world you have completed (missions, cities and outposts, vanquishes, elite skills, bonus
-  objectives), taken from what the game reports.
+- On the world map you can hover and right-click quest markers to make a quest active, and see where the elite skill
+  bosses are, filtered by profession and by whether you have the skill. A panel in the top left corner shows how much
+  of the world you have completed (missions, cities and outposts, vanquishes, elite skills, bonus objectives) and your
+  Hall of Monuments points. The rest of the interface steps aside while the map is open.
 - A quest tracker that shows your active quest, the closest story quest with what is left on it, and the other quests
   in the zone. Steps are listed in the order of the quest log, with finished ones struck through and greyed. A goal of
   faction points shows how many you have against how many it asks for, and pointing at a step shows the quest's own
@@ -63,16 +75,31 @@ choose **More info**, then **Run anyway**. Some antivirus programs dislike any p
 **Inventory, bags and vault**
 - The Inventory (I) shows the character or hero you pick, with their gear, attributes and weapon details. You can put
   a rune, insignia, inscription or staff wrapping onto a character's or hero's gear from the window.
-- The Bags window (B) has a search box, a sort, your gold at the bottom, and your equipment pack as a section of its
-  own. Double-click an identification or salvage kit, and then click the item to use it on. Drag an item out of the bags
-  onto the world to drop it, or, in a town where it cannot be dropped, to destroy it after a prompt.
+- The Bags window (B) is laid out like Guild Wars 2's: all your bags as one grid, with a search box, a sort, a row for
+  your kits and keys, your equipment pack as a section of its own, and your gold and faction points along the bottom.
+  Double-click an identification or salvage kit, and then click the item to use it on. Drag an item out of the bags onto
+  the world to drop it, or, in a town where it cannot be dropped, to destroy it after a prompt.
 - The vault is one resizable window for all your storage panes. You can search it, drag items between it and your bags,
   deposit and withdraw gold, drag materials out, and sort everything by kind.
 - A right-click menu on any item: deposit or withdraw it and everything like it, open its wiki page, destroy it, or
-  identify or salvage everything of a quality with a kit. Tooltips also show salvage materials, trader prices for
-  runes, insignias, dyes and materials, and which quest a quest item belongs to.
+  identify or salvage everything of a quality with a kit.
 
-Everything is set up from the GW Companion window, which has its own floating button, or from the launcher.
+**Tooltips**
+- Skills, items, things lying on the ground and map icons get tooltips in the Guild Wars 2 style, which fade in above
+  the cursor.
+- Item tooltips name the rarity and show runes, insignias and weapon upgrades the way Guild Wars 2 shows runes and
+  sigils, empty places included. They also list salvage materials, trader prices for runes, insignias, dyes and
+  materials, and which quest a quest item belongs to.
+
+Everything is set up from the GW Companion window, which opens from its floating button.
+
+## What goes online
+
+Apart from the game's own connection, GW Companion makes two requests of its own, and both can be switched off:
+
+- **Trader prices:** the public price list is fetched from `kamadan.gwtoolbox.com`, for item tooltips and for the loot
+  beams' price threshold (switch both off to stop it). Nothing about you or your game is sent.
+- **Hall of Monuments:** your points are asked of `hom.guildwars2.com`, which sends your character's name.
 
 ## Screenshots
 
@@ -88,8 +115,8 @@ Everything is set up from the GW Companion window, which has its own floating bu
 | ![Damage meter](docs/screenshots/damage-meter.png) | ![Damage meter breakdown](docs/screenshots/damage-meter-tooltip.png) |
 | **Minimap** | **Fast travel wheel** (hold a key, release to travel) |
 | ![Minimap](docs/screenshots/minimap.png) | ![Fast travel wheel](docs/screenshots/travel-wheel.png) |
-| **Inventory** | **Vault** |
-| ![Inventory](docs/screenshots/inventory.png) | ![Vault](docs/screenshots/vault.png) |
+| **Vault** | |
+| ![Vault](docs/screenshots/vault.png) | |
 
 **Mission map with the fog of war**
 
@@ -97,18 +124,7 @@ Everything is set up from the GW Companion window, which has its own floating bu
 
 The Guild Wars 2 style pieces are drawn from ArenaNet's textures, see [Art](#art) below.
 
-## Using it
-
-1. Download or build `GWCompanionLauncher.exe` and `GWCompanion.dll` (keep them, and the `assets` folder, together).
-2. Start Guild Wars, then start the launcher and press **Load** for your character.
-3. To update, unload it from the **About** page in the companion window, then load the new build.
-
-Guild Wars is a 32-bit game, so GW Companion is a 32-bit (x86) build.
-
-**Use at your own risk.** GW Companion reads and draws over a running game client, like other community tools do. It
-does not automate gameplay, but it is not endorsed by ArenaNet and you are responsible for following the game's rules.
-
-### Art
+## Art
 
 All the art the interface uses comes with the project, under `assets/`:
 
@@ -137,11 +153,17 @@ The output is in `build/bin/RelWithDebInfo`: `GWCompanion.dll`, the launcher, `g
 The project is configured for the Visual Studio 2026 generator; change `generator` in `CMakePresets.json` for another
 Visual Studio version.
 
-## Migrating from GWToolbox++
+To pack it into the zip that releases hand out (`dist/GWCompanion.zip`):
 
-If a GWToolbox++ settings folder is found in your Documents, GW Companion imports the matching Unit Frames and Mission
-Map options, your custom markers, and remembered NPC health once, so it looks the way you left it. Nothing is written
-back, and GWToolbox++ is not needed to run GW Companion.
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/package.ps1
+```
+
+## Coming from GWToolbox++
+
+If there is a GWToolbox++ settings folder in your Documents, GW Companion takes the matching Unit Frames and Mission Map
+options and remembered NPC health from it once, and shows your custom markers from it. Nothing is written back, and
+GWToolbox++ is not needed to run GW Companion.
 
 ## License
 

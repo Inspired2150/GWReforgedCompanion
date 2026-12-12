@@ -57,7 +57,7 @@ SOFTWARE.
 ## GWCA
 
 https://github.com/GregLando113/GWCA (the library GWToolbox++ builds on). It reads and drives Guild Wars. GW Companion
-loads its own copy of it, so it can run beside GWToolbox++.
+loads its own copy of it.
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy
