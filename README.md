@@ -99,25 +99,22 @@ does not automate gameplay, but it is not endorsed by ArenaNet and you are respo
 
 ### Art
 
-The Guild Wars 2 style bars, map icons, quest tracker icons, target bar and compass button come with the project, in `assets/gw2/`. They are ArenaNet's art; see
-[NOTICE.md](NOTICE.md).
-
-The interface works without any other game art. Portraits and profession icons show up when the files are present
-under `assets/gw1/` next to the DLL:
+All the art the interface uses comes with the project, under `assets/`:
 
 ```
 assets/
-  gw1/   hero_portraits/  profession_portraits/  pet_portraits/  professions/
-  gw2/   the Guild Wars 2 art, included
-  ui/    this project's own art, included
+  gw1/   Guild Wars portraits (heroes, professions, pets) and profession icons
+  gw2/   Guild Wars 2 interface textures and map icons
+  ui/    this project's own art
 ```
 
-These are not distributed here. Scripts to fetch them are planned; until then the features simply show a plain
-placeholder where a picture would be.
+`gw1/` and `gw2/` are ArenaNet's art and not covered by this project's license; see [NOTICE.md](NOTICE.md).
 
 ## Building
 
-You need Visual Studio (C++ desktop workload), CMake and [vcpkg](https://github.com/microsoft/vcpkg) (set `VCPKG_ROOT`).
+You need Visual Studio with the C++ desktop workload, CMake, Git and [vcpkg](https://github.com/microsoft/vcpkg) (set
+`VCPKG_ROOT`; Visual Studio's Developer PowerShell sets it when its vcpkg component is installed). The first configure
+downloads the remaining dependencies, so it needs a network connection.
 
 ```powershell
 cmake --preset vcpkg

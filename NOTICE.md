@@ -160,5 +160,6 @@ These are not stored in this repository; CMake / vcpkg download them when you bu
 They belong to ArenaNet / NCSOFT. The MIT license of this project does **not** cover them, and they will be removed if
 ArenaNet asks.
 
-Portraits, profession icons and other game art are **not** included; where the companion shows them, it reads them from
-your own game installation or from an `assets` folder you fill yourself (see the README).
+`assets/gw1/` holds Guild Wars art: hero, profession and pet portraits, cut from pictures on the Guild Wars Wiki
+(https://wiki.guildwars.com) and resized, and profession icons. They belong to ArenaNet / NCSOFT. The MIT license of
+this project does **not** cover them, and they will be removed if ArenaNet asks.

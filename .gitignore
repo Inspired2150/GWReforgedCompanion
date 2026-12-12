@@ -2,9 +2,5 @@ build/
 bin/
 .vs/
 *.user
-# All art is under assets/: ui/ is the project's own, gw2/ the Guild Wars 2 pieces the interface is built around (see
-# NOTICE.md). Guild Wars 1 art (gw1/) is fetched on your own machine and not committed.
-assets/*
-!assets/.gitkeep
-!assets/gw2/
-!assets/ui/
+# gwca.dll is a prebuilt library the build needs, so it is committed despite the bin/ rule above
+!third_party/GWCA/bin/
