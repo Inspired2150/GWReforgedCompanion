@@ -3837,8 +3837,8 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     std::vector<const GW::HeroInfo*> at_home;
     constexpr float PICK_LEFT = 425.f;
     constexpr float PICK_TOP = 140.f;
-    constexpr float PICK_WIDE = 152.f;
-    constexpr float PICK_TALL = 40.f;
+    constexpr float PICK_WIDE = 188.f;
+    constexpr float PICK_TALL = 46.f;
     float pick_right = PICK_LEFT;
     float pick_bottom = PICK_TOP;
     over_covered = {};
@@ -4476,10 +4476,12 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         const auto profession_name = [](const uint32_t id) { return id < std::size(professions) ? professions[id] : ""; };
         const auto primary = static_cast<uint32_t>(living->primary);
         const auto secondary = static_cast<uint32_t>(living->secondary);
-        text(883.f, 149.f, 14.f, CREAM, name.empty() ? std::string("...") : name);
-        text(883.f, 165.f, 14.f, IM_COL32(222, 214, 196, 255), std::format("Level {} {}", static_cast<unsigned>(living->level), profession_name(primary)));
+        constexpr float HEADING = 17.5f;
+        const auto shown_name = name.empty() ? std::string("...") : name;
+        text(883.f, 149.f, std::min(HEADING, HEADING * 204.f / std::max(1.f, text_width(HEADING, shown_name))), CREAM, shown_name);
+        text(883.f, 169.f, HEADING, IM_COL32(222, 214, 196, 255), std::format("Level {} {}", static_cast<unsigned>(living->level), profession_name(primary)));
         if (secondary) {
-            text(883.f, 181.f, 14.f, IM_COL32(214, 160, 150, 255), std::format("Secondary: {}", profession_name(secondary)));
+            text(883.f, 189.f, HEADING, IM_COL32(214, 160, 150, 255), std::format("Secondary: {}", profession_name(secondary)));
         }
         float icon_x = 884.f;
         for (const auto profession : {primary, secondary}) {
@@ -4487,7 +4489,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 continue;
             }
             if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(profession)); icon && *icon) {
-                draw_list->AddImage(*icon, P(icon_x, 199.f), P(icon_x + 24.f, 223.f));
+                draw_list->AddImage(*icon, P(icon_x, 213.f), P(icon_x + 24.f, 237.f));
             }
             icon_x += 28.f;
         }
@@ -4665,15 +4667,15 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             const std::string shown = HeroName(hero.hero_id, &hero);
             const Member as_member{0, hero.hero_id, static_cast<uint32_t>(hero.primary)};
             if (const auto portrait = PortraitOf(as_member); portrait && *portrait) {
-                draw_list->AddImage(*portrait, P(x + 2.f, y + 2.f), P(x + 36.f, y + 36.f), {0.18f, 0.08f}, {0.82f, 0.66f});
+                draw_list->AddImage(*portrait, P(x + 2.f, y + 2.f), P(x + 42.f, y + 42.f), {0.18f, 0.08f}, {0.82f, 0.66f});
             }
             else if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(hero.primary)); icon && *icon) {
-                draw_list->AddImage(*icon, P(x + 7.f, y + 7.f), P(x + 31.f, y + 31.f));
+                draw_list->AddImage(*icon, P(x + 8.f, y + 8.f), P(x + 36.f, y + 36.f));
             }
             const auto primary = static_cast<uint32_t>(hero.primary);
-            const float fit = std::min(13.f, 13.f * 104.f / std::max(1.f, text_width(13.f, shown)));
-            text(x + 40.f, y + 3.f, fit, CREAM, shown);
-            text(x + 40.f, y + 20.f, 11.f, IM_COL32(178, 170, 150, 255), std::format("Level {} {}", hero.level, primary < std::size(professions) ? professions[primary] : ""));
+            const float fit = std::min(16.25f, 16.25f * 136.f / std::max(1.f, text_width(16.25f, shown)));
+            text(x + 46.f, y + 3.f, fit, CREAM, shown);
+            text(x + 46.f, y + 23.f, 13.75f, IM_COL32(178, 170, 150, 255), std::format("Level {} {}", hero.level, primary < std::size(professions) ? professions[primary] : ""));
             if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                 picking = false;
                 GW::GameThread::Enqueue([id = hero.hero_id] { GW::PartyMgr::AddHero(id); });
