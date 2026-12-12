@@ -60,6 +60,9 @@ public:
     // Sends every material in the bags to the vault, a few at a time; false when the vault is not in reach
     static bool DepositMaterials();
 
+    // Identify everything in the bags with this kit, one item after another. Render thread.
+    static void IdentifyAll(uint32_t kit_id);
+
 private:
     void DrawPage();
 };

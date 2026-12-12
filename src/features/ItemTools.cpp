@@ -1701,6 +1701,11 @@ namespace {
 bool ItemTools::IsIdentificationKit(const GW::Item* item) { return item && ::IsIdentificationKit(item); }
 bool ItemTools::IsSalvageKit(const GW::Item* item) { return item && ::IsSalvageKit(item); }
 bool ItemTools::CanBeIdentified(const GW::Item* item) { return item && ::CanBeIdentified(item); }
+
+void ItemTools::IdentifyAll(const uint32_t kit_id)
+{
+    OnGame([kit_id] { StartBatch(Job::Identify, kit_id, 0); });
+}
 bool ItemTools::CanBeSalvaged(const GW::Item* item) { return item && item->bag && item->bag->IsInventoryBag() && ::IsSalvagable(item); }
 
 std::wstring ItemTools::TooltipExtras(const GW::Item* item)

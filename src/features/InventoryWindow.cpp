@@ -43,7 +43,6 @@ namespace {
     // for the frames are made again each time the window opens.
     constexpr uint32_t WINDOW_HASH = 2874675009u;
     constexpr uint32_t MODEL_HASH = 1747576232u;
-    constexpr uint32_t IDENTIFY_HASH = 3316689063u;
 
     std::atomic<bool> window_open = false;
     std::atomic<uint32_t> inventory_agent = 0;
@@ -884,20 +883,6 @@ namespace {
     }
 
     // ---- the game's own controls, pressed on our behalf ----
-
-    void ClickGameButton(const uint32_t hash)
-    {
-        GW::GameThread::Enqueue([hash] {
-            const auto window = FindByHash(WINDOW_HASH);
-            const auto button = window ? FindByHash(hash, window) : nullptr;
-            if (button) {
-                GW::UI::ButtonClick(button);
-            }
-            else {
-                Log::Log("inventory window: no game button with hash %u", hash);
-            }
-        });
-    }
 
     // Slots of the game's inventory window, by the hashes of their frames; the same for the player and for heroes
     constexpr uint32_t ARMOUR_SLOT_HASH[5] = {909677054u, 264345319u, 4218247576u, 1499215508u, 1350418320u}; // head, chest, hands, legs, feet
@@ -3153,6 +3138,37 @@ namespace {
                     }
                 }
             };
+            // identify everything: shown as the kit that would be used, faint when you carry none
+            {
+                const GW::Item* kit = nullptr;
+                for (int index = 0; index < 5 && !kit; index++) {
+                    if (const auto bag = BagByIndex(inventory, index); bag && bag->items.valid()) {
+                        for (const auto item : bag->items) {
+                            if (item && ItemTools::IsIdentificationKit(item)) {
+                                kit = item;
+                                break;
+                            }
+                        }
+                    }
+                }
+                const auto centre = view.At(WIDTH - 84.f, cy);
+                const float half = 13.f * u;
+                const bool hover = Over({centre.x - half, centre.y - half}, {centre.x + half, centre.y + half});
+                if (const auto icon = kit ? ItemIcon(kit) : nullptr; icon && *icon) {
+                    draw_list->AddImage(*icon, {centre.x - half, centre.y - half}, {centre.x + half, centre.y + half}, {0.f, 0.f}, {1.f, 1.f}, hover ? IM_COL32(255, 255, 255, 255) : IM_COL32(228, 224, 214, 235));
+                }
+                else {
+                    const auto size = 15.f * u;
+                    const auto extent = Fonts::Main()->CalcTextSizeA(size, FLT_MAX, 0.f, ICON_FA_SEARCH);
+                    draw_list->AddText(Fonts::Main(), size, {std::round(centre.x - extent.x / 2.f), std::round(centre.y - extent.y / 2.f)}, IM_COL32(236, 232, 222, hover ? 190 : 110), ICON_FA_SEARCH);
+                }
+                if (hover && !drag.active) {
+                    Hint(kit ? "Identify all" : "Identify all (no identification kit in your bags)");
+                    if (kit && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                        ItemTools::IdentifyAll(kit->item_id);
+                    }
+                }
+            }
             button(WIDTH - 54.f, "btn_deposit.png", "Send every material to the vault", [] {
                 if (!ItemTools::DepositMaterials()) {
                     Toast("The vault is not in reach: open it at the chest.");
@@ -4177,43 +4193,6 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         }
     }
 
-    // ---- beside the column of what is worn: identify everything, and sort the bags ----
-    {
-        const auto button = [&](const float y, const char* art, const char* glyph, const char* tip, const std::function<void()>& action) {
-            const auto a = P(501.f, y);
-            const auto b = P(526.f, y + 25.f);
-            const bool over = Over(a, b);
-            draw_list->AddRectFilled(a, b, over ? IM_COL32(236, 228, 206, 255) : IM_COL32(178, 170, 150, 235));
-            draw_list->AddRect(a, b, IM_COL32(16, 12, 8, 255));
-            if (const auto picture = art ? Art(art) : nullptr) {
-                draw_list->AddImage(picture, P(502.f, y + 1.f), P(525.f, y + 24.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(60, 52, 40, 255));
-            }
-            else {
-                const auto size = 14.f * k;
-                const auto extent = Fonts::Main()->CalcTextSizeA(size, FLT_MAX, 0.f, glyph);
-                draw_list->AddText(Fonts::Main(), size, {std::round((a.x + b.x - extent.x) / 2.f), std::round((a.y + b.y - extent.y) / 2.f)}, IM_COL32(40, 34, 26, 255), glyph);
-            }
-            if (over && !drag.active) {
-                Tooltip([tip] { ImGui::TextUnformatted(tip); });
-                if (clicked()) {
-                    action();
-                }
-            }
-        };
-        button(150.f, nullptr, ICON_FA_SEARCH, "Identify all", [] { ClickGameButton(IDENTIFY_HASH); });
-        button(181.f, "btn_sort.png", "", SortActive() ? "Stop sorting" : "Sort the bags", [&] {
-            std::vector<SortPlace> places;
-            for (int bag_index = 0; bag_index < 4; bag_index++) {
-                if (const auto bag = BagByIndex(player_inventory, bag_index); bag && bag->items.valid()) {
-                    for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
-                        places.push_back({bag->bag_id(), slot});
-                    }
-                }
-            }
-            ToggleSort(std::move(places));
-        });
-    }
-
     // a place for something worn: the item flat in its frame, or the faint shape of what goes there
     const auto worn_slot = [&](const float x, const float y, const float size, const GW::Item* item, const bool highlight, const char* label, const Spot& spot, const char* note, const char* ghost) {
         bags_style = item != nullptr;
@@ -4414,19 +4393,47 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         // the armour of every piece worn, with what runes and insignias add, and a shield's
         Conditions context;
         context.health = stood_in ? 1.f : std::clamp(living->hp, 0.f, 1.f);
-        if (const auto world = GW::GetWorldContext()) {
-            for (const auto& entry : world->attributes) {
-                if (entry.agent_id != agent_id) {
+        // The game keeps each one's attributes in a table by the attribute's number. What an entry says of itself is not to
+        // be gone by: it can be left over from before points were moved. A level beyond any bonus is a mark for "none".
+        struct Ranked {
+            const GW::AttributeInfo* info;
+            uint32_t own;
+            uint32_t level;
+        };
+        std::vector<Ranked> ranked;
+        if (const auto attributes = GW::PartyMgr::GetAgentAttributes(agent_id)) {
+            for (uint32_t index = 0; index < std::size(GW::PartyAttribute{}.attribute); index++) {
+                const auto& attribute = attributes[index];
+                const auto own = attribute.level_base > 24 ? 0u : attribute.level_base;
+                const auto level = attribute.level > 24 ? own : attribute.level;
+                if (!level) {
                     continue;
                 }
-                for (const auto& attribute : entry.attribute) {
-                    if (attribute.level_base == 0 && attribute.level == 0) {
-                        continue;
-                    }
-                    if (const auto info = GW::SkillbarMgr::GetAttributeConstantData(attribute.id)) {
-                        context.ranks.emplace_back(Lower(AttributeName(info->name_id)), attribute.level > 24 ? attribute.level_base : attribute.level);
+                if (const auto info = GW::SkillbarMgr::GetAttributeConstantData(static_cast<GW::Constants::Attribute>(index))) {
+                    ranked.push_back({info, own, level});
+                    context.ranks.emplace_back(Lower(AttributeName(info->name_id)), level);
+                }
+            }
+            // diagnostic: what the game holds for them, whenever it changes, to check the list against its own
+            static std::map<uint32_t, size_t> seen;
+            static int told = 0;
+            std::string held;
+            for (uint32_t index = 0; index < std::size(GW::PartyAttribute{}.attribute); index++) {
+                const auto& attribute = attributes[index];
+                if ((attribute.level_base && attribute.level_base <= 24) || (attribute.level && attribute.level <= 24)) {
+                    held += std::format(" [{} id {} base {} level {} back {} next {}]", index, static_cast<uint32_t>(attribute.id), attribute.level_base, attribute.level, attribute.decrement_points, attribute.increment_points);
+                }
+            }
+            if (const auto hash = std::hash<std::string>{}(held); told < 40 && seen[agent_id] != hash) {
+                seen[agent_id] = hash;
+                told++;
+                size_t entries = 0;
+                if (const auto world = GW::GetWorldContext()) {
+                    for (const auto& entry : world->attributes) {
+                        entries += entry.agent_id == agent_id;
                     }
                 }
+                Log::Log("attributes: agent %u, %zu entries:%s", agent_id, entries, held.c_str());
             }
         }
         std::map<std::string, int> against;
@@ -4465,9 +4472,10 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             armour_note += std::format("\n+{} against {}", amount, kind);
         }
 
-        // "Attributes" on its black brush stroke, and the figures on a darker panel under it
-        if (const auto shade = Art("well_ink.png")) {
-            draw_list->AddImage(shade, P(872.f, 248.f), P(1088.f, 566.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(70, 72, 78, 225));
+        // "Attributes" on its black brush stroke, the figures on a darker panel under it, and a stroke of ink to end it
+        draw_list->AddRectFilled(P(882.f, 260.f), P(1085.f, 552.f), IM_COL32(8, 9, 11, 158));
+        if (const auto stroke = Art("brush_blob.png")) {
+            draw_list->AddImage(stroke, P(874.f, 546.f), P(1087.f, 558.f));
         }
         if (const auto brush = Art("header_brush.png")) {
             draw_list->AddImage(brush, P(876.f, 224.f), P(1084.f, 263.f));
@@ -4481,61 +4489,37 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         };
         const auto stat = [&](const float x, const float y, const char* picture, const ImU32 tint, const std::string& value, const std::string& tip) {
             if (const auto icon = Textures::FromAsset(picture); icon && *icon) {
-                draw_list->AddImage(*icon, P(x - 11.f, y - 11.f), P(x + 11.f, y + 11.f), {0.f, 0.f}, {1.f, 1.f}, tint);
+                draw_list->AddImage(*icon, P(x - 14.f, y - 14.f), P(x + 14.f, y + 14.f), {0.f, 0.f}, {1.f, 1.f}, tint);
             }
-            text(x + 17.f, y - 8.f, 14.f, CREAM, value);
-            row_tip(x - 12.f, y, 86.f, tip);
+            text(x + 19.f, y - 10.f, 17.5f, CREAM, value);
+            row_tip(x - 14.f, y, 90.f, tip);
         };
-        stat(902.f, 280.f, "gw2/inventory/stat_health.png", IM_COL32_WHITE, max_hp ? std::to_string(max_hp) : (stood_in ? std::string("-") : std::format("{:.0f}%", living->hp * 100.f)), "Health");
-        stat(994.f, 280.f, "gw2/inventory/stat_energy.png", IM_COL32_WHITE, living->max_energy ? std::to_string(living->max_energy) : (energy_estimate ? std::format("{}*", energy_estimate) : std::string("-")),
+        stat(902.f, 282.f, "gw2/inventory/stat_health.png", IM_COL32_WHITE, max_hp ? std::to_string(max_hp) : (stood_in ? std::string("-") : std::format("{:.0f}%", living->hp * 100.f)), "Health");
+        stat(994.f, 282.f, "gw2/inventory/stat_energy.png", IM_COL32_WHITE, living->max_energy ? std::to_string(living->max_energy) : (energy_estimate ? std::format("{}*", energy_estimate) : std::string("-")),
              living->max_energy ? "Energy" : "Energy (estimated: the game only tells a character its own, so this is the base 20 plus what the gear gives)");
-        stat(902.f, 308.f, "gw2/inventory/attr_armor.png", IM_COL32_WHITE, std::to_string(armour_total), armour_note);
+        stat(902.f, 316.f, "gw2/inventory/attr_armor.png", IM_COL32_WHITE, std::to_string(armour_total), armour_note);
 
-        // the attributes: the profession's mark, the rank (green where something adds to it) and the name
-        float row_y = 340.f;
-        std::vector<std::string> shown_attributes;
-        if (const auto world = GW::GetWorldContext()) {
-            for (const auto& entry : world->attributes) {
-                if (entry.agent_id != agent_id) {
-                    continue;
-                }
-                for (const auto& attribute : entry.attribute) {
-                    if (attribute.level_base == 0 && attribute.level == 0) {
-                        continue;
-                    }
-                    const auto info = GW::SkillbarMgr::GetAttributeConstantData(attribute.id);
-                    // only the attributes of the professions the character has: the game keeps a slot for every one of them
-                    if (!info || (static_cast<uint32_t>(info->profession_id) != primary && static_cast<uint32_t>(info->profession_id) != secondary) || row_y > 545.f) {
-                        continue;
-                    }
-                    const auto& attribute_name = AttributeName(info->name_id);
-                    // an attribute can be on the list twice, under two ids: once is enough
-                    if (!attribute_name.empty()) {
-                        if (std::ranges::find(shown_attributes, attribute_name) != shown_attributes.end()) {
-                            continue;
-                        }
-                        shown_attributes.push_back(attribute_name);
-                    }
-                    if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(info->profession_id)); icon && *icon) {
-                        draw_list->AddImage(*icon, P(893.f, row_y - 9.f), P(911.f, row_y + 9.f));
-                    }
-                    // the game leaves a marker (64) in the level of attributes nobody has put points in
-                    const auto shown_level = attribute.level > 24 ? attribute.level_base : attribute.level;
-                    const auto colour = shown_level > attribute.level_base ? IM_COL32(128, 224, 108, 255) : shown_level < attribute.level_base ? IM_COL32(240, 118, 108, 255) : CREAM;
-                    text(919.f, row_y - 8.f, 14.f, colour, std::to_string(static_cast<unsigned>(shown_level)));
-                    text(944.f, row_y - 7.f, 13.f, IM_COL32(208, 200, 182, 255), attribute_name.empty() ? std::string("...") : attribute_name);
-                    row_tip(890.f, row_y, 195.f, shown_level == attribute.level_base ? std::format("{}: {}", attribute_name, static_cast<unsigned>(shown_level))
-                                                                                     : std::format("{}: {} ({} of your own)", attribute_name, static_cast<unsigned>(shown_level), static_cast<unsigned>(attribute.level_base)));
-                    row_y += 28.f;
-                }
+        // the attributes: the profession's mark, the rank (green where something adds to it) and the name. Every one that
+        // has a rank, whosever profession it belongs to: the game's own list does the same.
+        const float step = std::min(31.f, ranked.size() > 1 ? 192.f / static_cast<float>(ranked.size() - 1) : 31.f);
+        float row_y = 350.f;
+        for (const auto& [info, own, level] : ranked) {
+            const auto& attribute_name = AttributeName(info->name_id);
+            if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(info->profession_id)); icon && *icon) {
+                draw_list->AddImage(*icon, P(891.f, row_y - 11.f), P(913.f, row_y + 11.f));
             }
+            const auto colour = level > own ? IM_COL32(128, 224, 108, 255) : level < own ? IM_COL32(240, 118, 108, 255) : CREAM;
+            text(919.f, row_y - 10.f, 17.5f, colour, std::to_string(level));
+            const std::string shown = attribute_name.empty() ? std::string("...") : attribute_name;
+            // a long name is set a little smaller, to stay inside the panel
+            const float size = std::min(16.f, 16.f * 134.f / std::max(1.f, text_width(16.f, shown)));
+            text(947.f, row_y - 9.f, size, IM_COL32(208, 200, 182, 255), shown);
+            row_tip(890.f, row_y, 195.f, level == own ? std::format("{}: {}", shown, level) : std::format("{}: {} ({} of your own)", shown, level, own));
+            row_y += step;
         }
     }
 
     // ---- where Guild Wars 2 has its trinkets: the bags you carry, then the costume and the pet ----
-    if (const auto shade = Art("well_ink.png")) {
-        draw_list->AddImage(shade, P(872.f, 550.f), P(1088.f, 786.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(70, 72, 78, 150));
-    }
     constexpr const char* bag_labels[4] = {"Belt pouch", "Bag 1", "Bag 2", "Equipment pack"};
     for (int i = 0; i < (is_hero ? 0 : 4); i++) {
         const auto item = ItemOfBag(BagByIndex(player_inventory, i + 1));
