@@ -18,7 +18,8 @@ public:
 
     struct Options {
         bool visible = true;
-        bool drag_band = true; // the game's title bar stays reachable, so the window can be dragged
+        bool drag_band = true; // the window is moved by dragging its title
+        float window_size = 1.f; // the inventory window's size: 1 is Guild Wars 2's, at 1440p
         bool try_upgrades = true; // double-clicking an upgrade hands the screen to the game's own bags, where it is applied
         float bank_width = 564.f;  // the vault window's size, in units of the game's own window (which is 279 wide)
         float bank_height = 720.f;

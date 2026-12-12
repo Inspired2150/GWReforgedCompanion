@@ -8,7 +8,7 @@
 #include "Paths.h"
 
 namespace {
-    constexpr UINT SHARPNESS = 2;  // the picture is this many times the size the game would draw the figure
+    constexpr UINT SHARPNESS = 3;  // the picture is this many times the size the game would draw the figure
     constexpr ULONGLONG LAPSE = 150;
 
     using SetRenderTargetFn = HRESULT(__stdcall*)(IDirect3DDevice9*, DWORD, IDirect3DSurface9*);

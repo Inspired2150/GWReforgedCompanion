@@ -32,6 +32,7 @@
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "InventoryWindow.h"
+#include "UnitFrames.h"
 #include "ItemTools.h"
 
 namespace {
@@ -3705,67 +3706,119 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     const auto game_max = window->position.GetBottomRightOnScreen(window);
     const auto model_min = model->position.GetTopLeftOnScreen(model);
     const auto model_max = model->position.GetBottomRightOnScreen(model);
-    View view;
-    view.origin = {model_min.x, model_min.y};
-    view.u = std::max(0.2f, (model_max.x - model_min.x) / 233.f);
-    const auto u = view.u;
-    options.ui_scale = u;
+    // the game's own measure, for what is found in its window and for the other windows of ours
+    const float game_u = std::max(0.2f, (model_max.x - model_min.x) / 233.f);
+    options.ui_scale = game_u;
 
-    const auto min = ImVec2{std::round(model_min.x + WINDOW_LEFT * u), std::round(game_min.y - WINDOW_TOP_MARGIN * u)};
-    // the game's window gets shorter when its bags are opened in a window of their own; ours keeps its height
-    const auto max = ImVec2{std::round(model_min.x + WINDOW_RIGHT * u), view.At(0.f, WINDOW_BOTTOM).y};
-    const auto hole_min = view.At(HOLE_LEFT, HOLE_TOP);
-    const auto hole_max = view.At(HOLE_RIGHT, HOLE_BOTTOM);
-    const auto draw_list = ImGui::GetBackgroundDrawList();
-    const float top_dy = (game_min.y - model_min.y) / u;
+    // ---- where it stands. Everything is laid out in the pixels of the Guild Wars 2 screenshot it copies, where (80, 30)
+    // is our top left corner. The game's window stays open underneath: ours covers it, with the middle of our figure over
+    // the game's, so that dragging on the figure still turns it. ----
+    const auto display = ImGui::GetIO().DisplaySize;
+    const float k = std::clamp(display.y / 1440.f * options.window_size, 0.5f, 2.2f);
+    constexpr float LEFT = 80.f;
+    constexpr float TOP = 30.f;
+    constexpr float FIGURE_X = 680.f;
+    constexpr float FIGURE_Y = 482.f;
+    float width = 1017.f * k;
+    float height = 767.f * k;
+    ImVec2 origin{(model_min.x + model_max.x) / 2.f - (FIGURE_X - LEFT) * k, (model_min.y + model_max.y) / 2.f - (FIGURE_Y - TOP) * k};
+    origin.x = std::max(std::min(origin.x, game_min.x - 25.f * k), game_max.x + 4.f - width);
+    origin.y = std::max(std::min(origin.y, game_min.y - 23.f * k), game_max.y + 4.f - height);
+    origin.x = std::round(std::clamp(origin.x, 0.f, std::max(0.f, display.x - width)));
+    origin.y = std::round(std::clamp(origin.y, 0.f, std::max(0.f, display.y - height)));
+    // where the game's window still reaches past ours, ours grows to cover it
+    width = std::max(width, std::min(game_max.x + 4.f, display.x) - origin.x);
+    height = std::max(height, std::min(game_max.y + 4.f, display.y) - origin.y);
+
+    View view;
+    view.origin = origin;
+    view.u = k;
+    const float right_x = LEFT + width / k;
+    const float bottom_y = TOP + height / k;
+    const auto P = [&view](const float x, const float y) { return view.At(x - LEFT, y - TOP); };
+    const auto min = origin;
+    const auto max = P(right_x, bottom_y);
     window_rect[0].store(static_cast<int>(min.x));
     window_rect[1].store(static_cast<int>(min.y));
     window_rect[2].store(static_cast<int>(max.x));
     window_rect[3].store(static_cast<int>(max.y));
 
-    // the mouse is ours everywhere on the window except the hole, and the strip where the game's title bar is, which
-    // stays the game's so that the window can still be dragged
+    // the mouse is ours everywhere on the window, but for the part of the game's figure frame between its two columns of
+    // slots, where dragging turns the figure
     const auto mouse = ImGui::GetMousePos();
-    const bool in_window = mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y;
-    const bool in_hole = mouse.x >= hole_min.x && mouse.x < hole_max.x && mouse.y >= hole_min.y && mouse.y < hole_max.y;
-    const ImVec2 band_min{game_min.x, game_min.y};
-    const ImVec2 band_max{game_max.x, game_min.y + 35.f * u};
-    const bool in_band = options.drag_band && mouse.x >= band_min.x && mouse.x < band_max.x && mouse.y >= band_min.y && mouse.y < band_max.y;
-    if (in_window && !in_hole && !in_band) {
+    const auto within = [&mouse](const ImVec2& a, const ImVec2& b) { return mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y; };
+    const bool in_window = within(min, max);
+    const bool turning = within({model_min.x + HOLE_LEFT * game_u, model_min.y + HOLE_TOP * game_u}, {model_min.x + HOLE_RIGHT * game_u, model_min.y + HOLE_BOTTOM * game_u}) && within(P(560.f, 142.f), P(872.f, bottom_y));
+    if (in_window && !turning) {
         ImGui::SetNextFrameWantCaptureMouse(true);
     }
 
-    // The figure the game draws in that frame is taken into a picture of ours and shown here, whole, behind the slots.
-    // Until it has come through, a hole shows the game's own instead. (The mouse stays the game's there, to turn it.)
-    const auto figure = FigureCapture::Take(device);
-    FigureCapture::Want({model_min.x, model_min.y}, {model_max.x, model_max.y});
-    DrawPanelBackdrop(draw_list, min, max, hole_min, figure ? hole_min : hole_max, u);
-    if (figure) {
-        draw_list->AddImage(figure, {std::round(model_min.x), std::round(model_min.y)}, {std::round(model_max.x), std::round(model_max.y)});
+    const auto draw_list = ImGui::GetBackgroundDrawList();
+    const auto font = Fonts::Quest();
+    const auto bold = Fonts::QuestBold();
+    const auto agent_id = inventory_agent.load() ? inventory_agent.load() : GW::Agents::GetControlledCharacterId();
+    const auto self_id = GW::Agents::GetControlledCharacterId();
+    const bool is_hero = agent_id != self_id;
+    const auto inventory = InventoryOf(agent_id);
+
+    // text at a place of the screenshot, in its pixels (the user's text size still applies)
+    const auto text = [&](const float x, const float y, const float size, const ImU32 colour, const std::string& words, ImFont* face = nullptr) {
+        Shadow(draw_list, face ? face : font, size / 1.15f * k, P(x, y), colour, words.c_str());
+    };
+    const auto text_width = [&](const float size, const std::string& words, ImFont* face = nullptr) { return TextWidth(face ? face : font, size / 1.15f * k, words.c_str()) / k; };
+    const auto press = [](const GW::UI::ControlAction action) { GW::GameThread::Enqueue([action] { GW::UI::Keypress(action); }); };
+    const auto clicked = [] { return ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active; };
+
+    // ---- the window: the painted body, the black rail down its left, the title bar and the emblem over its corner ----
+    {
+        const auto body_min = P(105.f, 95.f);
+        const auto body_max = P(right_x, bottom_y);
+        draw_list->AddRectFilled(body_min, body_max, IM_COL32(27, 25, 25, 253));
+        static IDirect3DTexture9** paint = nullptr;
+        if (!paint) {
+            paint = Textures::FromAsset("gw2/completion/backdrop.png");
+        }
+        if (paint && *paint) {
+            draw_list->AddImage(*paint, P(97.f, 87.f), P(right_x + 8.f, bottom_y + 8.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 235));
+        }
+        // the warm brown behind the list, thinning out toward the figure
+        if (const auto wash = Art("window.png")) {
+            draw_list->AddImage(wash, P(148.f, 95.f), P(520.f, bottom_y), {0.f, 0.f}, {0.62f, 1.f}, IM_COL32(255, 255, 255, 215));
+        }
+        draw_list->AddRectFilled(P(105.f, 95.f), P(148.f, bottom_y), IM_COL32(6, 5, 5, 252));
+        Stroke(draw_list, "title_bar.png", P(140.f, 52.f), P(right_x, 98.f), 0.f, 0.f, 886.f / 1024.f, 54.f / 64.f);
+        Stroke(draw_list, "title_end.png", P(right_x - 88.f, 52.f), P(right_x + 2.f, 98.f), 13.f / 128.f, 2.f / 64.f, 112.f / 128.f, 55.f / 64.f);
+        HeaderIcon(draw_list, view, "header_inventory.png", 122.f - LEFT, 70.f - TOP, 64.f, 64.f, 124.f);
+        text(179.f, 57.f, 30.f, IM_COL32(253, 236, 190, 255), "Hero");
+        const float after = 179.f + text_width(30.f, "Hero") + 17.f;
+        text(after, 66.f, 14.f, IM_COL32(235, 228, 210, 255), "Equipment");
+        text(after + text_width(14.f, "Equipment") + 16.f, 66.f, 14.f, IM_COL32(235, 228, 210, 255), "[I]");
+
+        const bool close_hover = Over(P(right_x - 35.f, 66.f), P(right_x - 15.f, 86.f));
+        if (const auto picture = Art(close_hover ? "close_hover.png" : "close.png")) {
+            draw_list->AddImage(picture, P(right_x - 41.f, 60.f), P(right_x - 9.f, 92.f));
+        }
+        if (close_hover && clicked()) {
+            press(GW::UI::ControlAction_ToggleInventoryWindow);
+        }
     }
 
-    // The game only moves its window when its own title bar is dragged, and that is a strip in the middle of ours. So the
-    // whole top of this window can be dragged too: the game's window is moved to follow the mouse.
+    // The game only moves its window when its own title bar is dragged, which lies under ours: dragging our title moves
+    // the game's window after the mouse, and ours follows it.
     {
         static bool moving = false;
-        static ImVec2 press{};
+        static ImVec2 pressed{};
         static GW::UI::WindowPosition start{};
         static ImVec2 scale{1.f, 1.f};
         static ImVec2 last_delta{0.f, 0.f};
-        const ImVec2 grab_min{min.x, min.y};
-        const ImVec2 grab_max{max.x, view.At(0.f, top_dy + 36.f).y};
-        const auto close_min = view.At(WINDOW_RIGHT - 58.f, top_dy + 6.f);
-        const auto close_max = view.At(WINDOW_RIGHT - 34.f, top_dy + 30.f);
-        const bool over_grab = mouse.x >= grab_min.x && mouse.x < grab_max.x && mouse.y >= grab_min.y && mouse.y < grab_max.y;
-        const bool over_close = mouse.x >= close_min.x && mouse.x < close_max.x && mouse.y >= close_min.y && mouse.y < close_max.y;
-        if (options.drag_band && (over_grab || in_band) && !over_close && !moving) {
+        const bool over_title = within(P(LEFT, TOP), P(right_x - 40.f, 98.f));
+        if (options.drag_band && (over_title || moving) && !drag.active) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         }
-        if (options.drag_band && over_grab && !in_band && !over_close && !drag.active && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (options.drag_band && over_title && !drag.active && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             if (const auto position = GW::UI::GetWindowPosition(GW::UI::WindowID_Inventory); position && position->p2.x > position->p1.x && position->p2.y > position->p1.y) {
                 moving = true;
-                Log::Log("inventory window: move by the header: window %.0f,%.0f-%.0f,%.0f state 0x%X", position->p1.x, position->p1.y, position->p2.x, position->p2.y, position->state);
-                press = mouse;
+                pressed = mouse;
                 start = *position;
                 scale = {(game_max.x - game_min.x) / (position->p2.x - position->p1.x), (game_max.y - game_min.y) / (position->p2.y - position->p1.y)};
                 last_delta = {0.f, 0.f};
@@ -3773,12 +3826,11 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         }
         if (moving) {
             ImGui::SetNextFrameWantCaptureMouse(true);
-            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
             if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
                 moving = false;
             }
             else {
-                const ImVec2 delta{mouse.x - press.x, mouse.y - press.y};
+                const ImVec2 delta{mouse.x - pressed.x, mouse.y - pressed.y};
                 if ((delta.x != last_delta.x || delta.y != last_delta.y) && scale.x > 0.f && scale.y > 0.f) {
                     last_delta = delta;
                     GW::UI::WindowPosition moved = start;
@@ -3790,67 +3842,110 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 }
             }
         }
-        // the strip the game drags by, marked with a fine line under it and a grip of small dots
-        if (options.drag_band) {
-            draw_list->AddRectFilled({band_min.x, std::round(band_max.y - 1.f)}, {band_max.x, std::round(band_max.y)}, (in_band || moving) ? IM_COL32(236, 208, 140, 90) : IM_COL32(236, 232, 222, 28));
-            const ImU32 dot = (over_grab || in_band || moving) ? IM_COL32(236, 208, 140, 190) : IM_COL32(236, 232, 222, 70);
-            for (int row = 0; row < 2; row++) {
-                for (int column = 0; column < 12; column++) {
-                    const ImVec2 at{std::round((band_min.x + band_max.x) / 2.f + (static_cast<float>(column) - 6.f) * 6.f * u), std::round(game_min.y + (10.f + static_cast<float>(row) * 7.f) * u)};
-                    draw_list->AddRectFilled(at, {at.x + 2.f, at.y + 2.f}, dot);
+    }
+
+    // ---- the rail: this page, and the game's other windows ----
+    {
+        struct Entry {
+            const char* picture;
+            const char* glyph;
+            const char* name;
+            GW::UI::ControlAction action;
+        };
+        const Entry entries[8] = {
+            {"rail_equipment.png", ICON_FA_HARD_HAT, "Equipment", GW::UI::ControlAction_None},
+            {"rail_hero.png", ICON_FA_USER, "Hero", GW::UI::ControlAction_OpenHero},
+            {"rail_skills.png", ICON_FA_BOOK, "Skills and Attributes", GW::UI::ControlAction_OpenSkillsAndAttributes},
+            {"rail_bags.png", ICON_FA_BOX_OPEN, "Bags", GW::UI::ControlAction_ToggleAllBags},
+            {"rail_quests.png", ICON_FA_STAR, "Quest Log", GW::UI::ControlAction_OpenQuestLog},
+            {"rail_map.png", ICON_FA_GLOBE, "World Map", GW::UI::ControlAction_OpenWorldMap},
+            {"rail_party.png", ICON_FA_USERS, "Party", GW::UI::ControlAction_OpenParty},
+            {"rail_options.png", ICON_FA_COG, "Options", GW::UI::ControlAction_OpenOptions},
+        };
+        for (int i = 0; i < 8; i++) {
+            const float y = 145.f + 44.f * static_cast<float>(i);
+            const bool chosen = i == 0;
+            const bool over = Over(P(108.f, y - 20.f), P(146.f, y + 20.f));
+            if (chosen) {
+                const auto a = P(88.f, y - 23.f);
+                const auto b = P(148.f, y + 22.f);
+                draw_list->AddRectFilledMultiColor(a, b, IM_COL32(120, 92, 56, 0), IM_COL32(120, 92, 56, 235), IM_COL32(96, 72, 44, 235), IM_COL32(96, 72, 44, 0));
+            }
+            const auto colour = chosen || over ? IM_COL32(255, 250, 232, 255) : IM_COL32(214, 204, 172, 255);
+            const auto picture = Textures::FromAsset(std::string("gw2/inventory/") + entries[i].picture);
+            if (picture && *picture) {
+                draw_list->AddImage(*picture, P(112.f, y - 14.f), P(140.f, y + 14.f), {0.f, 0.f}, {1.f, 1.f}, colour);
+            }
+            else {
+                const auto glyph_font = Fonts::Main();
+                const auto size = 19.f * k;
+                const auto extent = glyph_font->CalcTextSizeA(size, FLT_MAX, 0.f, entries[i].glyph);
+                const auto centre = P(126.f, y);
+                draw_list->AddText(glyph_font, size, {std::round(centre.x - extent.x / 2.f), std::round(centre.y - extent.y / 2.f)}, colour, entries[i].glyph);
+            }
+            if (over && !drag.active) {
+                Tooltip([name = entries[i].name] { ImGui::TextUnformatted(name); });
+                if (!chosen && clicked()) {
+                    press(entries[i].action);
                 }
             }
         }
     }
 
-    const auto agent_id = inventory_agent.load() ? inventory_agent.load() : GW::Agents::GetControlledCharacterId();
-    const auto inventory = InventoryOf(agent_id);
-    const auto font = Fonts::Quest();
-    const auto bold = Fonts::QuestBold();
-
-    // ---- header: the emblem, the title over the game's title bar, and a way to close ----
-    {
-        HeaderIcon(draw_list, view, "header_inventory.png", WINDOW_LEFT + 30.f, top_dy + 16.f, 62.f, 63.f, 78.f);
-    }
-    Shadow(draw_list, bold, 24.f * u, view.At(WINDOW_LEFT + 62.f, top_dy + 3.f), CREAM, "Inventory");
-    Shadow(draw_list, font, 12.f * u, {view.At(WINDOW_LEFT + 62.f, 0.f).x + TextWidth(bold, 24.f * u, "Inventory") + 8.f * u, view.At(0.f, top_dy + 12.f).y}, MUTED, "[I]");
-    {
-        // a dark square with a pale rim and a white cross, as the Hero window's close button
-        const auto close_min = view.At(WINDOW_RIGHT - 58.f, top_dy + 6.f);
-        const auto close_max = view.At(WINDOW_RIGHT - 34.f, top_dy + 30.f);
-        const bool close_hover = Over(close_min, close_max);
-        draw_list->AddRectFilled(close_min, close_max, close_hover ? IM_COL32(52, 48, 42, 250) : IM_COL32(14, 13, 12, 250));
-        draw_list->AddRect(close_min, close_max, IM_COL32(170, 164, 152, 255), 0.f, 0, 1.5f);
-        draw_list->AddRect({close_min.x + 2.f, close_min.y + 2.f}, {close_max.x - 2.f, close_max.y - 2.f}, IM_COL32(0, 0, 0, 160));
-        const auto pad = 7.f * u;
-        draw_list->AddLine({close_min.x + pad, close_min.y + pad}, {close_max.x - pad, close_max.y - pad}, IM_COL32(240, 236, 226, 255), 2.f);
-        draw_list->AddLine({close_max.x - pad, close_min.y + pad}, {close_min.x + pad, close_max.y - pad}, IM_COL32(240, 236, 226, 255), 2.f);
-        if (close_hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active) {
-            GW::GameThread::Enqueue([] { GW::UI::Keypress(GW::UI::ControlAction_ToggleInventoryWindow); });
-        }
+    // ---- the figure, drawn by the game into a picture of ours ----
+    const auto figure = FigureCapture::Take(device);
+    FigureCapture::Want({model_min.x, model_min.y}, {model_max.x, model_max.y});
+    if (figure) {
+        draw_list->PushClipRect(P(150.f, 98.f), P(right_x, bottom_y), true);
+        draw_list->AddImage(figure, P(FIGURE_X - 233.f, FIGURE_Y - 344.f), P(FIGURE_X + 234.f, FIGURE_Y + 344.f));
+        draw_list->PopClipRect();
     }
 
-    // ---- who: the party's tabs ----
-    const auto members = Members();
-    for (size_t i = 0; i < members.size(); i++) {
-        const auto& member = members[i];
-        const float dx = -290.f + static_cast<float>(i) * 44.f;
-        const float dy = top_dy + 40.f;
-        const auto tab_min = view.At(dx, dy);
-        const auto tab_max = view.At(dx + 40.f, dy + 46.f);
-        const bool selected = member.agent_id == agent_id;
-        draw_list->AddRectFilled(tab_min, tab_max, IM_COL32(18, 16, 14, 245));
-        if (const auto portrait = PortraitOf(member); portrait && *portrait) {
-            draw_list->AddImage(*portrait, {tab_min.x + 2.f, tab_min.y + 2.f}, {tab_max.x - 2.f, tab_max.y - 2.f}, {0.f, 0.f}, GwUi::UvCrop(*portrait, {tab_max.x - tab_min.x - 4.f, tab_max.y - tab_min.y - 4.f}), selected ? IM_COL32_WHITE : IM_COL32(170, 170, 170, 255));
-        }
-        else if (member.profession) {
-            if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(member.profession)); icon && *icon) {
-                draw_list->AddImage(*icon, {tab_min.x + 6.f, tab_min.y + 10.f}, {tab_max.x - 6.f, tab_max.y - 16.f});
+    // ---- the party, as the Hero window's numbered tabs: a face for each, the rest locked ----
+    {
+        const auto members = Members();
+        for (size_t i = 0; i < 9; i++) {
+            const float x = 425.f + 68.f * static_cast<float>(i);
+            const auto tab_min = P(x, 104.f);
+            const auto tab_max = P(x + 65.f, 140.f);
+            const bool there = i < members.size();
+            const bool chosen = there && members[i].agent_id == agent_id;
+            if (chosen) {
+                draw_list->AddRectFilled(tab_min, tab_max, IM_COL32(52, 48, 46, 255));
+                draw_list->AddLine(tab_min, {tab_max.x, tab_min.y}, IM_COL32(230, 220, 200, 230));
+                draw_list->AddLine(tab_min, {tab_min.x, tab_max.y}, IM_COL32(150, 142, 128, 200));
+                draw_list->AddLine({tab_max.x - 1.f, tab_min.y}, {tab_max.x - 1.f, tab_max.y}, IM_COL32(150, 142, 128, 200));
             }
-        }
-        draw_list->AddRect(tab_min, tab_max, selected ? GOLD : IM_COL32(86, 74, 50, 255), 0.f, 0, selected ? 2.f : 1.f);
-        if (Over(tab_min, tab_max) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !selected) {
-            ClickGameTab(i, u, member.agent_id);
+            else {
+                draw_list->AddRectFilledMultiColor(tab_min, tab_max, IM_COL32(74, 72, 72, 255), IM_COL32(74, 72, 72, 255), IM_COL32(32, 31, 31, 255), IM_COL32(32, 31, 31, 255));
+                draw_list->AddLine({tab_min.x, tab_max.y}, tab_max, IM_COL32(214, 210, 202, 190));
+            }
+            if (!there) {
+                if (const auto lock = Art("tile_lock.png")) {
+                    draw_list->AddImage(lock, P(x + 17.f, 106.f), P(x + 49.f, 138.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(150, 150, 150, 220));
+                }
+                continue;
+            }
+            const auto& member = members[i];
+            if (const auto portrait = PortraitOf(member); portrait && *portrait) {
+                // the face: a band of the picture, from near its top
+                D3DSURFACE_DESC desc{};
+                const float shape = 61.f / 33.f;
+                float tall = 0.5f;
+                if (SUCCEEDED((*portrait)->GetLevelDesc(0, &desc)) && desc.Height) {
+                    tall = std::min(1.f, static_cast<float>(desc.Width) / shape / static_cast<float>(desc.Height));
+                }
+                const float from = std::min(0.1f, 1.f - tall);
+                draw_list->AddImage(*portrait, P(x + 2.f, 105.f), P(x + 63.f, 138.f), {0.f, from}, {1.f, from + tall}, chosen ? IM_COL32_WHITE : IM_COL32(168, 168, 168, 255));
+            }
+            else if (member.profession) {
+                if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(member.profession)); icon && *icon) {
+                    draw_list->AddImage(*icon, P(x + 18.f, 107.f), P(x + 48.f, 137.f));
+                }
+            }
+            if (Over(tab_min, tab_max) && !chosen && clicked()) {
+                ClickGameTab(i, game_u, member.agent_id);
+            }
         }
     }
 
@@ -3862,131 +3957,289 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     }
     // the bags are the player's whichever hero is shown; what is worn is the shown hero's
     const auto player_inventory = GW::Items::GetInventory();
+    const auto equipped = inventory->equipped_items;
 
-    // ---- the bags ----
-    // the equipment pack, when one is carried, has its own places under the bags, and the well they sit in grows to hold them
-    const auto equipment_pack = BagByIndex(player_inventory, 4);
-    const int pack_slots = equipment_pack && equipment_pack->items.valid() ? static_cast<int>(equipment_pack->items.size()) : 0;
-    // the search box takes a row above the grid, and what is below it moves down by as much
-    constexpr float BAG_SHIFT = 32.f;
-    const float well_bottom = pack_slots > 0 ? 716.f + BAG_SHIFT + static_cast<float>((pack_slots + 4) / 5) * 48.f + 34.f : 692.f + BAG_SHIFT;
-    // the darker well the slots sit in: the same dry-brush painted panel as the window, darker, with ink splashes round its edge
+    // ---- the list on the left: a heading, what to show, a search, and the things in four columns ----
     {
-        const auto well_min = view.At(-308.f, -26.f);
-        const auto well_max = view.At(-30.f, well_bottom);
-        if (const auto well = Art("well_ink.png")) {
-            NineSlice(draw_list, well, well_min, well_max, 0.07f, 0.1f, 24.f * u, IM_COL32(130, 130, 134, 250));
+        // back: to your own character from a hero's, or out of the window
+        const auto back_min = P(171.f, 125.f);
+        const auto back_max = P(201.f, 156.f);
+        const bool back_hover = Over(back_min, back_max);
+        draw_list->AddRectFilled(back_min, back_max, back_hover ? IM_COL32(238, 230, 208, 255) : IM_COL32(204, 196, 174, 255));
+        draw_list->AddRect(back_min, back_max, IM_COL32(20, 16, 12, 255), 0.f, 0, std::max(1.f, 2.f * k));
+        draw_list->AddTriangleFilled(P(178.f, 140.5f), P(192.f, 132.f), P(192.f, 149.f), IM_COL32(40, 34, 28, 255));
+        if (back_hover && !drag.active) {
+            Tooltip([is_hero] { ImGui::TextUnformatted(is_hero ? "Back to your own character" : "Close"); });
+            if (clicked()) {
+                if (is_hero) {
+                    ClickGameTab(0, game_u, self_id);
+                }
+                else {
+                    press(GW::UI::ControlAction_ToggleInventoryWindow);
+                }
+            }
         }
-        else {
-            draw_list->AddRectFilled(well_min, well_max, IM_COL32(30, 30, 33, 235));
+        text(210.f, 132.f, 15.f, CREAM, "Hero:");
+        text(210.f + text_width(15.f, "Hero:") + 4.f, 132.f, 15.f, IM_COL32(184, 176, 160, 255), "Equipment");
+
+        static constexpr const char* kinds[] = {"All", "Weapons", "Armor", "Upgrades and dyes", "Materials", "Everything else"};
+        static int kind = 0;
+        static bool choosing = false;
+        const auto kind_of = [](const GW::Item* item) {
+            using GW::Constants::ItemType;
+            if (IsWeaponOrOffhand(item)) {
+                return 1;
+            }
+            switch (item->type) {
+                case ItemType::Headpiece:
+                case ItemType::Chestpiece:
+                case ItemType::Gloves:
+                case ItemType::Leggings:
+                case ItemType::Boots:
+                case ItemType::Costume:
+                case ItemType::Costume_Headpiece:
+                    return 2;
+                case ItemType::Rune_Mod:
+                case ItemType::Dye:
+                    return 3;
+                case ItemType::Materials_Zcoins:
+                    return 4;
+                default:
+                    return 5;
+            }
+        };
+        const auto drop_min = P(162.f, 175.f);
+        const auto drop_max = P(380.f, 197.f);
+        draw_list->AddRectFilled(drop_min, drop_max, IM_COL32(9, 8, 8, 242));
+        draw_list->AddRect(drop_min, drop_max, Over(drop_min, drop_max) ? IM_COL32(170, 152, 118, 255) : IM_COL32(64, 56, 46, 255));
+        text(170.f, 178.f, 14.f, CREAM, kinds[kind]);
+        draw_list->AddTriangleFilled(P(361.f, 183.f), P(373.f, 183.f), P(367.f, 190.f), IM_COL32(246, 242, 232, 255));
+        const bool was_choosing = choosing;
+        if (Over(drop_min, drop_max) && clicked()) {
+            choosing = !choosing;
         }
-        // a grey wash, like smoke on paper, along the top and bottom edges
-        if (const auto wash = Art("cloud_wash.png")) {
-            draw_list->AddImage(wash, view.At(-308.f, -42.f), view.At(-28.f, -6.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 110));
-            draw_list->AddImage(wash, view.At(-308.f, well_bottom - 16.f), view.At(-28.f, well_bottom + 20.f), {0.f, 1.f}, {1.f, 0.f}, IM_COL32(255, 255, 255, 110));
+
+        static char query[64] = "";
+        draw_list->AddRectFilled(P(162.f, 201.f), P(412.f, 225.f), IM_COL32(10, 7, 5, 120));
+        draw_list->AddRect(P(162.f, 201.f), P(412.f, 225.f), IM_COL32(12, 9, 6, 235));
+        if (const auto stroke = Art("brush_blob.png")) {
+            draw_list->AddImage(stroke, P(155.f, 223.f), P(330.f, 232.f));
         }
-    }
-    SectionTitle(draw_list, view, -290.f, -12.f, "Bags");
-    static char bag_query[64] = "";
-    SearchBox("##bag_search", view, -290.f, 16.f, 170.f, 22.f, bag_query, sizeof(bag_query), "Search the bags...");
-    if (Button(draw_list, view, -114.f, 16.f, 62.f, 22.f, SortActive() ? "Stop" : "Sort")) {
-        std::vector<SortPlace> places;
-        for (int bag_index = 0; bag_index < 4; bag_index++) {
+        SearchBox("##hero_search", view, 164.f - LEFT, 202.f - TOP, 246.f, 22.f, query, sizeof(query), "Search...", true);
+        const std::string needle = Lower(query);
+
+        struct Listed {
+            int bag;
+            uint32_t slot;
+            const GW::Item* item;
+        };
+        std::vector<Listed> listed;
+        for (int bag_index = 0; bag_index < 5; bag_index++) {
             const auto bag = BagByIndex(player_inventory, bag_index);
             if (!bag || !bag->items.valid()) {
                 continue;
             }
             for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
-                places.push_back({bag->bag_id(), slot});
-            }
-        }
-        ToggleSort(std::move(places));
-    }
-    const std::string bag_needle = Lower(bag_query);
-    const bool bag_searching = !bag_needle.empty(); // then only what matches is shown, drawn together
-    // one grid for the pack, the belt pouch and the two bags, as if they were a single bag
-    {
-        int position = 0;
-        constexpr int max_slots = 60;
-        for (int bag_index = 0; bag_index < 4; bag_index++) {
-            const auto bag = BagByIndex(player_inventory, bag_index);
-            if (!bag) {
-                continue;
-            }
-            const auto slots = static_cast<int>(bag->items.size());
-            for (int slot = 0; slot < slots && position < max_slots; slot++) {
-                const auto item = bag->items[static_cast<size_t>(slot)];
-                if (bag_searching && !(item && ItemMatches(item, bag_needle))) {
-                    continue;
-                }
-                const auto result = Slot(draw_list, view, -290.f + static_cast<float>(position % 5) * 48.f, 16.f + BAG_SHIFT + static_cast<float>(position / 5) * 48.f, 46.f, item, false, nullptr, Spot{Spot::BagSlot, bag_index, slot});
-                position++;
-                if (item && result.double_clicked) {
-                    drag = {};
-                    if (bank_open.load()) {
-                        MoveToVault(item->item_id);
-                        continue;
-                    }
-                    if (IsWeaponOrOffhand(item)) {
-                        if (const auto problem = WeaponSetProblem(inventory, static_cast<int>(inventory->active_weapon_set), item, -1); !problem.empty()) {
-                            Toast(problem);
-                            continue;
-                        }
-                    }
-                    UseOrEquip(item->item_id, agent_id);
+                const auto item = bag->items[slot];
+                if (item && (kind == 0 || kind_of(item) == kind) && (needle.empty() || ItemMatches(item, needle))) {
+                    listed.push_back({bag_index, slot, item});
                 }
             }
         }
-    }
-    // the bags themselves, below, as the items they are
-    SectionTitle(draw_list, view, -290.f, 602.f + BAG_SHIFT, "Equipped bags");
-    {
-        constexpr const char* labels[4] = {"Belt pouch", "Bag 1", "Bag 2", "Equipment pack"};
-        for (int i = 0; i < 4; i++) {
-            const auto bag = BagByIndex(player_inventory, i + 1);
-            const auto item = ItemOfBag(bag);
-            Slot(draw_list, view, -290.f + static_cast<float>(i) * 48.f, 628.f + BAG_SHIFT, 46.f, item, false, labels[i], Spot{}, nullptr, "ghost_bag.png");
+
+        constexpr float GRID_TOP = 231.f;
+        const float grid_bottom = bottom_y - 18.f;
+        const float view_height = grid_bottom - GRID_TOP;
+        const float content = static_cast<float>((listed.size() + 3) / 4) * 59.f + 6.f;
+        const float max_scroll = std::max(0.f, content - view_height);
+        static float scroll = 0.f;
+        static bool dragging_thumb = false;
+        static float thumb_grab = 0.f;
+        static std::string scrolled_for;
+        if (const auto showing = needle + std::to_string(kind); showing != scrolled_for) {
+            scrolled_for = showing;
+            scroll = 0.f;
         }
-    }
-    // the equipment pack's own places: armour, weapons and the like are kept there
-    if (pack_slots > 0) {
-        SectionTitle(draw_list, view, -290.f, 690.f + BAG_SHIFT, "Equipment pack");
-        for (int slot = 0, position = 0; slot < pack_slots; slot++) {
-            const auto item = equipment_pack->items[static_cast<size_t>(slot)];
-            if (bag_searching && !(item && ItemMatches(item, bag_needle))) {
+        const bool over_list = Over(P(160.f, GRID_TOP), P(420.f, grid_bottom)) && !was_choosing;
+        if (over_list) {
+            scroll -= ImGui::GetIO().MouseWheel * 59.f;
+        }
+        // the scrollbar: an arrow at each end of a dark track, and an olive thumb with three lines across it
+        {
+            const float track_top = 252.f;
+            const float track_bottom = grid_bottom - 12.f;
+            const float track = track_bottom - track_top;
+            const float thumb = max_scroll > 0.f ? std::max(28.f, track * view_height / (view_height + max_scroll)) : track;
+            const auto thumb_top = [&] { return track_top + (track - thumb) * (max_scroll > 0.f ? std::clamp(scroll / max_scroll, 0.f, 1.f) : 0.f); };
+            const float at = (mouse.y - view.origin.y) / k + TOP;
+            if (!was_choosing && clicked() && Over(P(405.f, 238.f), P(421.f, grid_bottom))) {
+                if (at < track_top) {
+                    scroll -= 59.f;
+                }
+                else if (at >= track_bottom) {
+                    scroll += 59.f;
+                }
+                else {
+                    dragging_thumb = true;
+                    thumb_grab = at >= thumb_top() && at < thumb_top() + thumb ? at - thumb_top() : thumb / 2.f;
+                }
+            }
+            if (dragging_thumb) {
+                ImGui::SetNextFrameWantCaptureMouse(true);
+                if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                    dragging_thumb = false;
+                }
+                else if (track > thumb) {
+                    scroll = max_scroll * (at - thumb_grab - track_top) / (track - thumb);
+                }
+            }
+            scroll = std::clamp(scroll, 0.f, max_scroll);
+            draw_list->AddRectFilled(P(407.f, 240.f), P(419.f, grid_bottom), IM_COL32(12, 10, 9, 230));
+            draw_list->AddTriangleFilled(P(413.f, 243.f), P(417.f, 249.f), P(409.f, 249.f), IM_COL32(232, 226, 212, 255));
+            draw_list->AddTriangleFilled(P(409.f, grid_bottom - 9.f), P(417.f, grid_bottom - 9.f), P(413.f, grid_bottom - 3.f), IM_COL32(232, 226, 212, 255));
+            draw_list->AddRectFilled(P(408.f, thumb_top()), P(418.f, thumb_top() + thumb), IM_COL32(116, 108, 86, 255));
+            const float middle = thumb_top() + thumb / 2.f;
+            for (const float line : {-4.f, 0.f, 4.f}) {
+                draw_list->AddLine(P(410.f, middle + line), P(416.f, middle + line), IM_COL32(24, 20, 14, 255));
+            }
+        }
+
+        draw_list->PushClipRect(P(156.f, GRID_TOP), P(404.f, grid_bottom), true);
+        over_top = P(0.f, was_choosing ? 197.f + 22.f * static_cast<float>(std::size(kinds)) + 2.f : GRID_TOP).y;
+        over_bottom = P(0.f, grid_bottom).y;
+        bags_style = true;
+        for (size_t i = 0; i < listed.size(); i++) {
+            const auto& entry = listed[i];
+            const float x = 167.f + 59.f * static_cast<float>(i % 4);
+            const float y = 235.f + 59.f * static_cast<float>(i / 4) - scroll;
+            if (y + 54.f < GRID_TOP || y > grid_bottom) {
                 continue;
             }
-            const auto result = Slot(draw_list, view, -290.f + static_cast<float>(position % 5) * 48.f, 716.f + BAG_SHIFT + static_cast<float>(position / 5) * 48.f, 46.f, item, false, nullptr, Spot{Spot::BagSlot, 4, slot});
-            position++;
-            if (item && result.double_clicked) {
+            const auto result = Slot(draw_list, view, x - LEFT, y - TOP, 54.f, entry.item, false, nullptr, Spot{Spot::BagSlot, entry.bag, static_cast<int>(entry.slot)});
+            if (result.double_clicked) {
                 drag = {};
                 if (bank_open.load()) {
-                    MoveToVault(item->item_id);
+                    MoveToVault(entry.item->item_id);
                     continue;
                 }
-                if (IsWeaponOrOffhand(item)) {
-                    if (const auto problem = WeaponSetProblem(inventory, static_cast<int>(inventory->active_weapon_set), item, -1); !problem.empty()) {
+                if (IsWeaponOrOffhand(entry.item)) {
+                    if (const auto problem = WeaponSetProblem(inventory, static_cast<int>(inventory->active_weapon_set), entry.item, -1); !problem.empty()) {
                         Toast(problem);
                         continue;
                     }
                 }
-                UseOrEquip(item->item_id, agent_id);
+                UseOrEquip(entry.item->item_id, agent_id);
+            }
+        }
+        bags_style = false;
+        over_top = -FLT_MAX;
+        over_bottom = FLT_MAX;
+        draw_list->PopClipRect();
+
+        // something worn, let go of over the list, goes to the first free place in the bags
+        if (drag.active && drag.from.kind != Spot::BagSlot && over_list && hovered_drop.kind == Spot::None) {
+            for (int bag_index = 0; bag_index < 5 && hovered_drop.kind == Spot::None; bag_index++) {
+                const auto bag = BagByIndex(player_inventory, bag_index);
+                for (uint32_t slot = 0; bag && bag->items.valid() && slot < bag->items.size(); slot++) {
+                    if (!bag->items[slot]) {
+                        hovered_drop = Spot{Spot::BagSlot, bag_index, static_cast<int>(slot)};
+                        break;
+                    }
+                }
+            }
+            draw_list->AddRect(P(162.f, GRID_TOP), P(404.f, grid_bottom), GOLD);
+        }
+
+        // the choices, over the list
+        if (choosing) {
+            const float list_bottom = 197.f + 22.f * static_cast<float>(std::size(kinds)) + 2.f;
+            draw_list->AddRectFilled(P(162.f, 197.f), P(380.f, list_bottom), IM_COL32(12, 10, 10, 252));
+            draw_list->AddRect(P(162.f, 197.f), P(380.f, list_bottom), IM_COL32(96, 84, 64, 255));
+            for (int i = 0; i < static_cast<int>(std::size(kinds)); i++) {
+                const float y = 198.f + 22.f * static_cast<float>(i);
+                const bool over = Over(P(163.f, y), P(379.f, y + 22.f));
+                if (over) {
+                    draw_list->AddRectFilled(P(163.f, y), P(379.f, y + 22.f), IM_COL32(92, 76, 48, 255));
+                }
+                text(170.f, y + 3.f, 14.f, i == kind ? GOLD : CREAM, kinds[i]);
+                if (over && was_choosing && clicked()) {
+                    kind = i;
+                    choosing = false;
+                }
+            }
+            if (was_choosing && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !Over(drop_min, P(380.f, list_bottom))) {
+                choosing = false;
             }
         }
     }
 
-    // ---- what is worn: five pieces of armour down the left of the figure, and the costume to its right ----
-    const auto equipped = inventory->equipped_items;
-    static bool logged_equipped = false;
-    if (!logged_equipped && equipped) {
-        logged_equipped = true;
-        Log::Log("inventory window: the equipped bag holds %u slots", static_cast<unsigned>(equipped->items.size()));
-        for (const auto item : equipped->items) {
-            if (item) {
-                Log::Log("inventory window:   equipped item %u type %u model file %u interaction 0x%X", item->item_id, static_cast<unsigned>(item->type), item->model_file_id, item->interaction);
+    // ---- beside the column of what is worn: identify everything, and sort the bags ----
+    {
+        const auto button = [&](const float y, const char* art, const char* glyph, const char* tip, const std::function<void()>& action) {
+            const auto a = P(501.f, y);
+            const auto b = P(526.f, y + 25.f);
+            const bool over = Over(a, b);
+            draw_list->AddRectFilled(a, b, over ? IM_COL32(236, 228, 206, 255) : IM_COL32(178, 170, 150, 235));
+            draw_list->AddRect(a, b, IM_COL32(16, 12, 8, 255));
+            if (const auto picture = art ? Art(art) : nullptr) {
+                draw_list->AddImage(picture, P(502.f, y + 1.f), P(525.f, y + 24.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(60, 52, 40, 255));
+            }
+            else {
+                const auto size = 14.f * k;
+                const auto extent = Fonts::Main()->CalcTextSizeA(size, FLT_MAX, 0.f, glyph);
+                draw_list->AddText(Fonts::Main(), size, {std::round((a.x + b.x - extent.x) / 2.f), std::round((a.y + b.y - extent.y) / 2.f)}, IM_COL32(40, 34, 26, 255), glyph);
+            }
+            if (over && !drag.active) {
+                Tooltip([tip] { ImGui::TextUnformatted(tip); });
+                if (clicked()) {
+                    action();
+                }
+            }
+        };
+        button(150.f, nullptr, ICON_FA_SEARCH, "Identify all", [] { ClickGameButton(IDENTIFY_HASH); });
+        button(181.f, "btn_sort.png", "", SortActive() ? "Stop sorting" : "Sort the bags", [&] {
+            std::vector<SortPlace> places;
+            for (int bag_index = 0; bag_index < 4; bag_index++) {
+                if (const auto bag = BagByIndex(player_inventory, bag_index); bag && bag->items.valid()) {
+                    for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
+                        places.push_back({bag->bag_id(), slot});
+                    }
+                }
+            }
+            ToggleSort(std::move(places));
+        });
+    }
+
+    // a place for something worn: the item flat in its frame, or the faint shape of what goes there
+    const auto worn_slot = [&](const float x, const float y, const float size, const GW::Item* item, const bool highlight, const char* label, const Spot& spot, const char* note, const char* ghost) {
+        bags_style = item != nullptr;
+        const auto result = Slot(draw_list, view, x - LEFT, y - TOP, size, item, highlight, label, spot, note, ghost);
+        bags_style = false;
+        return result;
+    };
+    // the box in the corner of a piece that can be shown or hidden
+    const auto show_box = [&](const float x, const float y, const GW::EquipmentType type, const char* what) {
+        const auto a = P(x, y);
+        const auto b = P(x + 15.f, y + 15.f);
+        const bool shown = GW::Items::GetEquipmentVisibility(type) != GW::EquipmentStatus::AlwaysHide;
+        const bool over = Over(a, b);
+        draw_list->AddRectFilled(a, b, IM_COL32(10, 9, 8, 225));
+        draw_list->AddRect(a, b, over ? IM_COL32(255, 246, 214, 255) : IM_COL32(214, 204, 176, 255), 0.f, 0, std::max(1.f, 1.5f * k));
+        if (shown) {
+            const ImVec2 tick[3] = {P(x + 3.f, y + 8.f), P(x + 6.5f, y + 11.5f), P(x + 12.f, y + 3.5f)};
+            draw_list->AddPolyline(tick, 3, IM_COL32(246, 242, 230, 255), 0, std::max(1.5f, 2.f * k));
+        }
+        if (over && !drag.active) {
+            Tooltip([what, shown] { ImGui::Text("%s is %s. Click to %s it.", what, shown ? "shown" : "hidden", shown ? "hide" : "show"); });
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                drag = {};
+                const auto wanted = shown ? GW::EquipmentStatus::AlwaysHide : GW::EquipmentStatus::AlwaysShow;
+                GW::GameThread::Enqueue([type, wanted] { GW::Items::SetEquipmentVisibility(type, wanted); });
             }
         }
-    }
+    };
+
+    // ---- what is worn: the armour down the column ----
     struct Piece {
         const char* label;
         GW::Constants::ItemType type;
@@ -3996,24 +4249,18 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     const auto waiting_upgrade = upgrade_pending.load();
     for (int i = 0; i < 5; i++) {
         const auto worn = FirstOfType(equipped, armour[i].type);
-        const auto piece = Slot(draw_list, view, 4.f, 8.f + static_cast<float>(i) * 64.f, 46.f, worn, waiting_upgrade && worn, armour[i].label, Spot{Spot::Equipment, i, 0}, nullptr, armour[i].ghost);
+        const float y = 150.f + 59.f * static_cast<float>(i);
+        const auto piece = worn_slot(438.f, y, 54.f, worn, waiting_upgrade && worn, armour[i].label, Spot{Spot::Equipment, i, 0}, nullptr, armour[i].ghost);
         if (waiting_upgrade && worn && piece.clicked) {
             GiveUpgradeTo(waiting_upgrade, ARMOUR_SLOT_HASH[i], upgrade_mode.load());
             upgrade_pending.store(0);
         }
-    }
-    constexpr Piece costume[2] = {{"Costume", GW::Constants::ItemType::Costume, "ghost_costume_body.png"}, {"Mask", GW::Constants::ItemType::Costume_Headpiece, "ghost_costume_head.png"}};
-    // heroes cannot wear costumes
-    const bool is_hero = agent_id != GW::Agents::GetControlledCharacterId();
-    for (int i = 0; i < (is_hero ? 0 : 2); i++) {
-        Slot(draw_list, view, 183.f, 8.f + static_cast<float>(i) * 64.f, 46.f, FirstOfType(equipped, costume[i].type), false, costume[i].label, Spot{Spot::Equipment, 10 + i, 0}, nullptr, costume[i].ghost);
+        if (i == 0 && !is_hero) {
+            show_box(475.f, y + 3.f, GW::EquipmentType::Helm, "The headpiece");
+        }
     }
 
-    // ---- the four weapon sets under the figure, the one in hand lit ----
-    // a hero has no weapon sets: what they hold is among what they wear, and is shown as one pair of places
-    SectionTitle(draw_list, view, 4.f, 342.f, is_hero ? "Weapons" : "Weapon sets");
-    constexpr const char* weapon_labels[4] = {"Weapon set 1: weapon", "Weapon set 2: weapon", "Weapon set 3: weapon", "Weapon set 4: weapon"};
-    constexpr const char* offhand_labels[4] = {"Weapon set 1: offhand or shield", "Weapon set 2: offhand or shield", "Weapon set 3: offhand or shield", "Weapon set 4: offhand or shield"};
+    // ---- the weapon sets under the armour, two to a column; a hero has one pair ----
     GW::Item* worn_weapon = nullptr;
     GW::Item* worn_offhand = nullptr;
     if (equipped) {
@@ -4025,21 +4272,26 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     }
     const auto set_weapon = [&](const int set) { return is_hero && set == 0 && !inventory->weapon_sets[0].weapon ? worn_weapon : inventory->weapon_sets[set].weapon; };
     const auto set_offhand = [&](const int set) { return is_hero && set == 0 && !inventory->weapon_sets[0].offhand ? worn_offhand : inventory->weapon_sets[set].offhand; };
+    constexpr const char* weapon_labels[4] = {"Weapon set 1: weapon", "Weapon set 2: weapon", "Weapon set 3: weapon", "Weapon set 4: weapon"};
+    constexpr const char* offhand_labels[4] = {"Weapon set 1: offhand or shield", "Weapon set 2: offhand or shield", "Weapon set 3: offhand or shield", "Weapon set 4: offhand or shield"};
+    constexpr const char* numerals[4] = {"I", "II", "III", "IV"};
     for (int set = 0; set < (is_hero ? 1 : 4); set++) {
         const bool active = !is_hero && inventory->active_weapon_set == static_cast<uint32_t>(set);
-        const float dx = 4.f + static_cast<float>(set) * 57.f;
-        const float off_x = is_hero ? dx + 57.f : dx;
-        const float off_y = is_hero ? 368.f : 418.f;
-        const auto weapon = Slot(draw_list, view, dx, 368.f, 46.f, set_weapon(set), active || (waiting_upgrade && set_weapon(set)), weapon_labels[set], Spot{Spot::WeaponSet, set, 0}, nullptr, "ghost_weapon.png");
+        const float x = set < 2 ? 438.f : 501.f;
+        const float y = set % 2 == 0 ? 500.f : 645.f;
         const auto held = set_weapon(set);
         const auto offhand_item = set_offhand(set);
         const bool offhand_unused = held && offhand_item && IsTwoHanded(held);
-        const auto offhand = Slot(draw_list, view, off_x, off_y, 46.f, offhand_item, active || (waiting_upgrade && offhand_item), offhand_labels[set], Spot{Spot::WeaponSet, set, 1}, offhand_unused ? "Not in use: a two-handed weapon takes both hands." : nullptr, "ghost_shield.png");
-        // the game's own window shows the weapons in hand, so those are the ones an upgrade can be given to from here
-        if (waiting_upgrade && upgrade_mode.load() == 0xC && ((weapon.clicked && set_weapon(set)) || (offhand.clicked && offhand_item))) {
+        const auto weapon = worn_slot(x, y, 54.f, held, waiting_upgrade && held, weapon_labels[set], Spot{Spot::WeaponSet, set, 0}, nullptr, "ghost_weapon.png");
+        const auto offhand = worn_slot(x + 5.f, y + 58.f, 44.f, offhand_item, waiting_upgrade && offhand_item, offhand_labels[set], Spot{Spot::WeaponSet, set, 1}, offhand_unused ? "Not in use: a two-handed weapon takes both hands." : nullptr, "ghost_shield.png");
+        if (active) {
+            draw_list->AddRect(P(x - 1.f, y - 1.f), P(x + 55.f, y + 55.f), IM_COL32(246, 206, 96, 255), 0.f, 0, std::max(1.5f, 2.f * k));
+        }
+        if (waiting_upgrade && upgrade_mode.load() == 0xC && ((weapon.clicked && held) || (offhand.clicked && offhand_item))) {
             Toast("Dyes go on armour.");
         }
-        else if (waiting_upgrade && ((weapon.clicked && set_weapon(set)) || (offhand.clicked && offhand_item))) {
+        else if (waiting_upgrade && ((weapon.clicked && held) || (offhand.clicked && offhand_item))) {
+            // the game's own window shows the weapons in hand, so those are the ones an upgrade can be given to from here
             if (is_hero || active) {
                 GiveUpgradeTo(waiting_upgrade, weapon.clicked ? WEAPON_SLOT_HASH : OFFHAND_SLOT_HASH);
                 upgrade_pending.store(0);
@@ -4049,101 +4301,55 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             }
         }
         if (offhand_unused) {
-            // dimmed, with the no-entry sign over it
-            const auto min_corner = view.At(off_x, off_y);
-            const auto max_corner = view.At(off_x + 46.f, off_y + 46.f);
-            draw_list->AddRectFilled(min_corner, max_corner, IM_COL32(8, 7, 6, 160));
-            static IDirect3DTexture9** disabled = nullptr;
-            if (!disabled) {
-                disabled = Textures::FromAsset("gw2/inventory/disabled.png");
-            }
-            if (disabled && *disabled) {
-                const auto sign = 26.f;
-                draw_list->AddImage(*disabled, view.At(off_x + 23.f - sign / 2.f, off_y + 23.f - sign / 2.f), view.At(off_x + 23.f + sign / 2.f, off_y + 23.f + sign / 2.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 225));
+            draw_list->AddRectFilled(P(x + 5.f, y + 58.f), P(x + 49.f, y + 102.f), IM_COL32(8, 7, 6, 160));
+            if (const auto sign = Art("disabled.png")) {
+                draw_list->AddImage(sign, P(x + 15.f, y + 68.f), P(x + 39.f, y + 92.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 225));
             }
         }
         // a click on an empty place takes the set in hand; on an item it waits to see whether the item is being dragged
         if (!is_hero && !active && ((weapon.clicked && !inventory->weapon_sets[set].weapon) || (offhand.clicked && !inventory->weapon_sets[set].offhand))) {
             ActivateWeaponSet(set);
         }
-    }
-
-    KitPrompt(font, u, min, max, 92.f);
-    DestroyPrompt(font, u, min, max, 140.f);
-    // an upgrade is waiting for a piece: say so, with a way out
-    if (waiting_upgrade) {
-        const auto upgrade = GW::Items::GetItemById(waiting_upgrade);
-        if (!upgrade) {
-            upgrade_pending.store(0);
+        if (!is_hero) {
+            // the set's number on a disc between its two places
+            const auto centre = P(x + 27.f, y + 56.f);
+            draw_list->AddCircleFilled(centre, 9.f * k, IM_COL32(40, 26, 16, 255));
+            draw_list->AddCircleFilled(centre, 7.5f * k, active ? IM_COL32(240, 192, 140, 255) : IM_COL32(176, 140, 108, 255));
+            const float wide = text_width(11.f, numerals[set], bold);
+            draw_list->AddText(bold, 11.f * k, {std::round(centre.x - wide * k / 2.f), std::round(centre.y - 6.f * k)}, IM_COL32(36, 20, 10, 255), numerals[set]);
         }
-        else {
-            const auto size = 14.f * u * Fonts::HudScale();
-            const auto& upgrade_name = Decoded(upgrade->complete_name_enc);
-            const std::string text = upgrade_mode.load() == 0xC ? "Click the piece of armour to dye with " + (upgrade_name.empty() ? std::string("the dye") : upgrade_name) : "Click the piece to give " + (upgrade_name.empty() ? std::string("the upgrade") : upgrade_name) + " to";
-            const auto text_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str()).x;
-            const auto cancel_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, "Cancel").x + 16.f * u;
-            const auto pad = 10.f * u;
-            const auto total = text_width + pad * 3.f + cancel_width;
-            const ImVec2 box_min{std::round((min.x + max.x) / 2.f - total / 2.f), std::round(max.y - 92.f * u)};
-            const ImVec2 box_max{std::round((min.x + max.x) / 2.f + total / 2.f), std::round(max.y - 92.f * u + size + pad * 1.4f)};
-            draw_list->AddRectFilled(box_min, box_max, IM_COL32(30, 28, 22, 248));
-            draw_list->AddRect(box_min, box_max, GOLD);
-            draw_list->AddText(font, size, {box_min.x + pad, box_min.y + pad * 0.7f}, CREAM, text.c_str());
-            const ImVec2 cancel_min{box_max.x - cancel_width - pad * 0.5f, box_min.y + pad * 0.35f};
-            const ImVec2 cancel_max{box_max.x - pad * 0.5f, box_max.y - pad * 0.35f};
-            const bool over_cancel = Over(cancel_min, cancel_max);
-            draw_list->AddRectFilled(cancel_min, cancel_max, over_cancel ? IM_COL32(86, 72, 46, 255) : IM_COL32(54, 46, 32, 255));
-            draw_list->AddRect(cancel_min, cancel_max, IM_COL32(236, 208, 140, 200));
-            draw_list->AddText(font, size, {cancel_min.x + 8.f * u, cancel_min.y + (cancel_max.y - cancel_min.y - size) / 2.f}, CREAM, "Cancel");
-            if (over_cancel && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                upgrade_pending.store(0);
+    }
+    if (!is_hero) {
+        // the arrows chasing each other between a column's two sets: the next set of the four into your hands
+        for (const float x : {465.f, 528.f}) {
+            const bool over = Over(P(x - 14.f, 605.f), P(x + 14.f, 643.f));
+            const auto colour = over ? IM_COL32(255, 246, 214, 255) : IM_COL32(178, 172, 160, 255);
+            if (const auto picture = Art("swap.png")) {
+                draw_list->AddImage(picture, P(x - 13.f, 610.f), P(x + 13.f, 636.f), {0.f, 0.f}, {1.f, 1.f}, colour);
+            }
+            else {
+                const auto centre = P(x, 624.f);
+                const float radius = 9.f * k;
+                const float thick = std::max(2.f, 3.f * k);
+                for (const float turn : {0.f, 3.14159f}) {
+                    draw_list->PathArcTo(centre, radius, turn + 0.35f, turn + 2.6f, 12);
+                    draw_list->PathStroke(colour, 0, thick);
+                    const ImVec2 tip{centre.x + std::cos(turn + 2.95f) * radius, centre.y + std::sin(turn + 2.95f) * radius};
+                    const ImVec2 base{centre.x + std::cos(turn + 2.5f) * radius, centre.y + std::sin(turn + 2.5f) * radius};
+                    const ImVec2 across{(base.x - centre.x) / radius * 4.f * k, (base.y - centre.y) / radius * 4.f * k};
+                    draw_list->AddTriangleFilled(tip, {base.x + across.x, base.y + across.y}, {base.x - across.x, base.y - across.y}, colour);
+                }
+            }
+            if (over && !drag.active) {
+                Tooltip([] { ImGui::TextUnformatted("Next weapon set"); });
+                if (clicked()) {
+                    ActivateWeaponSet(static_cast<int>((inventory->active_weapon_set + 1) % 4));
+                }
             }
         }
     }
 
-    // a notice, along the bottom of the window where it can be read in full
-    if (GetTickCount64() < toast_until) {
-        const auto size = 14.f * u * Fonts::HudScale();
-        const auto text_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, toast.c_str()).x;
-        const auto pad = 10.f * u;
-        const ImVec2 box_min{std::round((min.x + max.x) / 2.f - text_width / 2.f - pad), std::round(max.y - 46.f * u)};
-        const ImVec2 box_max{std::round((min.x + max.x) / 2.f + text_width / 2.f + pad), std::round(max.y - 46.f * u + size + 2.f * pad * 0.6f)};
-        draw_list->AddRectFilled(box_min, box_max, IM_COL32(52, 20, 14, 245));
-        draw_list->AddRect(box_min, box_max, IM_COL32(220, 130, 70, 255));
-        draw_list->AddText(font, size, {box_min.x + pad, box_min.y + pad * 0.6f}, IM_COL32(255, 214, 180, 255), toast.c_str());
-    }
-
-    // ---- gold, and the identify button, which is the game's own ----
-    SectionTitle(draw_list, view, 4.f, 474.f, "Purse");
-    {
-        static IDirect3DTexture9** coin = nullptr;
-        if (!coin) {
-            coin = Textures::FromAsset("gw2/inventory/coin_gold.png");
-        }
-        if (coin && *coin) {
-            draw_list->AddImage(*coin, view.At(4.f, 498.f), view.At(24.f, 518.f));
-        }
-        char gold_text[40];
-        snprintf(gold_text, sizeof(gold_text), "%u", GW::Items::GetGoldAmountOnCharacter());
-        Shadow(draw_list, font, 14.f * u, view.At(30.f, 500.f), CREAM, gold_text);
-    }
-    if (Button(draw_list, view, 130.f, 497.f, 96.f, 24.f, "Identify all")) {
-        ClickGameButton(IDENTIFY_HASH);
-    }
-
     // ---- who it is, and how they fare ----
-    // a heading on a black brush stroke, as "Attributes" is in the Hero window
-    const auto band = [&](const float dy, const char* title) {
-        const auto band_min = view.At(244.f, dy);
-        const auto band_max = view.At(WINDOW_RIGHT - 14.f, dy + 30.f);
-        if (const auto brush = Art("header_brush.png")) {
-            draw_list->AddImage(brush, {band_min.x, band_min.y - 4.f * u}, {band_max.x, band_max.y + 4.f * u});
-        }
-        else {
-            draw_list->AddRectFilled(band_min, band_max, IM_COL32(10, 10, 10, 235));
-        }
-        Shadow(draw_list, bold, 15.f * u, view.At(256.f, dy + 6.f), CREAM, title);
-    };
     const auto agent = GW::Agents::GetAgentByID(agent_id);
     auto living = agent ? agent->GetAsAgentLiving() : nullptr;
     // a hero the game has not got on the map has no agent to read: what the party list says stands in for it
@@ -4167,11 +4373,6 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 }
                 living = &stand_in;
                 stood_in = true;
-                static uint32_t logged_agent = 0;
-                if (logged_agent != agent_id) {
-                    logged_agent = agent_id;
-                    Log::Log("inventory window: agent %u has no living agent (agent %p), the party list stands in", agent_id, static_cast<const void*>(agent));
-                }
                 break;
             }
         }
@@ -4186,26 +4387,26 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         else {
             name = Decoded(GW::Agents::GetAgentEncName(living->agent_id));
         }
-        Shadow(draw_list, bold, 17.f * u, view.At(252.f, 12.f), CREAM, name.empty() ? "..." : name.c_str());
         static const char* const professions[] = {"", "Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish"};
         const auto profession_name = [](const uint32_t id) { return id < std::size(professions) ? professions[id] : ""; };
-        std::string level = std::format("Level {} {}", static_cast<unsigned>(living->level), profession_name(static_cast<uint32_t>(living->primary)));
-        if (static_cast<uint32_t>(living->secondary)) {
-            level += std::format("/{}", profession_name(static_cast<uint32_t>(living->secondary)));
+        const auto primary = static_cast<uint32_t>(living->primary);
+        const auto secondary = static_cast<uint32_t>(living->secondary);
+        text(883.f, 149.f, 14.f, CREAM, name.empty() ? std::string("...") : name);
+        text(883.f, 165.f, 14.f, IM_COL32(222, 214, 196, 255), std::format("Level {} {}", static_cast<unsigned>(living->level), profession_name(primary)));
+        if (secondary) {
+            text(883.f, 181.f, 14.f, IM_COL32(214, 160, 150, 255), std::format("Secondary: {}", profession_name(secondary)));
         }
-        Shadow(draw_list, font, 13.f * u, view.At(252.f, 38.f), MUTED, level.c_str());
-        float x = 440.f;
-        for (const auto profession : {static_cast<uint32_t>(living->primary), static_cast<uint32_t>(living->secondary)}) {
+        float icon_x = 884.f;
+        for (const auto profession : {primary, secondary}) {
             if (!profession) {
                 continue;
             }
             if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(profession)); icon && *icon) {
-                draw_list->AddImage(*icon, view.At(x, 10.f), view.At(x + 24.f, 34.f));
+                draw_list->AddImage(*icon, P(icon_x, 199.f), P(icon_x + 24.f, 223.f));
             }
-            x += 30.f;
+            icon_x += 28.f;
         }
 
-        // the numbers, two to a row, each with its picture
         // the armour of every piece worn, with what runes and insignias add, and a shield's
         Conditions context;
         context.health = stood_in ? 1.f : std::clamp(living->hp, 0.f, 1.f);
@@ -4236,27 +4437,12 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         }
         {
             const auto set_offhand_item = inventory->weapon_sets[std::min<uint32_t>(inventory->active_weapon_set, 3u)].offhand;
-            const auto held = set_offhand_item ? set_offhand_item : worn_offhand;
-            if (held && held->type == GW::Constants::ItemType::Shield) {
-                armour_total += ArmourOf(held, level_now, context, &against);
-            }
-        }
-        static uint32_t armour_logged_for = 0;
-        if (armour_logged_for != agent_id && equipped) {
-            armour_logged_for = agent_id;
-            Log::Log("inventory window: armour of agent %u adds up to %d", agent_id, armour_total);
-            for (const auto item : equipped->items) {
-                if (item) {
-                    Log::Log("inventory window:   item %u type %u armour read %d, info: %s", item->item_id, static_cast<unsigned>(item->type), ArmourOf(item, level_now, context), Decoded(item->info_string).c_str());
-                }
+            const auto carried = set_offhand_item ? set_offhand_item : worn_offhand;
+            if (carried && carried->type == GW::Constants::ItemType::Shield) {
+                armour_total += ArmourOf(carried, level_now, context, &against);
             }
         }
         const auto max_hp = GameData::MaxHp(living);
-        struct Stat {
-            const char* picture;
-            std::string value;
-            std::string name;
-        };
         // heroes do not report their energy: the base twenty plus the "Energy +n" of what they hold is as near as it gets
         uint32_t energy_estimate = 0;
         if (!living->max_energy) {
@@ -4274,28 +4460,33 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         for (const auto& [kind, amount] : against) {
             armour_note += std::format("\n+{} against {}", amount, kind);
         }
-        const Stat stats[3] = {
-            {"gw2/inventory/stat_health.png", max_hp ? std::to_string(max_hp) : (stood_in ? std::string("-") : std::format("{:.0f}%", living->hp * 100.f)), "Health"},
-            {"gw2/inventory/stat_energy.png", living->max_energy ? std::to_string(living->max_energy) : (energy_estimate ? std::format("{} (est.)", energy_estimate) : std::string("-")), living->max_energy ? "Energy" : "Energy (estimated: the game only tells a character its own, so this is the base 20 plus what the gear gives)"},
-            {"gw2/inventory/stat_armour.png", std::to_string(armour_total), armour_note},
-        };
-        for (int i = 0; i < 3; i++) {
-            const float cell_x = 252.f + static_cast<float>(i % 2) * 138.f;
-            const float cell_y = 66.f + static_cast<float>(i / 2) * 30.f;
-            const auto min_corner = view.At(cell_x, cell_y);
-            const auto max_corner = view.At(cell_x + 128.f, cell_y + 26.f);
-            if (const auto icon = Textures::FromAsset(stats[i].picture); icon && *icon) {
-                draw_list->AddImage(*icon, view.At(cell_x + 2.f, cell_y + 3.f), view.At(cell_x + 22.f, cell_y + 23.f), {0.f, 0.f}, {1.f, 1.f}, i == 1 ? IM_COL32(110, 170, 250, 255) : IM_COL32_WHITE);
-            }
-            Shadow(draw_list, font, 14.f * u, view.At(cell_x + 30.f, cell_y + 5.f), CREAM, stats[i].value.c_str());
-            if (Over(min_corner, max_corner)) {
-                Tooltip([name = std::string(stats[i].name)] { ImGui::TextUnformatted(name.c_str()); });
-            }
-        }
 
-        // the profession's attributes and their ranks, as the game keeps them
-        band(124.f, "Attributes");
-        float row_y = 160.f;
+        // "Attributes" on its black brush stroke, and the figures on a darker panel under it
+        draw_list->AddRectFilled(P(882.f, 260.f), P(1085.f, 556.f), IM_COL32(9, 10, 12, 168));
+        if (const auto brush = Art("header_brush.png")) {
+            draw_list->AddImage(brush, P(876.f, 224.f), P(1096.f, 263.f));
+        }
+        text(893.f, 235.f, 15.f, CREAM, "Attributes");
+
+        const auto row_tip = [&](const float x, const float y, const float wide, const std::string& words) {
+            if (Over(P(x, y - 13.f), P(x + wide, y + 13.f)) && !drag.active) {
+                Tooltip([&words] { ImGui::TextUnformatted(words.c_str()); });
+            }
+        };
+        const auto stat = [&](const float x, const float y, const char* picture, const ImU32 tint, const std::string& value, const std::string& tip) {
+            if (const auto icon = Textures::FromAsset(picture); icon && *icon) {
+                draw_list->AddImage(*icon, P(x - 11.f, y - 11.f), P(x + 11.f, y + 11.f), {0.f, 0.f}, {1.f, 1.f}, tint);
+            }
+            text(x + 17.f, y - 8.f, 14.f, CREAM, value);
+            row_tip(x - 12.f, y, 86.f, tip);
+        };
+        stat(902.f, 280.f, "gw2/inventory/stat_health.png", IM_COL32_WHITE, max_hp ? std::to_string(max_hp) : (stood_in ? std::string("-") : std::format("{:.0f}%", living->hp * 100.f)), "Health");
+        stat(994.f, 280.f, "gw2/inventory/stat_energy.png", IM_COL32_WHITE, living->max_energy ? std::to_string(living->max_energy) : (energy_estimate ? std::format("{}*", energy_estimate) : std::string("-")),
+             living->max_energy ? "Energy" : "Energy (estimated: the game only tells a character its own, so this is the base 20 plus what the gear gives)");
+        stat(902.f, 308.f, "gw2/inventory/stat_armour.png", IM_COL32_WHITE, std::to_string(armour_total), armour_note);
+
+        // the attributes: the profession's mark, the rank (green where something adds to it) and the name
+        float row_y = 340.f;
         std::vector<std::string> shown_attributes;
         if (const auto world = GW::GetWorldContext()) {
             for (const auto& entry : world->attributes) {
@@ -4308,7 +4499,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                     }
                     const auto info = GW::SkillbarMgr::GetAttributeConstantData(attribute.id);
                     // only the attributes of the professions the character has: the game keeps a slot for every one of them
-                    if (!info || (static_cast<uint32_t>(info->profession_id) != static_cast<uint32_t>(living->primary) && static_cast<uint32_t>(info->profession_id) != static_cast<uint32_t>(living->secondary)) || row_y > 400.f) {
+                    if (!info || (static_cast<uint32_t>(info->profession_id) != primary && static_cast<uint32_t>(info->profession_id) != secondary) || row_y > 545.f) {
                         continue;
                     }
                     const auto& attribute_name = AttributeName(info->name_id);
@@ -4319,118 +4510,114 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                         }
                         shown_attributes.push_back(attribute_name);
                     }
-                    Shadow(draw_list, font, 13.f * u, view.At(252.f, row_y), CREAM, attribute_name.empty() ? "..." : attribute_name.c_str());
-                    // the rank, with what runes and the like add (green) or take away (red)
-                    char rank[24];
-                    snprintf(rank, sizeof(rank), "%u", attribute.level_base);
-                    const auto rank_x = view.At(WINDOW_RIGHT - 70.f, row_y).x;
-                    Shadow(draw_list, bold, 14.f * u, {rank_x, view.At(0.f, row_y).y}, CREAM, rank);
+                    if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(info->profession_id)); icon && *icon) {
+                        draw_list->AddImage(*icon, P(893.f, row_y - 9.f), P(911.f, row_y + 9.f));
+                    }
                     // the game leaves a marker (64) in the level of attributes nobody has put points in
                     const auto shown_level = attribute.level > 24 ? attribute.level_base : attribute.level;
-                    if (shown_level != attribute.level_base) {
-                        char bonus[24];
-                        snprintf(bonus, sizeof(bonus), "%+d", static_cast<int>(shown_level) - static_cast<int>(attribute.level_base));
-                        Shadow(draw_list, font, 12.f * u, {rank_x + TextWidth(bold, 14.f * u, rank) + 4.f, view.At(0.f, row_y + 1.f).y}, shown_level > attribute.level_base ? IM_COL32(120, 230, 110, 255) : IM_COL32(240, 110, 100, 255), bonus);
-                    }
-                    // a thin bar under the name, filling as the rank goes up
-                    const auto bar_min = view.At(252.f, row_y + 20.f);
-                    const auto bar_max = view.At(WINDOW_RIGHT - 22.f, row_y + 23.f);
-                    draw_list->AddRectFilled(bar_min, bar_max, IM_COL32(8, 8, 8, 220));
-                    const auto fraction = std::clamp(static_cast<float>(attribute.level > 24 ? attribute.level_base : attribute.level) / 16.f, 0.f, 1.f);
-                    draw_list->AddRectFilled(bar_min, {bar_min.x + (bar_max.x - bar_min.x) * fraction, bar_max.y}, IM_COL32(222, 160, 50, 255));
-                    row_y += 30.f;
+                    const auto colour = shown_level > attribute.level_base ? IM_COL32(128, 224, 108, 255) : shown_level < attribute.level_base ? IM_COL32(240, 118, 108, 255) : CREAM;
+                    text(919.f, row_y - 8.f, 14.f, colour, std::to_string(static_cast<unsigned>(shown_level)));
+                    text(944.f, row_y - 7.f, 13.f, IM_COL32(208, 200, 182, 255), attribute_name.empty() ? std::string("...") : attribute_name);
+                    row_tip(890.f, row_y, 195.f, shown_level == attribute.level_base ? std::format("{}: {}", attribute_name, static_cast<unsigned>(shown_level))
+                                                                                     : std::format("{}: {} ({} of your own)", attribute_name, static_cast<unsigned>(shown_level), static_cast<unsigned>(attribute.level_base)));
+                    row_y += 28.f;
                 }
             }
         }
+    }
 
-        // the places a weapon has for upgrades, filled or empty
-        const auto upgrade_rows = [&](const GW::Item* item, float& row_line_y, const float right_edge) {
-            const auto upgrades = UpgradesOf(item);
-            if (!upgrades.known) {
-                return; // the names are still being decoded: say nothing rather than something wrong
+    // ---- where Guild Wars 2 has its trinkets: the bags carried, then the costume and the pet, then the purse ----
+    constexpr const char* bag_labels[4] = {"Belt pouch", "Bag 1", "Bag 2", "Equipment pack"};
+    for (int i = 0; i < 4; i++) {
+        const auto item = ItemOfBag(BagByIndex(player_inventory, i + 1));
+        worn_slot(886.f + 49.f * static_cast<float>(i), 565.f, 44.f, item, false, bag_labels[i], Spot{}, nullptr, "ghost_bag.png");
+    }
+    if (!is_hero) {
+        worn_slot(911.f, 614.f, 44.f, FirstOfType(equipped, GW::Constants::ItemType::Costume), false, "Costume", Spot{Spot::Equipment, 10, 0}, nullptr, "ghost_costume_body.png");
+        show_box(939.f, 616.f, GW::EquipmentType::CostumeBody, "The costume");
+        worn_slot(960.f, 614.f, 44.f, FirstOfType(equipped, GW::Constants::ItemType::Costume_Headpiece), false, "Costume headpiece", Spot{Spot::Equipment, 11, 0}, nullptr, "ghost_costume_head.png");
+        show_box(988.f, 616.f, GW::EquipmentType::CostumeHeadpiece, "The costume's headpiece");
+    }
+    if (const auto pet = GW::PartyMgr::GetPetInfo(agent_id); pet && pet->agent_id) {
+        const auto a = P(1009.f, 614.f);
+        const auto b = P(1053.f, 658.f);
+        draw_list->AddRectFilled(a, b, IM_COL32(9, 8, 8, 235));
+        const auto pet_name = Decoded(GW::Agents::GetAgentEncName(pet->agent_id));
+        if (const auto portrait = pet_name.empty() ? nullptr : UnitFrames::PetPortrait(pet_name); portrait && *portrait) {
+            draw_list->AddImage(*portrait, {a.x + 2.f, a.y + 2.f}, {b.x - 2.f, b.y - 2.f});
+        }
+        draw_list->AddRect(a, b, IM_COL32(150, 140, 120, 255));
+        if (Over(a, b) && !drag.active && !pet_name.empty()) {
+            Tooltip([&pet_name] { ImGui::TextUnformatted(pet_name.c_str()); });
+        }
+    }
+    {
+        const auto a = P(897.f, 674.f);
+        const auto b = P(1065.f, 718.f);
+        draw_list->AddRectFilled(a, b, IM_COL32(10, 9, 9, 190));
+        draw_list->AddRect(a, b, IM_COL32(0, 0, 0, 220));
+        const auto gold = GW::Items::GetGoldAmountOnCharacter();
+        float x = 1055.f;
+        const auto amount = [&](const uint32_t value, const ImU32 colour, const char* coin) {
+            x -= 18.f;
+            if (const auto picture = Art(coin)) {
+                draw_list->AddImage(picture, P(x, 687.f), P(x + 18.f, 705.f));
             }
-            const auto size = 12.f * u * Fonts::HudScale();
-            const auto row = [&](const bool has_place, const std::string& what, const std::string& part) {
-                if (!has_place && what.empty()) {
-                    return;
-                }
-                const auto at = view.At(260.f, row_line_y);
-                const auto text = what.empty() ? std::format("Unused {} Slot", part) : std::format("{}: {}", part, what);
-                const auto colour = what.empty() ? IM_COL32(104, 100, 92, 255) : MUTED;
-                draw_list->AddText(font, size, {at.x + 1.f, at.y + 1.f}, IM_COL32(0, 0, 0, 180), text.c_str(), nullptr, right_edge - at.x);
-                draw_list->AddText(font, size, at, colour, text.c_str(), nullptr, right_edge - at.x);
-                row_line_y += 15.f * Fonts::HudScale();
-            };
-            const auto places = PlacesOf(item);
-            row(places.prefix, upgrades.insignia, WeaponPart(item->type, false));
-            row(places.suffix, upgrades.rune, WeaponPart(item->type, true));
-            if (item->GetIsInscribable()) {
-                std::string inscription;
-                for (const auto& line : LinesOf(item)) {
-                    if (line.rfind("Inscription:", 0) == 0) {
-                        inscription = line.substr(12);
-                        inscription.erase(0, inscription.find_first_not_of(' '));
-                    }
-                }
-                row(true, inscription == "None" ? std::string() : inscription, "Inscription");
-            }
+            const auto words = std::to_string(value);
+            x -= text_width(14.f, words) + 4.f;
+            text(x, 687.f, 14.f, colour, words);
+            x -= 10.f;
         };
-
-        // what is in the hands: the game's own description of each, which has the damage and what it asks for
-        const float weapons_y = row_y + 10.f;
-        float line_y = weapons_y + 32.f;
-        band(weapons_y, "Weapons");
-        {
-            const auto& active_set = inventory->weapon_sets[std::min<uint32_t>(inventory->active_weapon_set, 3u)];
-            const auto in_hand = std::array<GW::Item*, 2>{active_set.weapon ? active_set.weapon : worn_weapon, active_set.offhand ? active_set.offhand : worn_offhand};
-            const auto left = view.At(252.f, 0.f).x;
-            const auto right = view.At(WINDOW_RIGHT - 22.f, 0.f).x;
-            draw_list->PushClipRect({left, view.At(0.f, weapons_y + 28.f).y}, {right + 8.f * u, view.At(0.f, weapons_y + 400.f).y}, true);
-            for (const auto held : in_hand) {
-                if (!held) {
-                    continue;
-                }
-                const auto& name_text = Decoded(held->complete_name_enc);
-                Shadow(draw_list, font, 13.f * u, view.At(252.f, line_y), ItemTools::RarityColor(held), name_text.empty() ? "Item" : name_text.c_str());
-                line_y += 17.f * Fonts::HudScale();
-                const auto& info = Decoded(held->info_string);
-                size_t from = 0;
-                int lines = 0;
-                while (from < info.size() && lines < 12) {
-                    auto to = info.find('\n', from);
-                    if (to == std::string::npos) {
-                        to = info.size();
-                    }
-                    auto line = info.substr(from, to - from);
-                    from = to + 1;
-                    if (line.find_first_not_of(" \t\r\n") == std::string::npos) {
-                        continue;
-                    }
-                    // what is not about how it fights: its price, who it was made for, what it is made of
-                    if (line.rfind("Value:", 0) == 0 || line.rfind("Customized for", 0) == 0 || line.rfind("Common Materials", 0) == 0 || line.rfind("Rare Materials", 0) == 0) {
-                        continue;
-                    }
-                    // the +20% damage of a customised weapon says nothing of where it comes from
-                    if (held->customized && *held->customized && line.rfind("Damage +", 0) == 0 && line.find('(') == std::string::npos) {
-                        line += " (customized)";
-                    }
-                    {
-                        const auto size = 12.f * u * Fonts::HudScale();
-                        const auto at = view.At(260.f, line_y);
-                        const auto wrap = right - at.x;
-                        // a line whose condition is not met is greyed: it does nothing now
-                        const bool holds = ConditionHolds(line, context);
-                        draw_list->AddText(font, size, {at.x + 1.f, at.y + 1.f}, IM_COL32(0, 0, 0, 180), line.c_str(), nullptr, wrap);
-                        draw_list->AddText(font, size, at, holds ? MUTED : IM_COL32(104, 100, 92, 255), line.c_str(), nullptr, wrap);
-                        line_y += font->CalcTextSizeA(size, FLT_MAX, wrap, line.c_str()).y / u + 3.f;
-                    }
-                    lines++;
-                }
-                upgrade_rows(held, line_y, right);
-                line_y += 4.f;
-            }
-            draw_list->PopClipRect();
+        amount(gold % 1000, IM_COL32(232, 180, 70, 255), "coin_gold.png");
+        amount(gold / 1000, IM_COL32(215, 224, 240, 255), "coin_platinum.png");
+        if (Over(a, b) && !drag.active) {
+            Tooltip([] { ImGui::TextUnformatted("Money you carry"); });
         }
+    }
+
+    KitPrompt(font, k, min, max, 92.f);
+    DestroyPrompt(font, k, min, max, 140.f);
+    // an upgrade is waiting for a piece: say so, with a way out
+    if (waiting_upgrade) {
+        const auto upgrade = GW::Items::GetItemById(waiting_upgrade);
+        if (!upgrade) {
+            upgrade_pending.store(0);
+        }
+        else {
+            const auto size = 14.f * k * Fonts::HudScale();
+            const auto& upgrade_name = Decoded(upgrade->complete_name_enc);
+            const std::string words = upgrade_mode.load() == 0xC ? "Click the piece of armour to dye with " + (upgrade_name.empty() ? std::string("the dye") : upgrade_name) : "Click the piece to give " + (upgrade_name.empty() ? std::string("the upgrade") : upgrade_name) + " to";
+            const auto words_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, words.c_str()).x;
+            const auto cancel_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, "Cancel").x + 16.f * k;
+            const auto pad = 10.f * k;
+            const auto total = words_width + pad * 3.f + cancel_width;
+            const ImVec2 box_min{std::round((min.x + max.x) / 2.f - total / 2.f), std::round(max.y - 92.f * k)};
+            const ImVec2 box_max{std::round((min.x + max.x) / 2.f + total / 2.f), std::round(max.y - 92.f * k + size + pad * 1.4f)};
+            draw_list->AddRectFilled(box_min, box_max, IM_COL32(30, 28, 22, 248));
+            draw_list->AddRect(box_min, box_max, GOLD);
+            draw_list->AddText(font, size, {box_min.x + pad, box_min.y + pad * 0.7f}, CREAM, words.c_str());
+            const ImVec2 cancel_min{box_max.x - cancel_width - pad * 0.5f, box_min.y + pad * 0.35f};
+            const ImVec2 cancel_max{box_max.x - pad * 0.5f, box_max.y - pad * 0.35f};
+            const bool over_cancel = Over(cancel_min, cancel_max);
+            draw_list->AddRectFilled(cancel_min, cancel_max, over_cancel ? IM_COL32(86, 72, 46, 255) : IM_COL32(54, 46, 32, 255));
+            draw_list->AddRect(cancel_min, cancel_max, IM_COL32(236, 208, 140, 200));
+            draw_list->AddText(font, size, {cancel_min.x + 8.f * k, cancel_min.y + (cancel_max.y - cancel_min.y - size) / 2.f}, CREAM, "Cancel");
+            if (over_cancel && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                upgrade_pending.store(0);
+            }
+        }
+    }
+
+    // a notice, along the bottom of the window where it can be read in full
+    if (GetTickCount64() < toast_until) {
+        const auto size = 14.f * k * Fonts::HudScale();
+        const auto words_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, toast.c_str()).x;
+        const auto pad = 10.f * k;
+        const ImVec2 box_min{std::round((min.x + max.x) / 2.f - words_width / 2.f - pad), std::round(max.y - 46.f * k)};
+        const ImVec2 box_max{std::round((min.x + max.x) / 2.f + words_width / 2.f + pad), std::round(max.y - 46.f * k + size + 2.f * pad * 0.6f)};
+        draw_list->AddRectFilled(box_min, box_max, IM_COL32(52, 20, 14, 245));
+        draw_list->AddRect(box_min, box_max, IM_COL32(220, 130, 70, 255));
+        draw_list->AddText(font, size, {box_min.x + pad, box_min.y + pad * 0.6f}, IM_COL32(255, 214, 180, 255), toast.c_str());
     }
 
     finish_agent = agent_id;
@@ -4447,7 +4634,8 @@ void InventoryWindow::DrawPage()
     Toggle("Replace the game's inventory window", &options.visible, "Draws a window of its own over the game's, in the manner of Guild Wars 2's Hero window. The game's window stays open underneath, which is where the character is drawn.");
     Toggle("Replace the game's Bags window (B) with one window", &options.bags_window, "One window of all the bags, in the manner of Guild Wars 2's Inventory, with a search, a sort, and the bags down its left side: click one to show only that bag. Move it by its header. The game's own key (B) shows and hides it.");
     Toggle("Replace the game's Vault Box with one window", &options.bank_window, "All the panes of the vault in one scrolling window, with a search box for names and stats. Double-click an item to send it to the bags; drag items between the vault and the bags. The game's Vault Box stays open underneath.");
-    Toggle("Keep the title bar draggable", &options.drag_band, "Leaves the strip where the game's title bar is to the game, so that dragging it moves the window.");
+    Toggle("Drag it by its title", &options.drag_band, "Dragging the title moves the window, and the game's own window under it.");
+    SliderFloat("Window size", &options.window_size, 0.7f, 1.6f, "%.2f", "1 is the size of the Guild Wars 2 window it copies, on a 1440p screen.");
     Toggle("Double-click an upgrade: choose the piece in this window", &options.try_upgrades, "Double-click a rune, insignia or inscription in the bags, then click the armour piece or weapon to give it to. The game then asks you to confirm in its own window, as it does when you do this in the game's bags.");
     Toggle("Keep the game's Bags window closed", &options.hide_bags, "The game opens its bags in a window of their own (B), which would show around this one. Closing it while this window is up leaves the bags in the grid here; it comes back afterwards if it was open.");
     {
