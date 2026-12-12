@@ -474,8 +474,10 @@ namespace {
             return nullptr;
         }
         const auto scale = GwUi::Scale();
-        // Guild Wars 2's arched door on its own, a little larger than the game's marker so that it covers it
-        const auto size = 38.f * scale;
+        // Guild Wars 2's arched door on its own, a little larger than the game's marker so that it covers it; a quarter
+        // smaller with the map zoomed out (the game's zoom runs from 0, out, to 1, in)
+        const auto context = GW::Map::GetWorldMapContext();
+        const auto size = 38.f * scale * std::lerp(0.75f, 1.f, std::clamp(context ? context->zoom : 1.f, 0.f, 1.f));
         const auto mouse = ImGui::GetMousePos();
         const Dungeon* under_mouse = nullptr;
         draw_list->PushClipRect(view.min, view.max, true);
