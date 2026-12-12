@@ -47,11 +47,12 @@ namespace {
         }
     }
 
+    // Known by its size: a window dragged fast has moved on between the asking and the drawing, and nothing else the game
+    // draws has a viewport of exactly the figure frame's size
     bool Matches(const D3DVIEWPORT9& viewport)
     {
         const auto close = [](const long a, const long b) { return std::labs(a - b) <= 3; };
-        return GetTickCount64() < wanted_until && close(static_cast<long>(viewport.X), wanted.left) && close(static_cast<long>(viewport.Y), wanted.top) &&
-               close(static_cast<long>(viewport.Width), wanted.right - wanted.left) && close(static_cast<long>(viewport.Height), wanted.bottom - wanted.top);
+        return GetTickCount64() < wanted_until && close(static_cast<long>(viewport.Width), wanted.right - wanted.left) && close(static_cast<long>(viewport.Height), wanted.bottom - wanted.top);
     }
 
     bool Surfaces(IDirect3DDevice9* device, const UINT w, const UINT h)

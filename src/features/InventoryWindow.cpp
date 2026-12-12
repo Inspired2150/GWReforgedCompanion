@@ -26,6 +26,7 @@
 #include "../core/GameDat.h"
 #include "../core/GameTooltip.h"
 #include "../core/GwTooltip.h"
+#include "../core/Input.h"
 #include "../core/Log.h"
 #include "../core/Settings.h"
 #include "../core/Text.h"
@@ -3721,16 +3722,19 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     window_rect[2].store(static_cast<int>(max.x));
     window_rect[3].store(static_cast<int>(max.y));
 
-    // the mouse is ours everywhere on the window, but for two places left to the game: its title bar, to drag by, and
-    // the part of its figure frame between its two columns of slots, where dragging turns the figure
+    // The mouse is ours everywhere on the window, so that the game's hidden slots raise no tooltips. Only a drag begun
+    // on the game's title bar (which moves its window) or on its figure (which turns it) is passed on to it.
     const auto mouse = ImGui::GetMousePos();
     const auto within = [&mouse](const ImVec2& a, const ImVec2& b) { return mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y; };
     const ImVec2 grip_min{game_min.x, game_min.y};
     const ImVec2 grip_max{game_max.x - 62.f * game_u, game_min.y + 30.f * game_u}; // short of the game's pin and close
     const bool gripping = options.drag_band && within(grip_min, grip_max) && !drag.active;
-    const bool turning = within({model_min.x + HOLE_LEFT * game_u, model_min.y + HOLE_TOP * game_u}, {model_min.x + HOLE_RIGHT * game_u, model_min.y + HOLE_BOTTOM * game_u});
-    if (within(min, max) && !turning && !gripping) {
+    if (within(min, max)) {
         ImGui::SetNextFrameWantCaptureMouse(true);
+    }
+    if (!drag.active) {
+        Input::PassDrags({model_min.x + HOLE_LEFT * game_u, model_min.y + HOLE_TOP * game_u}, {model_min.x + HOLE_RIGHT * game_u, model_min.y + HOLE_BOTTOM * game_u}, grip_min,
+                         options.drag_band ? grip_max : grip_min, {(grip_min.x + grip_max.x) / 2.f, (grip_min.y + grip_max.y) / 2.f});
     }
 
     const auto draw_list = ImGui::GetBackgroundDrawList();
