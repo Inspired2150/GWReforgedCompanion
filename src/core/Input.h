@@ -8,11 +8,4 @@ namespace Input {
 
     // True once if a right click happened inside the rectangle since the last frame.
     bool ConsumeRightClickIn(const ImVec2& min, const ImVec2& max, ImVec2* position = nullptr);
-
-    // Areas of one of our windows where a drag is the game's to handle, though merely pointing there is not: the press,
-    // the movement while held and the release go to the game, nothing else does, so it raises no tooltips of its own.
-    // `rest` is a harmless place to tell it the mouse has gone afterwards. To be asked every frame; lapses otherwise.
-    void PassDrags(const ImVec2& min1, const ImVec2& max1, const ImVec2& min2, const ImVec2& max2, const ImVec2& rest);
-    // For the host: whether this mouse message is part of such a drag. `after` is where to say the mouse went, or -1.
-    bool PassedDrag(UINT message, WPARAM wparam, LPARAM lparam, LPARAM& after);
 } // namespace Input

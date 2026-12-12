@@ -26,7 +26,6 @@
 #include "../core/GameDat.h"
 #include "../core/GameTooltip.h"
 #include "../core/GwTooltip.h"
-#include "../core/Input.h"
 #include "../core/Log.h"
 #include "../core/Settings.h"
 #include "../core/Text.h"
@@ -3467,6 +3466,54 @@ namespace {
         }
     }
 
+    // Whether a slot or a button of the game's inventory window is under the cursor: something small inside it. Those are
+    // what raise tooltips.
+    bool OverGameControl(const GW::UI::Frame* window, const float game_u)
+    {
+        static std::vector<uint32_t> controls;
+        static const GW::UI::Frame* of = nullptr;
+        static uint32_t frames = 0;
+        if (of != window || frames++ % 30 == 0) {
+            of = window;
+            controls.clear();
+            for (uint32_t id = 1; id < 4096; id++) {
+                const auto frame = GW::UI::GetFrameById(id);
+                if (!frame || frame == window || !Shown(frame)) {
+                    continue;
+                }
+                const auto min = frame->position.GetTopLeftOnScreen(frame);
+                const auto max = frame->position.GetBottomRightOnScreen(frame);
+                const float wide = (max.x - min.x) / game_u;
+                const float tall = (max.y - min.y) / game_u;
+                if (wide < 10.f || tall < 10.f || wide > 90.f || tall > 90.f) {
+                    continue;
+                }
+                auto parent = frame->relation.GetParent();
+                for (int level = 0; parent && level < 12 && parent != window; level++) {
+                    parent = parent->relation.GetParent();
+                }
+                if (parent == window) {
+                    controls.push_back(id);
+                }
+            }
+            static bool told = false;
+            if (!told) {
+                told = true;
+                Log::Log("inventory window: %zu slots and buttons of the game's window kept from the mouse", controls.size());
+            }
+        }
+        const auto mouse = ImGui::GetMousePos();
+        return std::ranges::any_of(controls, [&mouse](const uint32_t id) {
+            const auto frame = GW::UI::GetFrameById(id);
+            if (!frame || !Shown(frame)) {
+                return false;
+            }
+            const auto min = frame->position.GetTopLeftOnScreen(frame);
+            const auto max = frame->position.GetBottomRightOnScreen(frame);
+            return mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y;
+        });
+    }
+
 } // namespace
 
 void InventoryWindow::Init()
@@ -3722,19 +3769,23 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     window_rect[2].store(static_cast<int>(max.x));
     window_rect[3].store(static_cast<int>(max.y));
 
-    // The mouse is ours everywhere on the window, so that the game's hidden slots raise no tooltips. Only a drag begun
-    // on the game's title bar (which moves its window) or on its figure (which turns it) is passed on to it.
+    // The mouse is ours everywhere on the window, but for two places left to the game: its title bar, to drag by, and the
+    // part of its figure frame between its columns of slots, where dragging turns the figure. Where one of its hidden slots
+    // or buttons lies under the cursor the mouse stays ours all the same, so that it raises no tooltip.
     const auto mouse = ImGui::GetMousePos();
     const auto within = [&mouse](const ImVec2& a, const ImVec2& b) { return mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y; };
     const ImVec2 grip_min{game_min.x, game_min.y};
     const ImVec2 grip_max{game_max.x - 62.f * game_u, game_min.y + 30.f * game_u}; // short of the game's pin and close
     const bool gripping = options.drag_band && within(grip_min, grip_max) && !drag.active;
-    if (within(min, max)) {
-        ImGui::SetNextFrameWantCaptureMouse(true);
+    const bool turning = within({model_min.x + HOLE_LEFT * game_u, model_min.y + HOLE_TOP * game_u}, {model_min.x + HOLE_RIGHT * game_u, model_min.y + HOLE_BOTTOM * game_u}) &&
+                         !OverGameControl(window, game_u);
+    // (once a drag has begun in one of them, the button held keeps it the game's until it is let go)
+    static bool handed_over = false;
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        handed_over = !drag.active && within(min, max) && (gripping || turning);
     }
-    if (!drag.active) {
-        Input::PassDrags({model_min.x + HOLE_LEFT * game_u, model_min.y + HOLE_TOP * game_u}, {model_min.x + HOLE_RIGHT * game_u, model_min.y + HOLE_BOTTOM * game_u}, grip_min,
-                         options.drag_band ? grip_max : grip_min, {(grip_min.x + grip_max.x) / 2.f, (grip_min.y + grip_max.y) / 2.f});
+    if (within(min, max) && !handed_over) {
+        ImGui::SetNextFrameWantCaptureMouse(true);
     }
 
     const auto draw_list = ImGui::GetBackgroundDrawList();

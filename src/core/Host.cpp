@@ -116,18 +116,6 @@ namespace {
             return TRUE;
         }
 
-        // a drag begun on a part of our windows that the game has to handle goes to the game, and only the drag
-        if (LPARAM after = -1; !game_keeps_mouse && Input::PassedDrag(message, wparam, lparam, after)) {
-            if (message == WM_LBUTTONDOWN) {
-                CallWindowProcW(previous_wndproc, window, WM_MOUSEMOVE, 0, lparam);
-            }
-            const auto result = CallWindowProcW(previous_wndproc, window, message, wparam, lparam);
-            if (after != -1) {
-                CallWindowProcW(previous_wndproc, window, WM_MOUSEMOVE, 0, after);
-            }
-            return result;
-        }
-
         switch (message) {
             case WM_MOUSELEAVE:
             case WM_NCMOUSELEAVE:
