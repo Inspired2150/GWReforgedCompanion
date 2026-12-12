@@ -623,11 +623,17 @@ namespace {
         }
         const ImVec2 max{min.x + size.x, min.y + size.y};
         const auto draw_list = ImGui::GetBackgroundDrawList();
+        const auto lit = Textures::FromAsset("gw2/inventory/slot_used.png");
+        const auto unlit = Textures::FromAsset("gw2/inventory/slot_free.png");
+        // the dot fills about a third of its picture; the rest is the shade around it
+        const float reach = 6.f * screen;
         for (int i = 0; i < slots; i++) {
             const int side = i / block;
             const int at = i % block;
             const ImVec2 centre{min.x + pad + pitch * (static_cast<float>(side * ACROSS + at % ACROSS) + 0.5f) + apart * static_cast<float>(side), min.y + pad + pitch * (static_cast<float>(at / ACROSS) + 0.5f)};
-            draw_list->AddCircleFilled(centre, 2.f * screen, i < filled ? IM_COL32(78, 186, 232, 255) : IM_COL32(118, 118, 120, 210), 8);
+            if (const auto dot = i < filled ? lit : unlit; dot && *dot) {
+                draw_list->AddImage(*dot, {centre.x - reach, centre.y - reach}, {centre.x + reach, centre.y + reach});
+            }
         }
         if (ImGui::IsMouseHoveringRect(min, max, false) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow)) {
             GwTooltip::Tip("Bags: %d of %d slots filled, %d free", filled, slots, slots - filled);
