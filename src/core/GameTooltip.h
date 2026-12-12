@@ -9,12 +9,15 @@ namespace GW {
 // The game's own tooltip: where it is on screen (the companion draws after the game, so anything it paints would
 // otherwise cover the text), and what it says, for showing the words in a panel of our own.
 namespace GameTooltip {
-    // The thing on the ground that the game's tooltip is about, or null
+    // The thing on the ground the mouse is on, or null
     const GW::Item* GroundItem();
     // While the mouse is over a map of ours, the game's worded tooltips are put out of sight. Render thread.
     void BlockOverMap(bool over);
-    // Puts away what is shown in our own way. Every game frame, on the game thread.
+    // Every game frame, on the game thread: puts away what is shown in our own way
     void Tick();
+    // Watching the name tags of things on the ground; game thread, once the game is up and before the Companion goes
+    void Start();
+    void Stop();
 
     // The tooltip is a window directly under the top frame; its outer rectangle is the whole panel.
     inline bool IsTooltipFrame(const GW::UI::Frame* frame)

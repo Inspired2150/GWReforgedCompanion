@@ -3529,11 +3529,6 @@ void InventoryWindow::Draw(IDirect3DDevice9* device)
     DrawBags();
     // a thing on the ground is described in the same tooltip as the things in the bags, in place of the game's own
     if (const auto item = GameTooltip::GroundItem(); item && !ImGui::GetIO().WantCaptureMouse && GW::Map::GetInstanceType() != GW::Constants::InstanceType::Loading) {
-        GW::GameThread::Enqueue([] {
-            if (GameTooltip::GroundItem()) {
-                GameTooltip::Hide();
-            }
-        });
         ItemTooltip(item, nullptr, false, true);
     }
     if (finish_pending) {

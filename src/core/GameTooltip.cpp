@@ -5,49 +5,73 @@
 #include <GWCA/GameEntities/Item.h>
 #include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/ItemMgr.h>
+#include <GWCA/Managers/MapMgr.h>
+#include <GWCA/Utilities/Hook.h>
 
 #include "GameTooltip.h"
 
-// Putting out of sight the game's tooltips that the Companion shows in its own way.
+// The game's own tooltips, and the one thing like a tooltip that is not one: a thing on the ground is described by its
+// name tag, which grows its details and underlines its name while the mouse is on it. That tag is kept from the game,
+// and remembered so that the Companion can describe the thing itself.
 namespace {
+    GW::HookEntry tag_entry;
     std::atomic<bool> over_map = false;
 
-    // The thing on the ground whose text the game's tooltip is made of
-    const GW::Item* ItemSpokenOf(const std::wstring& words)
+    std::atomic<uint32_t> hovered_agent = 0; // the thing on the ground the mouse is on
+    POINT hovered_at{};                      // where the mouse was when it got there
+
+    bool IsItemAgent(const uint32_t agent_id)
     {
-        const auto agents = GW::Agents::GetAgentArray();
-        if (!agents) {
-            return nullptr;
+        const auto agent = GW::Agents::GetAgentByID(agent_id);
+        return agent && agent->GetIsItemType();
+    }
+
+    void OnNameTag(GW::HookStatus* status, const GW::UI::UIMessage message, void* wparam, void*)
+    {
+        if (!wparam) {
+            return;
         }
-        for (const auto agent : *agents) {
-            const auto lying = agent ? agent->GetAsAgentItem() : nullptr;
-            if (!lying) {
-                continue;
+        if (message == GW::UI::UIMessage::kHideAgentNameTag) {
+            // what comes with this one is not documented: the number of the agent, or something that starts with it
+            const auto value = reinterpret_cast<uintptr_t>(wparam);
+            const auto agent_id = value < 0x10000 ? static_cast<uint32_t>(value) : (IsBadReadPtr(wparam, 4) ? 0u : *static_cast<const uint32_t*>(wparam));
+            if (agent_id && agent_id == hovered_agent) {
+                hovered_agent = 0;
             }
-            const auto item = GW::Items::GetItemById(lying->item_id);
-            if (item && item->info_string && *item->info_string && words.find(item->info_string) != std::wstring::npos) {
-                return item;
-            }
+            return;
         }
-        return nullptr;
+        const auto tag = static_cast<const GW::UI::AgentNameTagInfo*>(wparam);
+        if (!IsItemAgent(tag->agent_id)) {
+            return;
+        }
+        // diagnostic: what the game sends for a thing on the ground, the first few times
+        static int told = 0;
+        if (told < 12) {
+            told++;
+            Log::Log("item name tag: message 0x%X agent %u underline %u details %d", static_cast<unsigned>(message), tag->agent_id, static_cast<unsigned>(tag->underline), tag->extra_info_enc && *tag->extra_info_enc ? 1 : 0);
+        }
+        if (tag->underline) {
+            if (hovered_agent != tag->agent_id) {
+                GetCursorPos(&hovered_at);
+                hovered_agent = tag->agent_id;
+            }
+            status->blocked = true;
+        }
+        else if (tag->agent_id == hovered_agent) {
+            hovered_agent = 0;
+        }
     }
 } // namespace
 
 const GW::Item* GameTooltip::GroundItem()
 {
-    const auto info = GW::UI::GetCurrentTooltip();
-    if (!info) {
+    const uint32_t agent_id = hovered_agent;
+    if (!agent_id) {
         return nullptr;
     }
-    // what lies on the ground belongs to no bag and has a body of its own in the world
-    if (const auto item = GW::Items::GetHoveredItem(); item && !item->bag && item->agent_id) {
-        return item;
-    }
-    std::wstring words;
-    if (!Text(words)) {
-        return nullptr;
-    }
-    return ItemSpokenOf(words);
+    const auto agent = GW::Agents::GetAgentByID(agent_id);
+    const auto lying = agent ? agent->GetAsAgentItem() : nullptr;
+    return lying ? GW::Items::GetItemById(lying->item_id) : nullptr;
 }
 
 void GameTooltip::BlockOverMap(const bool over)
@@ -55,22 +79,30 @@ void GameTooltip::BlockOverMap(const bool over)
     over_map = over;
 }
 
+void GameTooltip::Start()
+{
+    for (const auto message : {GW::UI::UIMessage::kShowAgentNameTag, GW::UI::UIMessage::kSetAgentNameTagAttribs, GW::UI::UIMessage::kHideAgentNameTag}) {
+        GW::UI::RegisterUIMessageCallback(&tag_entry, message, OnNameTag);
+    }
+}
+
+void GameTooltip::Stop()
+{
+    GW::UI::RemoveUIMessageCallback(&tag_entry);
+}
+
 void GameTooltip::Tick()
 {
-    const auto info = GW::UI::GetCurrentTooltip();
-    if (!info) {
-        return;
+    // should the word that the mouse has left never come: a new area, or the mouse far from where it found the thing
+    if (hovered_agent) {
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading || std::abs(cursor.x - hovered_at.x) + std::abs(cursor.y - hovered_at.y) > 110) {
+            hovered_agent = 0;
+        }
     }
     std::wstring words;
-    const bool worded = Text(words);
-    if ((over_map && worded) || GroundItem()) {
+    if (over_map && Text(words)) {
         Hide();
-        return;
-    }
-    // diagnostic: what kinds of tooltip the game raises that are not being replaced
-    static std::set<std::pair<uint32_t, uint32_t>> told;
-    if (told.size() < 12 && told.insert({info->bit_field, info->payload_len}).second) {
-        Log::Log("tooltip left to the game: bits %08X length %u first %08X worded %d over map %d hovered item %d", info->bit_field, info->payload_len,
-                 info->payload && info->payload_len >= 4 ? info->payload[0] : 0u, worded ? 1 : 0, over_map ? 1 : 0, GW::Items::GetHoveredItem() ? 1 : 0);
     }
 }
