@@ -3466,89 +3466,6 @@ namespace {
         }
     }
 
-    // The whole of one of the game's windows, given a frame inside it: the outermost frame round it that is still of a
-    // window's size. Above that are the layers that span the screen.
-    const GW::UI::Frame* WholeWindow(const GW::UI::Frame* frame)
-    {
-        const auto display = ImGui::GetIO().DisplaySize;
-        for (int level = 0; level < 8; level++) {
-            const auto parent = frame->relation.GetParent();
-            if (!parent) {
-                break;
-            }
-            const auto min = parent->position.GetTopLeftOnScreen(parent);
-            const auto max = parent->position.GetBottomRightOnScreen(parent);
-            if ((max.x - min.x) * (max.y - min.y) >= display.x * display.y / 4.f) {
-                break;
-            }
-            frame = parent;
-        }
-        return frame;
-    }
-
-    // Takes a rectangle out of a set of rectangles
-    void CutFrom(std::vector<ImVec4>& pieces, const ImVec4& hole)
-    {
-        std::vector<ImVec4> left;
-        for (const auto& piece : pieces) {
-            if (hole.x >= piece.z || hole.z <= piece.x || hole.y >= piece.w || hole.w <= piece.y) {
-                left.push_back(piece);
-                continue;
-            }
-            if (piece.y < hole.y) {
-                left.push_back({piece.x, piece.y, piece.z, hole.y});
-            }
-            if (piece.w > hole.w) {
-                left.push_back({piece.x, hole.w, piece.z, piece.w});
-            }
-            const float top = std::max(piece.y, hole.y);
-            const float bottom = std::min(piece.w, hole.w);
-            if (piece.x < hole.x) {
-                left.push_back({piece.x, top, hole.x, bottom});
-            }
-            if (piece.z > hole.z) {
-                left.push_back({hole.z, top, piece.z, bottom});
-            }
-        }
-        pieces = std::move(left);
-    }
-
-    // Where the game's other panels and windows are: those that stand beside its inventory window
-    std::vector<ImVec4> OtherPanels(const GW::UI::Frame* window, const ImVec4& itself)
-    {
-        static std::vector<uint32_t> beside;
-        static const GW::UI::Frame* of = nullptr;
-        static uint32_t frames = 0;
-        const auto parent = window->relation.GetParent();
-        if (of != window || frames++ % 30 == 0) {
-            of = window;
-            beside.clear();
-            for (uint32_t id = 1; parent && id < 4096; id++) {
-                const auto frame = GW::UI::GetFrameById(id);
-                if (frame && frame != window && Shown(frame) && frame->relation.GetParent() == parent) {
-                    beside.push_back(id);
-                }
-            }
-        }
-        const auto display = ImGui::GetIO().DisplaySize;
-        std::vector<ImVec4> panels;
-        for (const auto id : beside) {
-            const auto frame = GW::UI::GetFrameById(id);
-            if (!frame || !Shown(frame) || frame->relation.GetParent() != parent) {
-                continue;
-            }
-            const auto min = frame->position.GetTopLeftOnScreen(frame);
-            const auto max = frame->position.GetBottomRightOnScreen(frame);
-            // the layers that span the screen are not panels
-            // what lies wholly within the window is a part of it (its title, its tabs, its buttons)
-            const bool part = min.x >= itself.x && min.y >= itself.y && max.x <= itself.z && max.y <= itself.w;
-            if (!part && max.x > min.x && max.y > min.y && (max.x - min.x) * (max.y - min.y) < display.x * display.y / 4.f) {
-                panels.push_back({min.x, min.y, max.x, max.y});
-            }
-        }
-        return panels;
-    }
-
 } // namespace
 
 void InventoryWindow::Init()
@@ -3833,29 +3750,12 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     const auto clicked = [] { return ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active; };
 
     // The game's own window is put out of sight: what was there before the game drew its interface is painted back over
-    // it. Not under the solid part of ours, which hides it anyway, and not where the game's other panels are.
+    // all of it, wherever it is this frame. It lies wholly under ours, so this hides nothing else that could be seen.
     if (world_behind && !GW::UI::GetIsWorldMapShowing()) {
-        const auto whole = WholeWindow(window);
-        const auto whole_min = whole->position.GetTopLeftOnScreen(whole);
-        const auto whole_max = whole->position.GetBottomRightOnScreen(whole);
-        const float margin = 14.f * game_u;
-        std::vector<ImVec4> pieces{{std::max(0.f, std::min(whole_min.x, game_min.x) - margin), std::max(0.f, std::min(whole_min.y, game_min.y) - margin),
-                                    std::min(display.x, std::max(whole_max.x, game_max.x) + margin), std::min(display.y, std::max(whole_max.y, game_max.y) + margin)}};
-        const auto solid_min = P(160.f, 102.f);
-        const auto solid_max = P(1072.f, 772.f);
-        CutFrom(pieces, {solid_min.x, solid_min.y, solid_max.x, solid_max.y});
-        for (const auto& panel : OtherPanels(window, pieces.front())) {
-            CutFrom(pieces, panel);
-        }
-        for (const auto& piece : pieces) {
-            draw_list->AddImage(world_behind, {piece.x, piece.y}, {piece.z, piece.w}, {piece.x / display.x, piece.y / display.y}, {piece.z / display.x, piece.w / display.y});
-        }
-        static int told = 0;
-        if (told < 2) {
-            told++;
-            Log::Log("inventory window: the game's window is at %.0f,%.0f-%.0f,%.0f, whole %.0f,%.0f-%.0f,%.0f, figure %.0f,%.0f-%.0f,%.0f", game_min.x, game_min.y, game_max.x, game_max.y, whole_min.x, whole_min.y, whole_max.x, whole_max.y,
-                     model_min.x, model_min.y, model_max.x, model_max.y);
-        }
+        const float margin = 16.f * game_u;
+        const ImVec2 from{std::max(0.f, game_min.x - margin), std::max(0.f, game_min.y - margin)};
+        const ImVec2 to{std::min(display.x, game_max.x + margin), std::min(display.y, game_max.y + margin)};
+        draw_list->AddImage(world_behind, from, to, {from.x / display.x, from.y / display.y}, {to.x / display.x, to.y / display.y});
     }
 
     // ---- the window: the painted body, the black rail down its left, the title bar and the emblem over its corner ----
