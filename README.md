@@ -40,7 +40,9 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
 **Your party and the fight**
 - Party, hero, henchman and pet frames, in groups you can drag around. Health bars come in the classic style or the
   Guild Wars 2 one, and effects are laid out the way Guild Wars 2 does it: short buffs, long buffs, then conditions
-  and hexes.
+  and hexes. Your heroes' health is shown in points, worked out from their level and what they wear.
+- The game's own Party window closes when you leave a town and comes back when you return. Press P to open it while
+  you are out.
 - A bottom action bar with a health globe, your skills split to either side and your energy shown as gems. If you
   have a pet, its bar sits above it with fight, guard and avoid combat buttons.
 - A target frame with name, level and health, and the conditions, hexes and enchantments on your target. Each
@@ -75,20 +77,22 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
 - A quest tracker that shows your active quest, the closest story quest with what is left on it, and the other quests
   in the zone. Steps are listed in the order of the quest log, with finished ones struck through and greyed. A goal of
   faction points shows how many you have against how many it asks for, and pointing at a step shows the quest's own
-  text and reward. It also warns you when the way to a quest leads through a mission you have not unlocked. The place
+  text and reward. In a mission or dungeon it leads with the area's objectives. It also warns you when the way to a quest leads through a mission you have not unlocked. The place
   the game marks for the quest you are following is remembered, so quests you are not following can later be shown
   where they go.
 
 **Inventory, bags and vault**
 - The Inventory (I) is rebuilt after Guild Wars 2's Hero window: your character or hero large in the middle (drag to turn
   them), armour and weapon sets beside them, attributes, and on the left everything you carry, with a filter and a
-  search. The faces along the top switch between your party. Drag things onto the slots or double-click them to equip,
+  search. The faces along the top switch between your party: in a town, add a hero from a plus, and right-click a face
+  to remove them. Drag things onto the slots or double-click them to equip,
   and double-click a rune, insignia, inscription or staff wrapping to choose the piece to give it to. Move the window
   by the dotted strip in its title bar.
 - The Bags window (B) is laid out like Guild Wars 2's: all your bags as one grid, with a search box that leaves only what matches,
   a sort, a size you can drag both ways, a row for your kits and keys, your equipment pack as a section of its own, and your gold and faction points along the bottom.
   A button identifies everything at once. Double-click an identification or salvage kit, and then click the item to use it on. Drag an item out of the bags onto
   the world to drop it, or, in a town where it cannot be dropped, to destroy it after a prompt.
+- A small grid of dots beside the minimap shows how full your bags are.
 - The vault is one resizable window for all your storage panes. You can search it, drag items between it and your bags,
   deposit and withdraw gold, drag materials out, and sort everything by kind.
 - A right-click menu on any item: deposit or withdraw it and everything like it, open its wiki page, destroy it, or
