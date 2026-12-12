@@ -208,7 +208,7 @@ Color GameData::ProfessionColor(const GW::Constants::Profession profession)
 
 IDirect3DTexture9** GameData::ProfessionIcon(const GW::Constants::Profession profession)
 {
-    return Textures::FromAsset(std::format("professions/{:02}.png", static_cast<uint32_t>(profession)));
+    return Textures::FromAsset(std::format("gw1/professions/{:02}.png", static_cast<uint32_t>(profession)));
 }
 
 uint32_t GameData::MaxHp(const GW::AgentLiving* agent)

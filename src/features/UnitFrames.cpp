@@ -669,8 +669,8 @@ namespace {
         }
     }
 
-    // Portraits are PNG cut-outs in the assets folder: assets/hero_portraits/NN.png (NN = hero id) and
-    // assets/profession_portraits/NN.png for everyone else (your own character, mercenaries). The cloud textures for the
+    // Portraits are PNG cut-outs in the assets folder: assets/gw1/hero_portraits/NN.png (NN = hero id) and
+    // assets/gw1/profession_portraits/NN.png for everyone else (your own character, mercenaries). The cloud textures for the
     // tile background are GW Companion's own art, in assets/ui. Without the files the tile falls back to the class emblem.
     constexpr const char* cloud_pattern_names[] = {"Soft clouds", "Fine mist", "Large patches"};
     constexpr const char* cloud_files[] = {"ui/frame_cloud.png", "ui/frame_cloud_fine.png", "ui/frame_cloud_patches.png"};
@@ -680,7 +680,7 @@ namespace {
         return (hero_id >= 1 && hero_id <= 27) || (hero_id >= 36 && hero_id <= 39);
     }
 
-    // Pet portraits (assets/pet_portraits/NN.png, NN = the number below minus 300), matched on the pet's species name
+    // Pet portraits (assets/gw1/pet_portraits/NN.png, NN = the number below minus 300), matched on the pet's species name
     constexpr std::array<std::pair<std::string_view, uint32_t>, 37> pet_portraits = {{
         {"Albino Rat", 301},
         {"Black Bear", 302},
@@ -751,13 +751,13 @@ namespace {
             if (reported.insert(pet_name).second) {
                 Log::Log("[frames] pet agent name '%s' -> portrait %u", pet_name.c_str(), resource);
             }
-            return resource ? Textures::FromAsset(std::format("pet_portraits/{:02}.png", resource - 300)) : nullptr;
+            return resource ? Textures::FromAsset(std::format("gw1/pet_portraits/{:02}.png", resource - 300)) : nullptr;
         }
         if (HasHeroPortrait(member.hero_id)) {
-            return Textures::FromAsset(std::format("hero_portraits/{:02}.png", member.hero_id));
+            return Textures::FromAsset(std::format("gw1/hero_portraits/{:02}.png", member.hero_id));
         }
         const auto profession = static_cast<uint32_t>(primary);
-        return profession >= 1 && profession <= 10 ? Textures::FromAsset(std::format("profession_portraits/{:02}.png", profession)) : nullptr;
+        return profession >= 1 && profession <= 10 ? Textures::FromAsset(std::format("gw1/profession_portraits/{:02}.png", profession)) : nullptr;
     }
 
     IDirect3DTexture9** CloudTexture()
@@ -962,7 +962,7 @@ namespace {
 IDirect3DTexture9** UnitFrames::PetPortrait(const std::string& agent_name)
 {
     const auto resource = PetPortraitResource(agent_name);
-    return resource ? Textures::FromAsset(std::format("pet_portraits/{:02}.png", resource - 300)) : nullptr;
+    return resource ? Textures::FromAsset(std::format("gw1/pet_portraits/{:02}.png", resource - 300)) : nullptr;
 }
 
 void UnitFrames::Init()

@@ -31,7 +31,7 @@ target_link_libraries(GWCompanion PRIVATE
 add_custom_command(TARGET GWCompanion POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${GWCA_FOLDER}/bin/gwca.dll" "$<TARGET_FILE_DIR:GWCompanion>/gwca.dll")
 
-# Art next to the DLL: GW Companion's own art (resources/) and, if you have fetched it, game art (assets/, see tools/)
+# Next to the DLL, in assets/: all the art (assets/gw2, assets/ui and, if you have it, assets/gw1) and the map data (resources/)
 add_custom_command(TARGET GWCompanion POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:GWCompanion>/assets"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/resources" "$<TARGET_FILE_DIR:GWCompanion>/assets")

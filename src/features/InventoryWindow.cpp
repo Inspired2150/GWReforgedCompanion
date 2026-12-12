@@ -871,9 +871,9 @@ namespace {
     {
         const bool hero_portrait = (static_cast<uint32_t>(member.hero_id) >= 1 && static_cast<uint32_t>(member.hero_id) <= 27) || (static_cast<uint32_t>(member.hero_id) >= 36 && static_cast<uint32_t>(member.hero_id) <= 39);
         if (member.hero_id != GW::Constants::HeroID::NoHero) {
-            return hero_portrait ? Textures::FromAsset(std::format("hero_portraits/{:02}.png", static_cast<uint32_t>(member.hero_id))) : nullptr;
+            return hero_portrait ? Textures::FromAsset(std::format("gw1/hero_portraits/{:02}.png", static_cast<uint32_t>(member.hero_id))) : nullptr;
         }
-        return member.profession ? Textures::FromAsset(std::format("profession_portraits/{:02}.png", member.profession)) : nullptr;
+        return member.profession ? Textures::FromAsset(std::format("gw1/profession_portraits/{:02}.png", member.profession)) : nullptr;
     }
 
     // ---- the game's own controls, pressed on our behalf ----

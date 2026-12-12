@@ -7,7 +7,7 @@ namespace Textures {
     void Update(IDirect3DDevice9* device);
     void Shutdown();
 
-    // A PNG from the assets folder, e.g. "hero_portraits/04.png". Stays empty if the file is not there.
+    // A PNG from the assets folder, e.g. "gw1/hero_portraits/04.png". Stays empty if the file is not there.
     IDirect3DTexture9** FromAsset(const std::string& relative_path);
 
     // Pixels in 0xAARRGGBB order, queued for upload on the render thread.

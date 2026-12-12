@@ -103,11 +103,13 @@ The Guild Wars 2 style bars, map icons, quest tracker icons, target bar and comp
 [NOTICE.md](NOTICE.md).
 
 The interface works without any other game art. Portraits and profession icons show up when the files are present
-under `assets/` next to the DLL:
+under `assets/gw1/` next to the DLL:
 
 ```
 assets/
-  hero_portraits/  profession_portraits/  pet_portraits/  professions/
+  gw1/   hero_portraits/  profession_portraits/  pet_portraits/  professions/
+  gw2/   the Guild Wars 2 art, included
+  ui/    this project's own art, included
 ```
 
 These are not distributed here. Scripts to fetch them are planned; until then the features simply show a plain
