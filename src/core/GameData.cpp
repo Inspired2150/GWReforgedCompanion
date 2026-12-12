@@ -239,7 +239,8 @@ uint32_t GameData::MaxHp(const GW::AgentLiving* agent)
     }
     {
         std::scoped_lock lock(worked_out_mutex);
-        if (const auto found = worked_out_hp.find(agent->agent_id); found != worked_out_hp.end() && (!known || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost)) {
+        // in the zone too: what the game holds for a hero does not move when their gear does
+        if (const auto found = worked_out_hp.find(agent->agent_id); found != worked_out_hp.end()) {
             return found->second;
         }
     }

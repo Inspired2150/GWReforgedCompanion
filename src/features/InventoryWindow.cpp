@@ -1673,24 +1673,22 @@ namespace {
         return total + best_non_stacking;
     }
 
-    // Neither death penalty nor morale boost, as far as the game says
-    bool MoraleIsEven(const uint32_t agent_id)
+    // Morale in percent (100 is neither boost nor death penalty); `otherwise` when the game lists none for them
+    uint32_t MoraleOf(const uint32_t agent_id, const uint32_t otherwise)
     {
-        const auto world = GW::GetWorldContext();
-        if (!world) {
-            return false;
-        }
-        for (const auto& link : world->party_morale_related) {
-            if (link.party_member_info && link.party_member_info->agent_id == agent_id) {
-                return link.party_member_info->morale == 100;
+        if (const auto world = GW::GetWorldContext()) {
+            for (const auto& link : world->party_morale_related) {
+                if (link.party_member_info && link.party_member_info->agent_id == agent_id) {
+                    return link.party_member_info->morale;
+                }
             }
         }
-        return false;
+        return otherwise;
     }
 
     // Heroes' maximum health, from their level and gear: the game tells only your own character's, and what it holds for a
-    // hero is out of date once their gear changes. With death penalty or morale boost outside a town it is left alone. Your
-    // own is worked out too, only to set beside the game's figure in the log as a check on the sum. Game thread.
+    // hero is out of date once their gear changes. Death penalty and morale boost scale the whole. Your own is worked out
+    // too, only to set beside the game's figure in the log as a check on the sum. Game thread.
     void WorkOutHeroHealth()
     {
         static ULONGLONG next = 0;
@@ -1710,10 +1708,32 @@ namespace {
             }
         };
 
+        const auto world = GW::GetWorldContext();
+        const uint32_t own_morale = world && world->morale ? world->morale : 100u;
         if (const auto self = GW::Agents::GetControlledCharacter()) {
             const auto inventory = GW::Items::GetInventory();
-            if (const auto gear = HealthFromGear(inventory ? inventory->equipped_items : nullptr)) {
-                tell(self->agent_id, "you", base(self->level) + *gear, self->max_hp);
+            const auto equipped = inventory ? inventory->equipped_items : nullptr;
+            if (const auto gear = HealthFromGear(equipped)) {
+                const auto morale = MoraleOf(self->agent_id, own_morale);
+                const auto sum = (base(self->level) + *gear) * static_cast<int>(morale) / 100;
+                tell(self->agent_id, "you", sum, self->max_hp);
+                static std::pair<int, uint32_t> listed;
+                if (self->max_hp && std::abs(sum - static_cast<int>(self->max_hp)) > 1 && listed != std::pair{sum, self->max_hp}) {
+                    listed = {sum, self->max_hp};
+                    Log::Log("health from gear: level %u, morale %u, gear %+d", static_cast<unsigned>(self->level), morale, *gear);
+                    for (const auto item : equipped->items) {
+                        if (!item || !item->info_string || !*item->info_string) {
+                            continue;
+                        }
+                        std::string lines;
+                        for (const auto& line : LinesOf(item)) {
+                            if (line.find("Health") != std::string::npos) {
+                                lines += " [" + line + "]";
+                            }
+                        }
+                        Log::Log("health from gear:   type %u%s", static_cast<unsigned>(item->type), lines.c_str());
+                    }
+                }
             }
         }
 
@@ -1723,9 +1743,6 @@ namespace {
         if (party) {
             for (const auto& hero : party->heroes) {
                 if (hero.owner_player_id != player_number || !hero.agent_id) {
-                    continue;
-                }
-                if (instance != GW::Constants::InstanceType::Outpost && !MoraleIsEven(hero.agent_id)) {
                     continue;
                 }
                 const auto agent = static_cast<GW::AgentLiving*>(GW::Agents::GetAgentByID(hero.agent_id));
@@ -1739,7 +1756,8 @@ namespace {
                     }
                     continue;
                 }
-                const auto sum = std::max(1, base(level) + *gear);
+                const auto morale = MoraleOf(hero.agent_id, own_morale);
+                const auto sum = std::max(1, (base(level) + *gear) * static_cast<int>(morale) / 100);
                 found[hero.agent_id] = static_cast<uint32_t>(sum);
                 tell(hero.agent_id, "hero", sum, agent && agent->GetIsLivingType() ? agent->max_hp : 0u);
             }
