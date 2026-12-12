@@ -7,6 +7,7 @@
 #include <GWCA/GameEntities/Attribute.h>
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Item.h>
+#include <GWCA/GameEntities/Map.h>
 #include <GWCA/GameEntities/Party.h>
 #include <GWCA/GameEntities/Player.h>
 #include <GWCA/Managers/AgentMgr.h>
@@ -128,11 +129,13 @@ namespace {
     // while a scrolling part is drawn, what is scrolled out of it takes no mouse
     float over_top = -FLT_MAX;
     float over_bottom = FLT_MAX;
+    ImVec4 over_covered{}; // and neither does what a list opened over the window lies on
 
     bool Over(const ImVec2& min, const ImVec2& max)
     {
         const auto mouse = ImGui::GetMousePos();
-        return mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y && mouse.y >= over_top && mouse.y < over_bottom && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
+        return mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y && mouse.y >= over_top && mouse.y < over_bottom &&
+               !(mouse.x >= over_covered.x && mouse.x < over_covered.z && mouse.y >= over_covered.y && mouse.y < over_covered.w) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
     }
 
     void Tooltip(const std::function<void()>& contents)
@@ -854,6 +857,23 @@ namespace {
             }
         }
         return members;
+    }
+
+    // The heroes you have that are not with you
+    std::vector<const GW::HeroInfo*> HeroesAtHome(const std::vector<Member>& members)
+    {
+        std::vector<const GW::HeroInfo*> heroes;
+        const auto world = GW::GetWorldContext();
+        if (!world) {
+            return heroes;
+        }
+        for (const auto& hero : world->hero_info) {
+            const bool along = std::ranges::any_of(members, [&hero](const Member& member) { return member.hero_id == hero.hero_id; });
+            if (hero.hero_id != GW::Constants::HeroID::NoHero && !along) {
+                heroes.push_back(&hero);
+            }
+        }
+        return heroes;
     }
 
     GW::Inventory* InventoryOf(const uint32_t agent_id)
@@ -3769,6 +3789,9 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     window_rect[2].store(static_cast<int>(max.x));
     window_rect[3].store(static_cast<int>(max.y));
 
+    // the list of heroes to add, when a plus was pressed: four to a row under the tabs
+    static bool picking = false;
+
     // The mouse is ours everywhere on the window, but for two places left to the game: its title bar, to drag by, and the
     // part of its figure frame between its columns of slots, where dragging turns the figure. Where one of its hidden slots
     // or buttons lies under the cursor the mouse stays ours all the same, so that it raises no tooltip.
@@ -3784,8 +3807,28 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         handed_over = !drag.active && within(min, max) && (gripping || turning);
     }
-    if (within(min, max) && !handed_over) {
+    if (within(min, max) && (!handed_over || picking)) {
         ImGui::SetNextFrameWantCaptureMouse(true);
+    }
+
+    std::vector<const GW::HeroInfo*> at_home;
+    constexpr float PICK_LEFT = 425.f;
+    constexpr float PICK_TOP = 140.f;
+    constexpr float PICK_WIDE = 152.f;
+    constexpr float PICK_TALL = 40.f;
+    float pick_right = PICK_LEFT;
+    float pick_bottom = PICK_TOP;
+    over_covered = {};
+    if (picking) {
+        at_home = HeroesAtHome(Members());
+        picking = !at_home.empty() && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost;
+    }
+    if (picking) {
+        pick_right = PICK_LEFT + PICK_WIDE * 4.f + 12.f;
+        pick_bottom = PICK_TOP + PICK_TALL * static_cast<float>((at_home.size() + 3) / 4) + 12.f;
+        const auto a = P(PICK_LEFT, PICK_TOP);
+        const auto b = P(pick_right, pick_bottom);
+        over_covered = {a.x, a.y, b.x, b.y};
     }
 
     const auto draw_list = ImGui::GetBackgroundDrawList();
@@ -3916,10 +3959,19 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         draw_list->PopClipRect();
     }
 
-    // ---- the party, as the Hero window's numbered tabs: a face for each, the rest locked ----
+    // ---- the party, as the Hero window's tabs: eight places. A face for each of yours; a plus where a hero could be added;
+    // a figure where henchmen or other players sit; a lock where this area allows no more. ----
     {
         const auto members = Members();
-        for (size_t i = 0; i < 9; i++) {
+        const auto area = GW::Map::GetCurrentMapInfo();
+        const auto party = GW::PartyMgr::GetPartyInfo();
+        const size_t allowed = area && area->max_party_size ? std::min<size_t>(area->max_party_size, 8) : 8;
+        const size_t with = party ? party->players.size() + party->heroes.size() + party->henchmen.size() : members.size();
+        const size_t others = with > members.size() ? with - members.size() : 0; // henchmen, other players and theirs
+        const size_t open = allowed > members.size() + others ? allowed - members.size() - others : 0;
+        const bool outpost = GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost;
+        const auto hint = [](const std::string& words) { Tooltip([&words] { ImGui::TextUnformatted(words.c_str()); }); };
+        for (size_t i = 0; i < 8; i++) {
             const float x = 425.f + 68.f * static_cast<float>(i);
             const auto tab_min = P(x, 106.f);
             const auto tab_max = P(x + 65.f, 136.f);
@@ -3935,9 +3987,38 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 draw_list->AddRectFilledMultiColor(tab_min, tab_max, IM_COL32(74, 72, 72, 255), IM_COL32(74, 72, 72, 255), IM_COL32(32, 31, 31, 255), IM_COL32(32, 31, 31, 255));
                 draw_list->AddLine({tab_min.x, tab_max.y}, tab_max, IM_COL32(214, 210, 202, 190));
             }
+            const bool over = Over(tab_min, tab_max) && !drag.active;
             if (!there) {
-                if (const auto lock = Art("tile_lock.png")) {
-                    draw_list->AddImage(lock, P(x + 19.f, 108.f), P(x + 47.f, 136.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(150, 150, 150, 220));
+                if (i >= allowed) {
+                    if (const auto lock = Art("tile_lock.png")) {
+                        draw_list->AddImage(lock, P(x + 19.f, 108.f), P(x + 47.f, 136.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(150, 150, 150, 220));
+                    }
+                    if (over) {
+                        hint(std::format("Only {} can be in a party here", allowed));
+                    }
+                }
+                else if (i >= members.size() + open) {
+                    const auto glyph_size = 16.f * k;
+                    const auto extent = Fonts::Main()->CalcTextSizeA(glyph_size, FLT_MAX, 0.f, ICON_FA_USER);
+                    const auto middle = P(x + 32.5f, 121.f);
+                    draw_list->AddText(Fonts::Main(), glyph_size, {std::round(middle.x - extent.x / 2.f), std::round(middle.y - extent.y / 2.f)}, IM_COL32(150, 146, 136, 170), ICON_FA_USER);
+                    if (over) {
+                        hint("Taken by a henchman or another player");
+                    }
+                }
+                else if (outpost) {
+                    const auto colour = over || picking ? IM_COL32(255, 244, 206, 255) : IM_COL32(178, 170, 150, 220);
+                    draw_list->AddRectFilled(P(x + 25.5f, 119.5f), P(x + 39.5f, 122.5f), colour);
+                    draw_list->AddRectFilled(P(x + 31.f, 114.f), P(x + 34.f, 128.f), colour);
+                    if (over) {
+                        hint("Add a hero");
+                        if (clicked()) {
+                            picking = !picking;
+                        }
+                    }
+                }
+                else if (over) {
+                    hint("Heroes can be added in a town or outpost");
                 }
                 continue;
             }
@@ -3951,7 +4032,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                     draw_list->AddImage(*icon, P(x + 20.f, 108.f), P(x + 46.f, 134.f));
                 }
             }
-            if (Over(tab_min, tab_max) && !chosen && clicked()) {
+            if (over && !chosen && clicked()) {
                 ClickGameTab(i, game_u, member.agent_id);
             }
         }
@@ -4532,6 +4613,56 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             Tooltip([&pet_name] { ImGui::TextUnformatted(pet_name.c_str()); });
         }
     }
+    if (picking && !at_home.empty()) {
+        const auto list_min = P(PICK_LEFT, PICK_TOP);
+        const auto list_max = P(pick_right, pick_bottom);
+        const bool outside = !within(list_min, list_max);
+        over_covered = {}; // from here the list is what the mouse is on
+        draw_list->AddRectFilled(list_min, list_max, IM_COL32(16, 14, 13, 250));
+        draw_list->AddRect(list_min, list_max, IM_COL32(120, 104, 76, 255));
+        static const char* const professions[] = {"", "Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish"};
+        for (size_t i = 0; i < at_home.size(); i++) {
+            const auto& hero = *at_home[i];
+            const float x = PICK_LEFT + 6.f + PICK_WIDE * static_cast<float>(i % 4);
+            const float y = PICK_TOP + 6.f + PICK_TALL * static_cast<float>(i / 4);
+            const auto cell_min = P(x, y);
+            const auto cell_max = P(x + PICK_WIDE - 4.f, y + PICK_TALL - 2.f);
+            const bool over = Over(cell_min, cell_max);
+            draw_list->AddRectFilled(cell_min, cell_max, over ? IM_COL32(92, 76, 48, 255) : IM_COL32(34, 31, 28, 235));
+            // a mercenary carries its own name; the others are named by the game's table of heroes
+            std::string name;
+            if (hero.name[0]) {
+                char plain[64] = {};
+                WideCharToMultiByte(CP_UTF8, 0, hero.name, static_cast<int>(wcsnlen(hero.name, std::size(hero.name))), plain, sizeof(plain) - 1, nullptr, nullptr);
+                name = plain;
+            }
+            else if (const auto data = GW::PartyMgr::GetHeroConstData(hero.hero_id)) {
+                name = AttributeName(data->name_id);
+            }
+            const Member as_member{0, hero.hero_id, static_cast<uint32_t>(hero.primary)};
+            if (const auto portrait = PortraitOf(as_member); portrait && *portrait) {
+                draw_list->AddImage(*portrait, P(x + 2.f, y + 2.f), P(x + 36.f, y + 36.f), {0.18f, 0.08f}, {0.82f, 0.66f});
+            }
+            else if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(hero.primary)); icon && *icon) {
+                draw_list->AddImage(*icon, P(x + 7.f, y + 7.f), P(x + 31.f, y + 31.f));
+            }
+            const auto primary = static_cast<uint32_t>(hero.primary);
+            const std::string shown = name.empty() ? std::string("...") : name;
+            const float fit = std::min(13.f, 13.f * 104.f / std::max(1.f, text_width(13.f, shown)));
+            text(x + 40.f, y + 3.f, fit, CREAM, shown);
+            text(x + 40.f, y + 20.f, 11.f, IM_COL32(178, 170, 150, 255), std::format("Level {} {}", hero.level, primary < std::size(professions) ? professions[primary] : ""));
+            if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                picking = false;
+                GW::GameThread::Enqueue([id = hero.hero_id] { GW::PartyMgr::AddHero(id); });
+            }
+        }
+        // a press anywhere else puts the list away (the plus that opened it sees to itself)
+        if (outside && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !within(P(425.f, 106.f), P(969.f, 136.f))) {
+            picking = false;
+        }
+    }
+    over_covered = {};
+
     KitPrompt(font, k, min, max, 92.f);
     DestroyPrompt(font, k, min, max, 140.f);
     // an upgrade is waiting for a piece: say so, with a way out
