@@ -1048,62 +1048,6 @@ namespace {
 
     // ---- drawing ----
 
-    void ImageAroundHole(ImDrawList* draw_list, IDirect3DTexture9* texture, const ImVec2& a, const ImVec2& b, const ImVec2& hole_min, const ImVec2& hole_max, const ImU32 tint)
-    {
-        const auto w = b.x - a.x;
-        const auto h = b.y - a.y;
-        const auto uv = [&](const float x, const float y) { return ImVec2((x - a.x) / w, (y - a.y) / h); };
-        draw_list->AddImage(texture, a, {b.x, hole_min.y}, uv(a.x, a.y), uv(b.x, hole_min.y), tint);
-        draw_list->AddImage(texture, {a.x, hole_max.y}, b, uv(a.x, hole_max.y), uv(b.x, b.y), tint);
-        draw_list->AddImage(texture, {a.x, hole_min.y}, {hole_min.x, hole_max.y}, uv(a.x, hole_min.y), uv(hole_min.x, hole_max.y), tint);
-        draw_list->AddImage(texture, {hole_max.x, hole_min.y}, {b.x, hole_max.y}, uv(hole_max.x, hole_min.y), uv(b.x, hole_max.y), tint);
-    }
-
-    // Guild Wars 2's dark painted slate with its ragged brush edge, over a plain base that hides the game's own window
-    void DrawPanelBackdrop(ImDrawList* draw_list, const ImVec2& min, const ImVec2& max, const ImVec2& hole_min, const ImVec2& hole_max, const float u)
-    {
-        static IDirect3DTexture9** paint = nullptr;
-        if (!paint) {
-            paint = Textures::FromAsset("gw2/completion/backdrop.png");
-        }
-        const auto ring = std::round(14.f * u);
-        const ImVec2 inner_min{min.x + ring, min.y + ring};
-        const ImVec2 inner_max{max.x - ring, max.y - ring};
-        constexpr ImU32 base = IM_COL32(20, 23, 27, 255);
-        draw_list->AddRectFilled(inner_min, {inner_max.x, hole_min.y}, base);
-        draw_list->AddRectFilled({inner_min.x, hole_max.y}, inner_max, base);
-        draw_list->AddRectFilled({inner_min.x, hole_min.y}, {hole_min.x, hole_max.y}, base);
-        draw_list->AddRectFilled({hole_max.x, hole_min.y}, {inner_max.x, hole_max.y}, base);
-        if (paint && *paint) {
-            const auto bleed = std::round(8.f * u);
-            ImageAroundHole(draw_list, *paint, {min.x - bleed, min.y - bleed}, {max.x + bleed, max.y + bleed}, hole_min, hole_max, IM_COL32(255, 255, 255, 250));
-        }
-        // while the game's own figure shows through, it sits in a socket
-        if (hole_max.x > hole_min.x && hole_max.y > hole_min.y) {
-            draw_list->AddRect(hole_min, hole_max, IM_COL32(6, 7, 8, 255), 0.f, 0, std::max(1.f, std::floor(2.f * u)));
-            draw_list->AddRect({hole_min.x - 1.f, hole_min.y - 1.f}, {hole_max.x + 1.f, hole_max.y + 1.f}, IM_COL32(190, 180, 160, 50));
-        }
-    }
-
-    // A heading with a fine pale line under it, as in the Hero window's lists
-    void SectionTitle(ImDrawList* draw_list, const View& view, const float dx, const float dy, const char* text)
-    {
-        const auto at = view.At(dx, dy);
-        Shadow(draw_list, Fonts::QuestBold(), 14.f * view.u, at, CREAM, text);
-        const auto line_min = view.At(dx, dy + 18.f);
-        const auto line_max = view.At(dx + 232.f, dy + 24.f);
-        if (const auto line = Art("line.png")) {
-            draw_list->AddImage(line, line_min, line_max);
-            // and a stroke of ink that starts in a blob, as under the Hero window's search bar
-            if (const auto stroke = Art("brush_blob.png")) {
-                draw_list->AddImage(stroke, view.At(dx - 4.f, dy + 14.f), view.At(dx + 150.f, dy + 26.f));
-            }
-        }
-        else {
-            draw_list->AddRectFilled(line_min, {line_max.x, line_min.y + 1.f}, IM_COL32(236, 232, 222, 90));
-        }
-    }
-
     bool Button(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float width, const float height, const char* label, const bool selected = false, const Spot& spot = {})
     {
         const auto min = view.At(dx, dy);
@@ -3505,6 +3449,56 @@ namespace {
         }
     }
 
+    // Moves the game's inventory window by so many pixels. Its stored numbers are offsets from whichever edges or middle of
+    // the screen it is pinned to, so how they move its sides is found by trying each, and the two are then solved for.
+    void MoveGameWindow(const ImVec2& by, const ImVec2& pixels)
+    {
+        GW::GameThread::Enqueue([by, pixels] {
+            const auto now = GW::UI::GetWindowPosition(GW::UI::WindowID_Inventory);
+            if (!now) {
+                return;
+            }
+            auto moved = *now;
+            const auto solve = [&](const bool across) {
+                const auto axis = [across](const GW::UI::WindowPosition& at) { return across ? at.xAxis(1.f, false) : at.yAxis(1.f, false); };
+                const auto number = [across](GW::Vec2f& point) -> float& { return across ? point.x : point.y; };
+                const auto base = axis(*now);
+                const float size = base.y - base.x;
+                if (std::abs(size) < 1.f) {
+                    return false;
+                }
+                auto trial = *now;
+                number(trial.p1) += 10.f;
+                const auto first = axis(trial);
+                trial = *now;
+                number(trial.p2) += 10.f;
+                const auto second = axis(trial);
+                const float a = (first.x - base.x) / 10.f, b = (second.x - base.x) / 10.f;
+                const float c = (first.y - base.y) / 10.f, d = (second.y - base.y) / 10.f;
+                const float determinant = a * d - b * c;
+                if (std::abs(determinant) < 0.001f) {
+                    return false;
+                }
+                // both sides by the same amount, in the game's measure
+                const float wanted = (across ? by.x / pixels.x : by.y / pixels.y) * size;
+                number(moved.p1) += wanted * (d - b) / determinant;
+                number(moved.p2) += wanted * (a - c) / determinant;
+                return true;
+            };
+            const bool across = solve(true);
+            const bool down = solve(false);
+            static int told = 0;
+            if (told < 4) {
+                told++;
+                Log::Log("inventory window: moving the game's window by %.0f,%.0f pixels: state 0x%X p1 %.1f,%.1f p2 %.1f,%.1f to p1 %.1f,%.1f p2 %.1f,%.1f (solved %d %d)", by.x, by.y, now->state, now->p1.x, now->p1.y, now->p2.x, now->p2.y,
+                         moved.p1.x, moved.p1.y, moved.p2.x, moved.p2.y, across ? 1 : 0, down ? 1 : 0);
+            }
+            if (across || down) {
+                GW::UI::SetWindowPosition(GW::UI::WindowID_Inventory, &moved);
+            }
+        });
+    }
+
 } // namespace
 
 void InventoryWindow::Init()
@@ -3711,24 +3705,54 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     options.ui_scale = game_u;
 
     // ---- where it stands. Everything is laid out in the pixels of the Guild Wars 2 screenshot it copies, where (80, 30)
-    // is our top left corner. The game's window stays open underneath: ours covers it, with the middle of our figure over
-    // the game's, so that dragging on the figure still turns it. ----
+    // is our top left corner. The window has a place of its own, dragged by its title. The game's window stays open
+    // underneath and is brought along, so that the middle of our figure lies over the game's and dragging it turns it. ----
     const auto display = ImGui::GetIO().DisplaySize;
     const float k = std::clamp(display.y / 1440.f * options.window_size, 0.5f, 2.2f);
     constexpr float LEFT = 80.f;
     constexpr float TOP = 30.f;
     constexpr float FIGURE_X = 680.f;
     constexpr float FIGURE_Y = 482.f;
-    float width = 1017.f * k;
-    float height = 767.f * k;
-    ImVec2 origin{(model_min.x + model_max.x) / 2.f - (FIGURE_X - LEFT) * k, (model_min.y + model_max.y) / 2.f - (FIGURE_Y - TOP) * k};
-    origin.x = std::max(std::min(origin.x, game_min.x - 25.f * k), game_max.x + 4.f - width);
-    origin.y = std::max(std::min(origin.y, game_min.y - 23.f * k), game_max.y + 4.f - height);
-    origin.x = std::round(std::clamp(origin.x, 0.f, std::max(0.f, display.x - width)));
-    origin.y = std::round(std::clamp(origin.y, 0.f, std::max(0.f, display.y - height)));
-    // where the game's window still reaches past ours, ours grows to cover it
-    width = std::max(width, std::min(game_max.x + 4.f, display.x) - origin.x);
-    height = std::max(height, std::min(game_max.y + 4.f, display.y) - origin.y);
+    const ImVec2 to_figure{(FIGURE_X - LEFT) * k, (FIGURE_Y - TOP) * k};
+    const ImVec2 game_centre{(model_min.x + model_max.x) / 2.f, (model_min.y + model_max.y) / 2.f};
+    // how far the game's window reaches from the middle of its figure
+    const ImVec2 reach_before{game_centre.x - game_min.x, game_centre.y - game_min.y};
+    const ImVec2 reach_after{game_max.x - game_centre.x, game_max.y - game_centre.y};
+    const float width = std::max(1017.f * k, to_figure.x + reach_after.x + 4.f);
+    const float height = std::max(767.f * k, to_figure.y + reach_after.y + 4.f);
+    static bool moving = false;
+    static ImVec2 grab{};
+    ImVec2 origin = options.hero_x >= 0.f ? ImVec2{options.hero_x * display.x, options.hero_y * display.y} : ImVec2{game_centre.x - to_figure.x, game_centre.y - to_figure.y};
+    if (moving) {
+        const auto at = ImGui::GetMousePos();
+        origin = {at.x - grab.x, at.y - grab.y};
+    }
+    // on the screen, and where the game's window can follow whole
+    const auto held_within = [](const float value, const float low, const float high) { return std::max(low, std::min(value, high)); };
+    origin.x = std::round(held_within(origin.x, std::max(0.f, reach_before.x - to_figure.x), std::min(display.x - width, display.x - reach_after.x - to_figure.x)));
+    origin.y = std::round(held_within(origin.y, std::max(0.f, reach_before.y - to_figure.y), std::min(display.y - height, display.y - reach_after.y - to_figure.y)));
+    if (moving) {
+        options.hero_x = origin.x / display.x;
+        options.hero_y = origin.y / display.y;
+    }
+    // bring the game's window under ours
+    {
+        static ImVec2 last_target{-1.f, -1.f};
+        static int tries = 0;
+        static ULONGLONG tried_at = 0;
+        const ImVec2 target{origin.x + to_figure.x, origin.y + to_figure.y};
+        const ImVec2 off{target.x - game_centre.x, target.y - game_centre.y};
+        if (std::abs(target.x - last_target.x) > 1.f || std::abs(target.y - last_target.y) > 1.f) {
+            last_target = target;
+            tries = 0;
+        }
+        const auto now = GetTickCount64();
+        if ((std::abs(off.x) > 1.5f || std::abs(off.y) > 1.5f) && tries < 8 && now - tried_at > 30) {
+            tries++;
+            tried_at = now;
+            MoveGameWindow(off, {game_max.x - game_min.x, game_max.y - game_min.y});
+        }
+    }
 
     View view;
     view.origin = origin;
@@ -3771,21 +3795,16 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
 
     // ---- the window: the painted body, the black rail down its left, the title bar and the emblem over its corner ----
     {
-        const auto body_min = P(105.f, 95.f);
-        const auto body_max = P(right_x, bottom_y);
-        draw_list->AddRectFilled(body_min, body_max, IM_COL32(27, 25, 25, 253));
-        static IDirect3DTexture9** paint = nullptr;
-        if (!paint) {
-            paint = Textures::FromAsset("gw2/completion/backdrop.png");
+        // Guild Wars 2's Hero window paint: warm at the top left, slate to the right, its edges ragged and thinning out.
+        // The black rail is the same paint's left edge, blackened, so that it ends as raggedly.
+        if (const auto paint = Art("hero_window.png")) {
+            const auto paint_min = P(101.f, 88.f);
+            const auto paint_max = P(right_x + 4.f, bottom_y + 12.f);
+            draw_list->AddImage(paint, paint_min, paint_max);
+            const auto rail_max = P(148.f, bottom_y + 12.f);
+            draw_list->AddImage(paint, paint_min, rail_max, {0.f, 0.f}, {(rail_max.x - paint_min.x) / (paint_max.x - paint_min.x), 1.f}, IM_COL32(0, 0, 0, 255));
+            draw_list->AddImage(paint, paint_min, rail_max, {0.f, 0.f}, {(rail_max.x - paint_min.x) / (paint_max.x - paint_min.x), 1.f}, IM_COL32(0, 0, 0, 255));
         }
-        if (paint && *paint) {
-            draw_list->AddImage(*paint, P(97.f, 87.f), P(right_x + 8.f, bottom_y + 8.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 235));
-        }
-        // the warm brown behind the list, thinning out toward the figure
-        if (const auto wash = Art("window.png")) {
-            draw_list->AddImage(wash, P(148.f, 95.f), P(520.f, bottom_y), {0.f, 0.f}, {0.62f, 1.f}, IM_COL32(255, 255, 255, 215));
-        }
-        draw_list->AddRectFilled(P(105.f, 95.f), P(148.f, bottom_y), IM_COL32(6, 5, 5, 252));
         Stroke(draw_list, "title_bar.png", P(140.f, 52.f), P(right_x, 98.f), 0.f, 0.f, 886.f / 1024.f, 54.f / 64.f);
         Stroke(draw_list, "title_end.png", P(right_x - 88.f, 52.f), P(right_x + 2.f, 98.f), 13.f / 128.f, 2.f / 64.f, 112.f / 128.f, 55.f / 64.f);
         HeaderIcon(draw_list, view, "header_inventory.png", 122.f - LEFT, 70.f - TOP, 64.f, 64.f, 124.f);
@@ -3803,44 +3822,21 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         }
     }
 
-    // The game only moves its window when its own title bar is dragged, which lies under ours: dragging our title moves
-    // the game's window after the mouse, and ours follows it.
+    // dragged by its title
     {
-        static bool moving = false;
-        static ImVec2 pressed{};
-        static GW::UI::WindowPosition start{};
-        static ImVec2 scale{1.f, 1.f};
-        static ImVec2 last_delta{0.f, 0.f};
-        const bool over_title = within(P(LEFT, TOP), P(right_x - 40.f, 98.f));
+        const bool over_title = within(P(LEFT, TOP), P(right_x - 40.f, 100.f));
         if (options.drag_band && (over_title || moving) && !drag.active) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         }
         if (options.drag_band && over_title && !drag.active && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            if (const auto position = GW::UI::GetWindowPosition(GW::UI::WindowID_Inventory); position && position->p2.x > position->p1.x && position->p2.y > position->p1.y) {
-                moving = true;
-                pressed = mouse;
-                start = *position;
-                scale = {(game_max.x - game_min.x) / (position->p2.x - position->p1.x), (game_max.y - game_min.y) / (position->p2.y - position->p1.y)};
-                last_delta = {0.f, 0.f};
-            }
+            moving = true;
+            grab = {mouse.x - origin.x, mouse.y - origin.y};
+            options.hero_x = origin.x / display.x;
+            options.hero_y = origin.y / display.y;
         }
         if (moving) {
             ImGui::SetNextFrameWantCaptureMouse(true);
-            if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                moving = false;
-            }
-            else {
-                const ImVec2 delta{mouse.x - pressed.x, mouse.y - pressed.y};
-                if ((delta.x != last_delta.x || delta.y != last_delta.y) && scale.x > 0.f && scale.y > 0.f) {
-                    last_delta = delta;
-                    GW::UI::WindowPosition moved = start;
-                    moved.p1.x += delta.x / scale.x;
-                    moved.p2.x += delta.x / scale.x;
-                    moved.p1.y += delta.y / scale.y;
-                    moved.p2.y += delta.y / scale.y;
-                    GW::GameThread::Enqueue([moved]() mutable { GW::UI::SetWindowPosition(GW::UI::WindowID_Inventory, &moved); });
-                }
-            }
+            moving = ImGui::IsMouseDown(ImGuiMouseButton_Left);
         }
     }
 
@@ -3854,13 +3850,13 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         };
         const Entry entries[8] = {
             {"rail_equipment.png", ICON_FA_HARD_HAT, "Equipment", GW::UI::ControlAction_None},
+            {"rail_bags.png", ICON_FA_BOX_OPEN, "Bags", GW::UI::ControlAction_ToggleAllBags},
             {"rail_hero.png", ICON_FA_USER, "Hero", GW::UI::ControlAction_OpenHero},
             {"rail_skills.png", ICON_FA_BOOK, "Skills and Attributes", GW::UI::ControlAction_OpenSkillsAndAttributes},
-            {"rail_bags.png", ICON_FA_BOX_OPEN, "Bags", GW::UI::ControlAction_ToggleAllBags},
             {"rail_quests.png", ICON_FA_STAR, "Quest Log", GW::UI::ControlAction_OpenQuestLog},
-            {"rail_map.png", ICON_FA_GLOBE, "World Map", GW::UI::ControlAction_OpenWorldMap},
-            {"rail_party.png", ICON_FA_USERS, "Party", GW::UI::ControlAction_OpenParty},
             {"rail_options.png", ICON_FA_COG, "Options", GW::UI::ControlAction_OpenOptions},
+            {"rail_guild.png", ICON_FA_USERS, "Guild", GW::UI::ControlAction_OpenGuild},
+            {"rail_map.png", ICON_FA_GLOBE, "World Map", GW::UI::ControlAction_OpenWorldMap},
         };
         for (int i = 0; i < 8; i++) {
             const float y = 145.f + 44.f * static_cast<float>(i);
@@ -3871,10 +3867,9 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 const auto b = P(148.f, y + 22.f);
                 draw_list->AddRectFilledMultiColor(a, b, IM_COL32(120, 92, 56, 0), IM_COL32(120, 92, 56, 235), IM_COL32(96, 72, 44, 235), IM_COL32(96, 72, 44, 0));
             }
-            const auto colour = chosen || over ? IM_COL32(255, 250, 232, 255) : IM_COL32(214, 204, 172, 255);
-            const auto picture = Textures::FromAsset(std::string("gw2/inventory/") + entries[i].picture);
-            if (picture && *picture) {
-                draw_list->AddImage(*picture, P(112.f, y - 14.f), P(140.f, y + 14.f), {0.f, 0.f}, {1.f, 1.f}, colour);
+            const auto colour = chosen || over ? IM_COL32(255, 255, 255, 255) : IM_COL32(232, 226, 210, 255);
+            if (const auto picture = Art(entries[i].picture)) {
+                draw_list->AddImage(picture, P(110.f, y - 16.f), P(142.f, y + 16.f), {0.f, 0.f}, {1.f, 1.f}, colour);
             }
             else {
                 const auto glyph_font = Fonts::Main();
@@ -3906,7 +3901,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         const auto members = Members();
         for (size_t i = 0; i < 9; i++) {
             const float x = 425.f + 68.f * static_cast<float>(i);
-            const auto tab_min = P(x, 104.f);
+            const auto tab_min = P(x, 100.f);
             const auto tab_max = P(x + 65.f, 140.f);
             const bool there = i < members.size();
             const bool chosen = there && members[i].agent_id == agent_id;
@@ -3928,15 +3923,8 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             }
             const auto& member = members[i];
             if (const auto portrait = PortraitOf(member); portrait && *portrait) {
-                // the face: a band of the picture, from near its top
-                D3DSURFACE_DESC desc{};
-                const float shape = 61.f / 33.f;
-                float tall = 0.5f;
-                if (SUCCEEDED((*portrait)->GetLevelDesc(0, &desc)) && desc.Height) {
-                    tall = std::min(1.f, static_cast<float>(desc.Width) / shape / static_cast<float>(desc.Height));
-                }
-                const float from = std::min(0.1f, 1.f - tall);
-                draw_list->AddImage(*portrait, P(x + 2.f, 105.f), P(x + 63.f, 138.f), {0.f, from}, {1.f, from + tall}, chosen ? IM_COL32_WHITE : IM_COL32(168, 168, 168, 255));
+                // the face: the middle of the picture's upper part
+                draw_list->AddImage(*portrait, P(x + 2.f, 101.f), P(x + 63.f, 139.f), {0.18f, 0.12f}, {0.82f, 0.47f}, chosen ? IM_COL32_WHITE : IM_COL32(168, 168, 168, 255));
             }
             else if (member.profession) {
                 if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(member.profession)); icon && *icon) {
@@ -3965,9 +3953,9 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         const auto back_min = P(171.f, 125.f);
         const auto back_max = P(201.f, 156.f);
         const bool back_hover = Over(back_min, back_max);
-        draw_list->AddRectFilled(back_min, back_max, back_hover ? IM_COL32(238, 230, 208, 255) : IM_COL32(204, 196, 174, 255));
-        draw_list->AddRect(back_min, back_max, IM_COL32(20, 16, 12, 255), 0.f, 0, std::max(1.f, 2.f * k));
-        draw_list->AddTriangleFilled(P(178.f, 140.5f), P(192.f, 132.f), P(192.f, 149.f), IM_COL32(40, 34, 28, 255));
+        if (const auto picture = Art("hero_back.png")) {
+            draw_list->AddImage(picture, P(170.f, 124.f), P(202.f, 156.f), {0.f, 0.f}, {1.f, 1.f}, back_hover ? IM_COL32(255, 255, 255, 255) : IM_COL32(226, 222, 212, 255));
+        }
         if (back_hover && !drag.active) {
             Tooltip([is_hero] { ImGui::TextUnformatted(is_hero ? "Back to your own character" : "Close"); });
             if (clicked()) {
@@ -4462,7 +4450,9 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         }
 
         // "Attributes" on its black brush stroke, and the figures on a darker panel under it
-        draw_list->AddRectFilled(P(882.f, 260.f), P(1085.f, 556.f), IM_COL32(9, 10, 12, 168));
+        if (const auto shade = Art("well_ink.png")) {
+            draw_list->AddImage(shade, P(868.f, 240.f), P(1100.f, 576.f), {0.f, 0.f}, {1.f, 1.f}, IM_COL32(70, 72, 78, 215));
+        }
         if (const auto brush = Art("header_brush.png")) {
             draw_list->AddImage(brush, P(876.f, 224.f), P(1096.f, 263.f));
         }
@@ -4483,7 +4473,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         stat(902.f, 280.f, "gw2/inventory/stat_health.png", IM_COL32_WHITE, max_hp ? std::to_string(max_hp) : (stood_in ? std::string("-") : std::format("{:.0f}%", living->hp * 100.f)), "Health");
         stat(994.f, 280.f, "gw2/inventory/stat_energy.png", IM_COL32_WHITE, living->max_energy ? std::to_string(living->max_energy) : (energy_estimate ? std::format("{}*", energy_estimate) : std::string("-")),
              living->max_energy ? "Energy" : "Energy (estimated: the game only tells a character its own, so this is the base 20 plus what the gear gives)");
-        stat(902.f, 308.f, "gw2/inventory/stat_armour.png", IM_COL32_WHITE, std::to_string(armour_total), armour_note);
+        stat(902.f, 308.f, "gw2/inventory/attr_armor.png", IM_COL32_WHITE, std::to_string(armour_total), armour_note);
 
         // the attributes: the profession's mark, the rank (green where something adds to it) and the name
         float row_y = 340.f;
@@ -4526,9 +4516,9 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         }
     }
 
-    // ---- where Guild Wars 2 has its trinkets: the bags carried, then the costume and the pet, then the purse ----
+    // ---- where Guild Wars 2 has its trinkets: the bags you carry, then the costume and the pet ----
     constexpr const char* bag_labels[4] = {"Belt pouch", "Bag 1", "Bag 2", "Equipment pack"};
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < (is_hero ? 0 : 4); i++) {
         const auto item = ItemOfBag(BagByIndex(player_inventory, i + 1));
         worn_slot(886.f + 49.f * static_cast<float>(i), 565.f, 44.f, item, false, bag_labels[i], Spot{}, nullptr, "ghost_bag.png");
     }
@@ -4551,30 +4541,6 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             Tooltip([&pet_name] { ImGui::TextUnformatted(pet_name.c_str()); });
         }
     }
-    {
-        const auto a = P(897.f, 674.f);
-        const auto b = P(1065.f, 718.f);
-        draw_list->AddRectFilled(a, b, IM_COL32(10, 9, 9, 190));
-        draw_list->AddRect(a, b, IM_COL32(0, 0, 0, 220));
-        const auto gold = GW::Items::GetGoldAmountOnCharacter();
-        float x = 1055.f;
-        const auto amount = [&](const uint32_t value, const ImU32 colour, const char* coin) {
-            x -= 18.f;
-            if (const auto picture = Art(coin)) {
-                draw_list->AddImage(picture, P(x, 687.f), P(x + 18.f, 705.f));
-            }
-            const auto words = std::to_string(value);
-            x -= text_width(14.f, words) + 4.f;
-            text(x, 687.f, 14.f, colour, words);
-            x -= 10.f;
-        };
-        amount(gold % 1000, IM_COL32(232, 180, 70, 255), "coin_gold.png");
-        amount(gold / 1000, IM_COL32(215, 224, 240, 255), "coin_platinum.png");
-        if (Over(a, b) && !drag.active) {
-            Tooltip([] { ImGui::TextUnformatted("Money you carry"); });
-        }
-    }
-
     KitPrompt(font, k, min, max, 92.f);
     DestroyPrompt(font, k, min, max, 140.f);
     // an upgrade is waiting for a piece: say so, with a way out
@@ -4642,6 +4608,5 @@ void InventoryWindow::DrawPage()
         const auto bags = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);
         ImGui::TextDisabled("Game's Bags window: %s (state 0x%x)", !bags ? "not found" : bags->visible() ? "open" : "closed", bags ? static_cast<unsigned>(bags->state) : 0u);
     }
-    Note("Version 1: equipment, weapon sets, the bags with double-click to equip or use, and the party's tabs. Dragging items and the right-click menu are not here yet.");
     EndCard();
 }

@@ -20,6 +20,8 @@ public:
         bool visible = true;
         bool drag_band = true; // the window is moved by dragging its title
         float window_size = 1.f; // the inventory window's size: 1 is Guild Wars 2's, at 1440p
+        float hero_x = -1.f;     // where the inventory window stands, as a part of the screen; below 0, by the game's own
+        float hero_y = -1.f;
         bool try_upgrades = true; // double-clicking an upgrade hands the screen to the game's own bags, where it is applied
         float bank_width = 564.f;  // the vault window's size, in units of the game's own window (which is 279 wide)
         float bank_height = 720.f;
