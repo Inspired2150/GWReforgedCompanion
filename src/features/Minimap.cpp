@@ -623,7 +623,6 @@ namespace {
         }
         const ImVec2 max{min.x + size.x, min.y + size.y};
         const auto draw_list = ImGui::GetBackgroundDrawList();
-        draw_list->AddRectFilled(min, max, IM_COL32(12, 11, 10, 185), 3.f * screen);
         for (int i = 0; i < slots; i++) {
             const int side = i / block;
             const int at = i % block;
