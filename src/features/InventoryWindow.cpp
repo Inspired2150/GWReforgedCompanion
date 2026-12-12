@@ -3486,79 +3486,6 @@ namespace {
         return frame;
     }
 
-    // Bringing the game's window after ours. It takes a new position only when it is opened, so it is shut and opened
-    // again. How its numbers turn into pixels (and which way) is learnt from where it lands.
-    struct Follow {
-        bool busy = false;
-        bool shut = false;  // seen gone since it was told to move
-        ImVec2 place{};     // where ours stands meanwhile
-        ImVec2 target{};    // where the middle of the game's figure should come to
-        ImVec2 sent{}, from{};
-        int tries = 0;
-        uint32_t agent = 0; // whose page was up
-        ULONGLONG since = 0, back_at = 0;
-    };
-    Follow follow;
-    ImVec2 game_units_per_pixel{1.f, 1.f};
-
-    void StepGameWindow(const ImVec2& figure)
-    {
-        follow.tries++;
-        follow.shut = false;
-        follow.back_at = 0;
-        follow.since = GetTickCount64();
-        follow.from = figure;
-        follow.sent = {(follow.target.x - figure.x) * game_units_per_pixel.x, (follow.target.y - figure.y) * game_units_per_pixel.y};
-        GW::GameThread::Enqueue([by = follow.sent] {
-            const auto now = GW::UI::GetWindowPosition(GW::UI::WindowID_Inventory);
-            if (!now) {
-                return;
-            }
-            auto moved = *now;
-            moved.p1.x += by.x;
-            moved.p2.x += by.x;
-            moved.p1.y += by.y;
-            moved.p2.y += by.y;
-            Log::Log("inventory window: the game's window from %.1f,%.1f by %.1f,%.1f, shut and opened", now->p1.x, now->p1.y, by.x, by.y);
-            GW::UI::SetWindowPosition(GW::UI::WindowID_Inventory, &moved);
-            GW::UI::Keypress(GW::UI::ControlAction_ToggleInventoryWindow);
-            Later(200, [] { GW::UI::Keypress(GW::UI::ControlAction_ToggleInventoryWindow); });
-        });
-    }
-
-    // Once a frame while it is on its way, with the game's figure in sight again
-    void FollowOn(const ImVec2& figure)
-    {
-        const auto now = GetTickCount64();
-        if (now - follow.since > 2500) {
-            follow.busy = false;
-            return;
-        }
-        if (!follow.shut) {
-            return;
-        }
-        if (!follow.back_at) {
-            follow.back_at = now;
-        }
-        if (now - follow.back_at < 120) {
-            return; // let the window settle
-        }
-        const auto learnt = [](const float asked, const float got, const float so_far) {
-            if (std::abs(asked) < 4.f || std::abs(got) < 2.f) {
-                return so_far;
-            }
-            const float ratio = asked / got;
-            return std::abs(ratio) > 0.2f && std::abs(ratio) < 5.f ? ratio : so_far;
-        };
-        game_units_per_pixel = {learnt(follow.sent.x, figure.x - follow.from.x, game_units_per_pixel.x), learnt(follow.sent.y, figure.y - follow.from.y, game_units_per_pixel.y)};
-        Log::Log("inventory window: its figure went %.0f,%.0f, %.0f,%.0f short", figure.x - follow.from.x, figure.y - follow.from.y, follow.target.x - figure.x, follow.target.y - figure.y);
-        if ((std::abs(follow.target.x - figure.x) > 3.f || std::abs(follow.target.y - figure.y) > 3.f) && follow.tries < 3) {
-            StepGameWindow(figure);
-            return;
-        }
-        follow.busy = false;
-    }
-
     // Takes a rectangle out of a set of rectangles
     void CutFrom(std::vector<ImVec4>& pieces, const ImVec4& hole)
     {
@@ -3642,7 +3569,7 @@ void InventoryWindow::Update(float)
         const auto position = GW::UI::GetWindowPosition(GW::UI::WindowID_Inventory);
         if (!checked && position) {
             checked = true;
-            if (position->p1.x > 3000.f && position->p1.y > 1300.f) {
+            if (position->p1.x > 3000.f || position->p1.y > 1300.f) {
                 auto restored = *position;
                 restored.p1 = restored.p2 = {1541.2f, 560.7f};
                 Log::Log("inventory window: the game's window was saved at %.0f,%.0f: put back", position->p1.x, position->p1.y);
@@ -3833,7 +3760,6 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     const auto model = model_cached;
     if (!window || !model) {
         suspended_until.store(0); // the game's window is shut: the next time it opens, ours is back
-        follow.shut = follow.busy;
         return;
     }
     window_open.store(true);
@@ -3860,22 +3786,10 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     const ImVec2 game_centre{(model_min.x + model_max.x) / 2.f, (model_min.y + model_max.y) / 2.f};
     const float width = 1017.f * k;
     const float height = 767.f * k;
-    // It stands with the middle of its figure on the middle of the game's. While it is dragged, and until the game's
-    // window has come after it, it stands where it was put.
-    static bool moving = false;
-    static ImVec2 grab{};
-    const auto on_screen = [&](const ImVec2& at) { return ImVec2{std::round(std::max(0.f, std::min(at.x, display.x - width))), std::round(std::max(0.f, std::min(at.y, display.y - height)))}; };
-    if (follow.busy) {
-        FollowOn(game_centre);
-    }
-    ImVec2 origin = on_screen({game_centre.x - to_figure.x, game_centre.y - to_figure.y});
-    if (moving) {
-        const auto at = ImGui::GetMousePos();
-        origin = on_screen({at.x - grab.x, at.y - grab.y});
-    }
-    else if (follow.busy) {
-        origin = follow.place;
-    }
+    // It stands by the game's window: that window's title bar inside ours, the middle of its figure under the middle of
+    // ours. So dragging that strip of our title bar is dragging the game's window, which the game does itself, and ours
+    // goes with it. (The game takes no position from outside while the window is open.)
+    const ImVec2 origin{std::round(game_centre.x - to_figure.x), std::round(game_min.y - 34.f * k)};
 
     View view;
     view.origin = origin;
@@ -3890,13 +3804,15 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     window_rect[2].store(static_cast<int>(max.x));
     window_rect[3].store(static_cast<int>(max.y));
 
-    // the mouse is ours everywhere on the window, but for the part of the game's figure frame between its two columns of
-    // slots, where dragging turns the figure
+    // the mouse is ours everywhere on the window, but for two places left to the game: its title bar, to drag by, and
+    // the part of its figure frame between its two columns of slots, where dragging turns the figure
     const auto mouse = ImGui::GetMousePos();
     const auto within = [&mouse](const ImVec2& a, const ImVec2& b) { return mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y; };
-    const bool turning = !moving && !follow.busy && within({model_min.x + HOLE_LEFT * game_u, model_min.y + HOLE_TOP * game_u}, {model_min.x + HOLE_RIGHT * game_u, model_min.y + HOLE_BOTTOM * game_u}) &&
-                         within(P(562.f, 142.f), P(872.f, 780.f));
-    if (within(min, max) && !turning) {
+    const ImVec2 grip_min{game_min.x, game_min.y};
+    const ImVec2 grip_max{game_max.x - 62.f * game_u, game_min.y + 30.f * game_u}; // short of the game's pin and close
+    const bool gripping = options.drag_band && within(grip_min, grip_max) && !drag.active;
+    const bool turning = within({model_min.x + HOLE_LEFT * game_u, model_min.y + HOLE_TOP * game_u}, {model_min.x + HOLE_RIGHT * game_u, model_min.y + HOLE_BOTTOM * game_u});
+    if (within(min, max) && !turning && !gripping) {
         ImGui::SetNextFrameWantCaptureMouse(true);
     }
 
@@ -3973,29 +3889,18 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         }
     }
 
-    // dragged by its title
-    {
-        const bool over_title = within(P(LEFT, TOP), P(right_x - 40.f, 100.f));
-        if (options.drag_band && (over_title || moving) && !drag.active) {
+    // the strip to drag by, marked with a grip of small dots
+    if (options.drag_band) {
+        if (gripping) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         }
-        if (options.drag_band && over_title && !drag.active && !follow.busy && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            moving = true;
-            grab = {mouse.x - origin.x, mouse.y - origin.y};
-        }
-        if (moving) {
-            ImGui::SetNextFrameWantCaptureMouse(true);
-            if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                moving = false;
-                const ImVec2 target{origin.x + to_figure.x, origin.y + to_figure.y};
-                if (std::abs(target.x - game_centre.x) > 3.f || std::abs(target.y - game_centre.y) > 3.f) {
-                    follow = {};
-                    follow.busy = true;
-                    follow.place = origin;
-                    follow.target = target;
-                    follow.agent = inventory_agent.load();
-                    StepGameWindow(game_centre);
-                }
+        const ImU32 dot = gripping ? IM_COL32(236, 208, 140, 200) : IM_COL32(236, 232, 222, 70);
+        const auto middle = std::round((grip_min.x + grip_max.x) / 2.f);
+        const auto line = std::round((grip_min.y + grip_max.y) / 2.f);
+        for (int row = 0; row < 2; row++) {
+            for (int column = 0; column < 12; column++) {
+                const ImVec2 at{middle + std::round((static_cast<float>(column) - 6.f) * 6.f * k), line + std::round((static_cast<float>(row) * 6.f - 4.f) * k)};
+                draw_list->AddRectFilled(at, {at.x + 2.f, at.y + 2.f}, dot);
             }
         }
     }
@@ -4082,13 +3987,6 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 continue;
             }
             const auto& member = members[i];
-            // reopened after a move, the game's window is on your own page: back to whose was up
-            if (!follow.busy && follow.agent == member.agent_id) {
-                follow.agent = 0;
-                if (!chosen) {
-                    ClickGameTab(i, game_u, member.agent_id);
-                }
-            }
             if (const auto portrait = PortraitOf(member); portrait && *portrait) {
                 // the face: the middle of the picture's upper part
                 draw_list->AddImage(*portrait, P(x + 2.f, 107.f), P(x + 63.f, 136.f), {0.18f, 0.16f}, {0.82f, 0.43f}, chosen ? IM_COL32_WHITE : IM_COL32(168, 168, 168, 255));
@@ -4738,7 +4636,7 @@ void InventoryWindow::DrawPage()
     Toggle("Replace the game's inventory window", &options.visible, "Draws a window of its own over the game's, in the manner of Guild Wars 2's Hero window. The game's window stays open underneath, which is where the character is drawn.");
     Toggle("Replace the game's Bags window (B) with one window", &options.bags_window, "One window of all the bags, in the manner of Guild Wars 2's Inventory, with a search, a sort, and the bags down its left side: click one to show only that bag. Move it by its header. The game's own key (B) shows and hides it.");
     Toggle("Replace the game's Vault Box with one window", &options.bank_window, "All the panes of the vault in one scrolling window, with a search box for names and stats. Double-click an item to send it to the bags; drag items between the vault and the bags. The game's Vault Box stays open underneath.");
-    Toggle("Drag it by its title", &options.drag_band, "Dragging the title moves the window, and the game's own window under it.");
+    Toggle("Drag it by its title bar", &options.drag_band, "The dotted strip in the title bar moves the window: it is the game's own title bar, lying under ours.");
     SliderFloat("Window size", &options.window_size, 0.7f, 1.6f, "%.2f", "1 is the size of the Guild Wars 2 window it copies, on a 1440p screen.");
     Toggle("Double-click an upgrade: choose the piece in this window", &options.try_upgrades, "Double-click a rune, insignia or inscription in the bags, then click the armour piece or weapon to give it to. The game then asks you to confirm in its own window, as it does when you do this in the game's bags.");
     Toggle("Keep the game's Bags window closed", &options.hide_bags, "The game opens its bags in a window of their own (B), which would show around this one. Closing it while this window is up leaves the bags in the grid here; it comes back afterwards if it was open.");
