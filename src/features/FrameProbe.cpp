@@ -8,6 +8,7 @@
 #include <GWCA/GameEntities/Item.h>
 
 #include "../core/Log.h"
+#include "../core/RenderProbe.h"
 #include "FrameProbe.h"
 
 #include <map>
@@ -443,6 +444,19 @@ namespace {
             GW::UI::SendUIMessage(GW::UI::UIMessage::kSendUseItem, reinterpret_cast<void*>(static_cast<uintptr_t>(id)));
             pending_due = GetTickCount64() + 250;
         }
+        else if (what == L"render") {
+            // how the figure in the inventory window is drawn: one frame's drawing calls, with where the figure is
+            const auto window = FindVisible(INVENTORY_HASH, nullptr);
+            const auto model = window ? FindVisible(MODEL_HASH, window) : nullptr;
+            if (!model) {
+                Log::Log("probe: open the inventory first (I), then /probe render");
+            }
+            else {
+                const auto min = model->position.GetTopLeftOnScreen(model);
+                const auto max = model->position.GetBottomRightOnScreen(model);
+                RenderProbe::Arm(std::format("figure frame {} at {:.0f},{:.0f} - {:.0f},{:.0f}", model->frame_id, min.x, min.y, max.x, max.y));
+            }
+        }
         else if (what == L"hover") {
             hover_due = GetTickCount64() + 5000;
             Log::Log("probe: in five seconds the frames under the mouse are written: put it on the window's title");
@@ -479,8 +493,9 @@ void FrameProbe::Init()
     GW::Chat::CreateCommand(&command_entry, L"probe", OnProbeCommand);
 }
 
-void FrameProbe::Draw(IDirect3DDevice9*)
+void FrameProbe::Draw(IDirect3DDevice9* device)
 {
+    RenderProbe::Step(device);
     if (hover_due && GetTickCount64() >= hover_due) {
         hover_due = 0;
         const auto mouse = ImGui::GetMousePos();
@@ -526,6 +541,7 @@ void FrameProbe::Draw(IDirect3DDevice9*)
 
 void FrameProbe::Shutdown()
 {
+    RenderProbe::Shutdown();
     watching = false;
     if (watch_registered) {
         GW::UI::RemoveUIMessageCallback(&watch_entry);
