@@ -476,11 +476,12 @@ namespace {
             }
         };
         const bool gear = IsWeaponOrOffhand(item) || IsArmourPiece(item);
-        const char* rarity = quality == IM_COL32(255, 204, 92, 255)    ? "Gold"
-                             : quality == IM_COL32(190, 120, 255, 255) ? "Purple"
-                             : quality == IM_COL32(153, 191, 255, 255) ? "Blue"
-                             : quality == IM_COL32(96, 235, 96, 255)   ? "Green"
-                             : gear                                    ? "White"
+        // the rarity by its name, as the wiki has it; an upgrade, a material and the like only say it when they are more than common
+        const char* rarity = quality == IM_COL32(255, 204, 92, 255)    ? "Rare"
+                             : quality == IM_COL32(190, 120, 255, 255) ? "Uncommon"
+                             : quality == IM_COL32(153, 191, 255, 255) ? "Magical"
+                             : quality == IM_COL32(96, 235, 96, 255)   ? "Unique"
+                             : gear                                    ? "Common"
                                                                        : nullptr;
         if (rarity) {
             say(rarity, quality);
@@ -2999,6 +3000,73 @@ namespace {
         }
     }
 
+    // ---- diagnostic: the text and modifiers of the gear there is, once per load ----
+    // To show runes and insignias as Guild Wars 2 shows runes and sigils, the lines of an item's text that belong to each
+    // upgrade have to be told apart; this writes what the game gives to the log. Remove once that is done.
+    void LogGearOnce()
+    {
+        struct Sample {
+            std::unique_ptr<EncString> name;
+            std::unique_ptr<EncString> info;
+            std::string facts;
+        };
+        static std::vector<Sample> samples;
+        static ULONGLONG due = 0;
+        static bool done = false;
+        if (done || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
+            return;
+        }
+        const auto now = GetTickCount64();
+        if (!due) {
+            due = now + 8000;
+        }
+        if (now < due) {
+            return;
+        }
+        if (samples.empty()) {
+            const auto items = GW::Items::GetItemArray();
+            if (!items) {
+                return;
+            }
+            std::set<std::wstring> seen;
+            for (const auto item : *items) {
+                if (!item || !item->bag || !item->mod_struct || !item->info_string || samples.size() >= 90) {
+                    continue;
+                }
+                if (!IsArmourPiece(item) && !IsWeaponOrOffhand(item) && item->type != GW::Constants::ItemType::Rune_Mod) {
+                    continue;
+                }
+                if (!seen.insert(item->info_string).second) {
+                    continue;
+                }
+                std::string mods;
+                for (uint32_t i = 0; i < item->mod_struct_size && i < 24; i++) {
+                    char one[12];
+                    snprintf(one, sizeof(one), " %08X", item->mod_struct[i].mod);
+                    mods += one;
+                }
+                char facts[512];
+                snprintf(facts, sizeof(facts), "type %u model %u file %u interaction %08X bag %u |%s", static_cast<unsigned>(item->type), item->model_id, item->model_file_id, item->interaction,
+                         static_cast<unsigned>(item->bag->bag_type), mods.c_str());
+                Sample sample{std::make_unique<EncString>(item->complete_name_enc, false), std::make_unique<EncString>(item->info_string, false), facts};
+                sample.name->string();
+                sample.info->string();
+                samples.push_back(std::move(sample));
+            }
+            due = now + 6000; // for the text to be decoded
+            if (samples.empty()) {
+                done = true;
+            }
+            return;
+        }
+        for (const auto& sample : samples) {
+            Log::Log("gear: %s | name %s | info %s", sample.facts.c_str(), sample.name->string().c_str(), sample.info->string().c_str());
+        }
+        Log::Log("gear: %zu pieces written", samples.size());
+        samples.clear();
+        done = true;
+    }
+
 } // namespace
 
 void InventoryWindow::Init()
@@ -3013,6 +3081,7 @@ void InventoryWindow::Init()
 void InventoryWindow::Update(float)
 {
     StepSort();
+    LogGearOnce();
     {
         // what the game keeps of the item on the cursor, written to the log whenever it changes: for working out how it takes a dye
         static uint32_t last[4] = {};
