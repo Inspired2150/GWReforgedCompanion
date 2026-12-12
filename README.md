@@ -9,8 +9,10 @@ It started from a copy of GWToolbox++'s code but is a separate project now (cred
 
 ## Download
 
-1. Get `GWCompanion-<version>.zip` from the [latest release](https://github.com/Inspired2150/GWReforgedCompanion/releases/latest).
-2. Extract the whole zip into a folder of its own.
+### [⬇ Download GW Companion](https://github.com/Inspired2150/GWReforgedCompanion/releases/latest/download/GWCompanion.zip)
+
+1. Click the link above to download `GWCompanion.zip`.
+2. Right-click it and choose **Extract All**.
 3. Start Guild Wars, double-click `GWCompanionLauncher.exe` and press **Load**.
 
 Nothing else needs installing. The program is not code-signed, so Windows may say it "protected your PC" the first time:

@@ -1,4 +1,4 @@
-# Packs a built GW Companion into dist/GWCompanion-<version>.zip, the download for a release: extract and run.
+# Packs a built GW Companion into dist/GWCompanion.zip, the download for a release: extract and run.
 # Build first (see README), then:  powershell -ExecutionPolicy Bypass -File tools/package.ps1
 param([string]$Config = "RelWithDebInfo")
 
@@ -9,7 +9,7 @@ $version = [regex]::Match((Get-Content (Join-Path $root "CMakeLists.txt") -Raw),
 $dist = Join-Path $root "dist"
 $stage = Join-Path $dist "stage"
 $folder = Join-Path $stage "GWCompanion"
-$zip = Join-Path $dist "GWCompanion-$version.zip"
+$zip = Join-Path $dist "GWCompanion.zip"   # the same name every release, so one link always fetches the newest
 
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force (Join-Path $folder "assets") | Out-Null
