@@ -249,6 +249,7 @@ namespace {
             }
             GameData::Init();
             QuestGuard::Init();
+            Pvp::Init();
             WindowKeeper::Init();
             MapFiles::Init();
             GameTooltip::Start();
@@ -291,6 +292,7 @@ namespace {
         GameDat::Shutdown();
         GameData::Shutdown();
         QuestGuard::Shutdown();
+        Pvp::Shutdown();
         MapFiles::Shutdown();
         Textures::Shutdown();
         state = State::Terminated;
