@@ -1,14 +1,19 @@
 #include "Common.h"
 
 #include <GWCA/Constants/Skills.h>
+#include <GWCA/Context/WorldContext.h>
+#include <GWCA/GameEntities/Agent.h>
+#include <GWCA/GameEntities/Attribute.h>
 #include <GWCA/GameEntities/Skill.h>
+#include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/SkillbarMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 
-#include "../ui/GwUi.h"
 #include "EncString.h"
+#include "Fonts.h"
 #include "GameData.h"
 #include "SkillTooltip.h"
+#include "Textures.h"
 
 namespace {
     // stand-ins the game prints where a number depends on a rank we do not know; swapped for ranges afterwards
@@ -100,6 +105,232 @@ namespace {
         }
         return text;
     }
+    std::map<uint32_t, std::unique_ptr<EncString>> attribute_names;
+
+    struct Rank {
+        std::string attribute; // empty for a skill that no attribute governs
+        int level = -1;        // yours, with runes and the like
+    };
+
+    Rank OwnRank(const GW::Skill& skill)
+    {
+        Rank rank;
+        const auto id = static_cast<GW::Constants::Attribute>(static_cast<uint8_t>(skill.attribute));
+        const auto info = GW::SkillbarMgr::GetAttributeConstantData(id);
+        const auto world = GW::GetWorldContext();
+        const auto player = GW::Agents::GetControlledCharacter();
+        if (!info || !info->name_id || !world || !player) {
+            return rank;
+        }
+        auto& name = attribute_names[info->name_id];
+        if (!name) {
+            name = std::make_unique<EncString>(static_cast<uint32_t>(info->name_id));
+        }
+        rank.attribute = name->string();
+        for (const auto& entry : world->attributes) {
+            if (entry.agent_id != player->agent_id) {
+                continue;
+            }
+            for (const auto& attribute : entry.attribute) {
+                if (attribute.id == id) {
+                    // a level beyond what any bonus can reach is not to be believed
+                    rank.level = static_cast<int>(attribute.level > 24 ? attribute.level_base : attribute.level);
+                    break;
+                }
+            }
+        }
+        return rank;
+    }
+
+    // Seconds to cast as the game writes them: quarters as fractions
+    std::string Seconds(const float seconds)
+    {
+        const auto quarters = static_cast<int>(std::lround(seconds * 4.f));
+        constexpr const char* fraction[] = {"", "\xC2\xBC", "\xC2\xBD", "\xC2\xBE"};
+        const auto whole = quarters / 4;
+        return (whole ? std::to_string(whole) : std::string()) + fraction[quarters % 4];
+    }
+
+    // One thing a skill costs: a number and either Guild Wars 2's icon for it or, where it has none, a word
+    struct Cost {
+        std::string text;
+        const char* icon = nullptr;
+        ImU32 color = IM_COL32(222, 222, 222, 255);
+    };
+
+    std::vector<Cost> Costs(const GW::Skill& skill)
+    {
+        constexpr auto red = IM_COL32(226, 108, 92, 255);
+        constexpr auto blue = IM_COL32(150, 190, 240, 255);
+        std::vector<Cost> costs;
+        if (skill.health_cost) {
+            costs.push_back({std::format("{}% health", skill.health_cost), nullptr, red});
+        }
+        if (skill.special & 0x1 && skill.overcast) {
+            costs.push_back({std::format("{} overcast", skill.overcast), nullptr, blue});
+        }
+        if (skill.duration0 == 0x20000) {
+            costs.push_back({"\xE2\x88\x92" "1 upkeep", nullptr, blue});
+        }
+        if (skill.adrenaline) {
+            costs.push_back({std::format("{} adrenaline", skill.adrenaline / 25), nullptr, red});
+        }
+        if (skill.GetEnergyCost()) {
+            costs.push_back({std::to_string(skill.GetEnergyCost()), "energy"});
+        }
+        if (skill.activation > 0.f) {
+            costs.push_back({Seconds(skill.activation), "cast"});
+        }
+        if (skill.recharge) {
+            costs.push_back({std::to_string(skill.recharge), "recharge"});
+        }
+        return costs;
+    }
+
+    // Guild Wars opens a description with what kind of skill it is ("Elite Hex Spell."), which belongs in the note.
+    // Takes that sentence off and returns it, or nothing if the description does not start that way.
+    std::string TakeKind(std::string& description)
+    {
+        constexpr const char* kinds[] = {"Spell", "Skill", "Attack", "Signet", "Stance", "Shout", "Glyph", "Trap", "Ritual", "Preparation", "Form", "Chant", "Echo", "Refrain", "Condition"};
+        const auto end = description.find(". ");
+        if (end == std::string::npos || end > 40) {
+            return {};
+        }
+        const auto first = description.substr(0, end);
+        if (std::ranges::none_of(kinds, [&first](const char* kind) { return first.ends_with(kind); })) {
+            return {};
+        }
+        description.erase(0, end + 2);
+        return first + ".";
+    }
+
+    struct Paragraph {
+        std::string text;
+        ImFont* font;
+        float size;
+        ImU32 color;
+        float gap; // above it
+    };
+
+    void Text(ImDrawList* draw_list, ImFont* font, const float size, const ImVec2& at, const ImU32 color, const std::string& text, const float wrap = 0.f)
+    {
+        const auto edge = std::max(1.f, std::floor(size / 15.f));
+        draw_list->AddText(font, size, {at.x + edge, at.y + edge}, IM_COL32(0, 0, 0, 215), text.c_str(), nullptr, wrap);
+        draw_list->AddText(font, size, at, color, text.c_str(), nullptr, wrap);
+    }
+
+    // Measured from Guild Wars 2 on a screen 1440 high
+    void Draw(const GW::Constants::SkillID skill_id, const GW::Skill& skill, const int rank, const std::string& attribute, const float remaining, const char* extra, const std::vector<Cost>& costs, const ImVec2* above)
+    {
+        const auto display = ImGui::GetIO().DisplaySize;
+        const auto k = display.y / 1440.f;
+        const auto regular = Fonts::Quest();
+        const auto italic = Fonts::QuestItalic();
+        const auto title_size = 17.f * k;
+        const auto body_size = 16.f * k;
+        const auto cost_size = 15.f * k;
+        const auto icon_size = 15.f * k;
+        const auto pad = std::floor(8.f * k);
+        const auto widest = 310.f * k; // where the description wraps
+
+        auto name = GameData::SkillName(skill_id)->string();
+        if (name.empty()) {
+            name = "...";
+        }
+        const auto extent = [](ImFont* font, const float size, const std::string& text, const float wrap = 0.f) { return font->CalcTextSizeA(size, FLT_MAX, wrap, text.c_str()); };
+
+        float costs_width = 0.f;
+        for (const auto& cost : costs) {
+            costs_width += extent(regular, cost_size, cost.text).x + (cost.icon ? icon_size + 2.f * k : 0.f) + 9.f * k;
+        }
+
+        std::vector<Paragraph> paragraphs;
+        auto description = Description(skill_id, skill, rank);
+        auto note = TakeKind(description);
+        if (note.empty()) {
+            note = std::string(skill.IsElite() ? "Elite " : "") + KindName(skill.type) + ".";
+        }
+        if (!description.empty()) {
+            paragraphs.push_back({description, regular, body_size, IM_COL32(255, 255, 255, 255), 5.f * k});
+        }
+        if (!attribute.empty()) {
+            note += " " + attribute + (rank >= 0 ? " " + std::to_string(rank) : std::string()) + ".";
+        }
+        paragraphs.push_back({note, italic, body_size, IM_COL32(187, 187, 187, 255), 11.f * k});
+        if (remaining > 0.f && remaining < 100000.f) {
+            paragraphs.push_back({std::format("{:.0f} seconds left", std::ceil(remaining)), regular, body_size, IM_COL32(158, 220, 140, 255), 8.f * k});
+        }
+        if (extra) {
+            paragraphs.push_back({extra, italic, body_size, IM_COL32(170, 170, 170, 255), 4.f * k});
+        }
+
+        // as narrow as what it says allows
+        auto width = extent(regular, title_size, name).x + (costs_width > 0.f ? costs_width + 14.f * k : 0.f);
+        for (const auto& paragraph : paragraphs) {
+            width = std::max(width, std::min(widest, extent(paragraph.font, paragraph.size, paragraph.text, widest).x));
+        }
+        width = std::ceil(std::max(width, 220.f * k));
+        auto height = title_size;
+        for (const auto& paragraph : paragraphs) {
+            height += paragraph.gap + extent(paragraph.font, paragraph.size, paragraph.text, width).y;
+        }
+        const ImVec2 size{width + pad * 2.f, std::ceil(height) + pad * 2.f};
+
+        if (above) {
+            ImGui::SetNextWindowPos({std::clamp(above->x, 0.f, std::max(0.f, display.x - size.x)), std::max(0.f, above->y - size.y)});
+        }
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
+        if (ImGui::BeginTooltip()) {
+            const auto draw_list = ImGui::GetWindowDrawList();
+            const auto min = ImGui::GetCursorScreenPos();
+            const ImVec2 max{min.x + size.x, min.y + size.y};
+            ImGui::Dummy(size);
+
+            const auto background = Textures::FromAsset("gw2/tooltip/background.png");
+            if (background && *background) {
+                // drawn at its own size, not stretched, and as see-through as it is: the patch of window art that Guild
+                // Wars 2's tooltips show
+                const ImVec2 uv{std::min(1.f, size.x / (512.f * k)), std::min(1.f, size.y / (512.f * k))};
+                draw_list->AddImage(*background, min, max, {0.f, 0.f}, uv);
+            }
+            else {
+                draw_list->AddRectFilled(min, max, IM_COL32(26, 24, 21, 250));
+            }
+            const auto edge = std::max(1.f, std::floor(2.f * k));
+            draw_list->AddRect({min.x + edge / 2.f, min.y + edge / 2.f}, {max.x - edge / 2.f, max.y - edge / 2.f}, IM_COL32(4, 4, 4, 235), 0.f, 0, edge);
+
+            const ImVec2 origin{min.x + pad, min.y + pad};
+            Text(draw_list, regular, title_size, origin, IM_COL32(255, 204, 119, 255), name);
+            auto x = origin.x + width;
+            for (auto cost = costs.rbegin(); cost != costs.rend(); ++cost) {
+                if (cost->icon) {
+                    x -= icon_size;
+                    const auto icon = Textures::FromAsset(std::format("gw2/tooltip/{}.png", cost->icon));
+                    if (icon && *icon) {
+                        draw_list->AddImage(*icon, {x, origin.y}, {x + icon_size, origin.y + icon_size});
+                    }
+                    x -= 2.f * k;
+                }
+                x -= extent(regular, cost_size, cost->text).x;
+                Text(draw_list, regular, cost_size, {x, origin.y}, cost->color, cost->text);
+                x -= 9.f * k;
+            }
+            auto y = origin.y + title_size;
+            for (const auto& paragraph : paragraphs) {
+                y += paragraph.gap;
+                Text(draw_list, paragraph.font, paragraph.size, {origin.x, y}, paragraph.color, paragraph.text, width);
+                y += extent(paragraph.font, paragraph.size, paragraph.text, width).y;
+            }
+            ImGui::EndTooltip();
+        }
+        ImGui::PopStyleVar(4);
+        ImGui::PopStyleColor(2);
+    }
 } // namespace
 
 void SkillTooltip::Show(const GW::Constants::SkillID skill_id, const int rank, const float remaining, const char* extra)
@@ -108,53 +339,21 @@ void SkillTooltip::Show(const GW::Constants::SkillID skill_id, const int rank, c
     if (!skill) {
         return;
     }
-    const auto name = GameData::SkillName(skill_id)->string();
-    const auto description = Description(skill_id, *skill, std::min(rank, 21));
-    const auto scale = GwUi::Scale();
+    Draw(skill_id, *skill, std::min(rank, 21), OwnRank(*skill).attribute, remaining, extra, {}, nullptr);
+}
 
-    GwUi::PushTheme();
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(14, 12, 10, 244));
-    ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(150, 128, 88, 200));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {10.f * scale, 9.f * scale});
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 0.f);
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.f);
-    if (ImGui::BeginTooltip()) {
-        const auto width = 300.f * scale;
-        const auto icon_size = 36.f * scale;
-        const auto icon = GameData::SkillIcon(skill_id);
-        const auto top = ImGui::GetCursorPos();
-        if (icon && *icon) {
-            ImGui::Image(*icon, {icon_size, icon_size});
-        }
-        else {
-            ImGui::Dummy({icon_size, icon_size});
-        }
-        ImGui::SetCursorPos({top.x + icon_size + 9.f * scale, top.y});
-        ImGui::TextColored(ImVec4(0.98f, 0.82f, 0.46f, 1.f), "%s", name.empty() ? "..." : name.c_str());
-        ImGui::SetCursorPos({top.x + icon_size + 9.f * scale, top.y + ImGui::GetTextLineHeight() + 1.f});
-        ImGui::TextDisabled("%s%s", skill->IsElite() ? "Elite " : "", KindName(skill->type));
-        ImGui::SetCursorPos({top.x, top.y + std::max(icon_size, ImGui::GetTextLineHeight() * 2.f) + 7.f * scale});
-        if (!description.empty()) {
-            ImGui::PushTextWrapPos(top.x + width);
-            ImGui::TextUnformatted(description.c_str());
-            ImGui::PopTextWrapPos();
-        }
-        ImGui::Dummy({width, 1.f});
-        if (remaining > 0.f && remaining < 100000.f) {
-            ImGui::TextColored(ImVec4(0.62f, 0.86f, 0.55f, 1.f), "%.0f seconds left", std::ceil(remaining));
-        }
-        if (extra) {
-            ImGui::TextDisabled("%s", extra);
-        }
-        ImGui::EndTooltip();
+void SkillTooltip::ShowOnBar(const GW::Constants::SkillID skill_id, const ImVec2& above)
+{
+    const auto skill = GW::SkillbarMgr::GetSkillConstantData(skill_id);
+    if (!skill) {
+        return;
     }
-    ImGui::PopStyleVar(4);
-    ImGui::PopStyleColor(2);
-    GwUi::PopTheme();
+    const auto rank = OwnRank(*skill);
+    Draw(skill_id, *skill, std::min(rank.level, 21), rank.attribute, 0.f, nullptr, Costs(*skill), &above);
 }
 
 void SkillTooltip::Shutdown()
 {
     descriptions.clear();
+    attribute_names.clear();
 }

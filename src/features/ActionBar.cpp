@@ -87,20 +87,6 @@ namespace {
         return hovered;
     }
 
-    void PushTooltipStyle()
-    {
-        ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(0, 0, 0, 224));
-        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(157, 157, 157, 255));
-        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 0.f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
-    }
-
-    void PopTooltipStyle()
-    {
-        ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor(2);
-    }
-
     // ---- the health globe ----
 
     void DrawGlobe(ImDrawList* draw_list, const ImVec2& centre, const float radius, const GW::AgentLiving* player, const float scale)
@@ -257,28 +243,6 @@ namespace {
 
     // ---- skills ----
 
-    void SkillTooltip(const GW::Constants::SkillID skill_id, const GW::Skill* data)
-    {
-        PushTooltipStyle();
-        ImGui::BeginTooltip();
-        const auto& name = GameData::SkillName(skill_id)->string();
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(data->IsElite() ? IM_COL32(255, 214, 74, 255) : IM_COL32(236, 232, 222, 255)), "%s", name.empty() ? "Skill" : name.c_str());
-        if (data->GetEnergyCost()) {
-            ImGui::Text("Energy %u", data->GetEnergyCost());
-        }
-        if (data->adrenaline) {
-            ImGui::Text("Adrenaline %u", data->adrenaline / 25);
-        }
-        if (data->activation > 0.f) {
-            ImGui::Text("Cast %.2g s", data->activation);
-        }
-        if (data->recharge) {
-            ImGui::Text("Recharge %u s", data->recharge);
-        }
-        ImGui::EndTooltip();
-        PopTooltipStyle();
-    }
-
     void DrawSlot(ImDrawList* draw_list, const ImVec2& min, const float size, const int slot, const GW::SkillbarSkill& skill, const GW::AgentLiving* player, const float scale)
     {
         const ImVec2 max{min.x + size, min.y + size};
@@ -334,7 +298,7 @@ namespace {
 
         if (data && Hovering(min, max)) {
             draw_list->AddRectFilled(min, max, IM_COL32(255, 255, 255, 34));
-            SkillTooltip(skill.skill_id, data);
+            SkillTooltip::ShowOnBar(skill.skill_id, {min.x, min.y - 8.f * scale});
             if (options.clickable && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                 GW::GameThread::Enqueue([slot] {
                     const auto target = GW::Agents::GetTarget();
