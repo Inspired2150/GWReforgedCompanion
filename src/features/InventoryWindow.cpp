@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../core/FigureCapture.h"
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Context/WorldContext.h>
@@ -1076,9 +1077,11 @@ namespace {
             const auto bleed = std::round(8.f * u);
             ImageAroundHole(draw_list, *paint, {min.x - bleed, min.y - bleed}, {max.x + bleed, max.y + bleed}, hole_min, hole_max, IM_COL32(255, 255, 255, 250));
         }
-        // the figure sits in a socket
-        draw_list->AddRect(hole_min, hole_max, IM_COL32(6, 7, 8, 255), 0.f, 0, std::max(1.f, std::floor(2.f * u)));
-        draw_list->AddRect({hole_min.x - 1.f, hole_min.y - 1.f}, {hole_max.x + 1.f, hole_max.y + 1.f}, IM_COL32(190, 180, 160, 50));
+        // while the game's own figure shows through, it sits in a socket
+        if (hole_max.x > hole_min.x && hole_max.y > hole_min.y) {
+            draw_list->AddRect(hole_min, hole_max, IM_COL32(6, 7, 8, 255), 0.f, 0, std::max(1.f, std::floor(2.f * u)));
+            draw_list->AddRect({hole_min.x - 1.f, hole_min.y - 1.f}, {hole_max.x + 1.f, hole_max.y + 1.f}, IM_COL32(190, 180, 160, 50));
+        }
     }
 
     // A heading with a fine pale line under it, as in the Hero window's lists
@@ -3625,6 +3628,7 @@ void InventoryWindow::Shutdown()
 {
     GW::UI::RemoveFrameUIMessageCallback(&vault_click_entry);
     window_open.store(false);
+    FigureCapture::Shutdown();
 }
 
 void InventoryWindow::Draw(IDirect3DDevice9* device)
@@ -3650,7 +3654,7 @@ void InventoryWindow::Draw(IDirect3DDevice9* device)
     }
 }
 
-void InventoryWindow::DrawInventory(IDirect3DDevice9*)
+void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
 {
     visible = options.visible;
     window_open.store(false);
@@ -3731,7 +3735,14 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9*)
         ImGui::SetNextFrameWantCaptureMouse(true);
     }
 
-    DrawPanelBackdrop(draw_list, min, max, hole_min, hole_max, u);
+    // The figure the game draws in that frame is taken into a picture of ours and shown here, whole, behind the slots.
+    // Until it has come through, a hole shows the game's own instead. (The mouse stays the game's there, to turn it.)
+    const auto figure = FigureCapture::Take(device);
+    FigureCapture::Want({model_min.x, model_min.y}, {model_max.x, model_max.y});
+    DrawPanelBackdrop(draw_list, min, max, hole_min, figure ? hole_min : hole_max, u);
+    if (figure) {
+        draw_list->AddImage(figure, {std::round(model_min.x), std::round(model_min.y)}, {std::round(model_max.x), std::round(model_max.y)});
+    }
 
     // The game only moves its window when its own title bar is dragged, and that is a strip in the middle of ours. So the
     // whole top of this window can be dragged too: the game's window is moved to follow the mouse.

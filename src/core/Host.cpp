@@ -18,6 +18,7 @@
 
 #include "Feature.h"
 #include "GameDat.h"
+#include "FigureCapture.h"
 #include "GameTooltip.h"
 #include "MapFiles.h"
 #include "GameData.h"
@@ -204,7 +205,10 @@ namespace {
         Fonts::Build();
         ImGui_ImplDX9_Init(device);
         ImGui_ImplWin32_Init(GW::MemoryMgr::GetGWWindowHandle());
-        GW::Render::SetResetCallback([](IDirect3DDevice9*) { ImGui_ImplDX9_InvalidateDeviceObjects(); });
+        GW::Render::SetResetCallback([](IDirect3DDevice9*) {
+            ImGui_ImplDX9_InvalidateDeviceObjects();
+            FigureCapture::Release();
+        });
         AttachWndProc();
         imgui_ready = true;
         Log::Log("interface ready");
