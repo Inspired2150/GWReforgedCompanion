@@ -859,6 +859,29 @@ namespace {
         return members;
     }
 
+    // A hero's name. They never change, so they are listed by the game's numbering of heroes; only a mercenary's is the
+    // one you gave it, which the game keeps with the hero (for the others that space holds left-overs).
+    std::string HeroName(const GW::Constants::HeroID id, const GW::HeroInfo* info)
+    {
+        static constexpr const char* names[] = {"", "Norgu", "Goren", "Tahlkora", "Master of Whispers", "Acolyte Jin", "Koss", "Dunkoro", "Acolyte Sousuke", "Melonni", "Zhed Shadowhoof",
+                                                "General Morgahn", "Margrid the Sly", "Zenmai", "Olias", "Razah", "M.O.X.", "Keiran Thackeray", "Jora", "Pyre Fierceshot", "Anton", "Livia", "Hayda", "Kahmu",
+                                                "Gwen", "Xandra", "Vekk", "Ogden Stonehealer", "", "", "", "", "", "", "", "", "Miku", "Zei Ri", "Devona", "Ghost of Althea"};
+        const auto number = static_cast<size_t>(id);
+        if (number < std::size(names) && *names[number]) {
+            return names[number];
+        }
+        if (info) {
+            const auto length = wcsnlen(info->name, std::size(info->name));
+            const bool plain = length && std::all_of(info->name, info->name + length, [](const wchar_t c) { return c >= 32 && c < 0x250; });
+            if (plain) {
+                char text[64] = {};
+                WideCharToMultiByte(CP_UTF8, 0, info->name, static_cast<int>(length), text, sizeof(text) - 1, nullptr, nullptr);
+                return text;
+            }
+        }
+        return "Mercenary";
+    }
+
     // The heroes you have that are not with you
     std::vector<const GW::HeroInfo*> HeroesAtHome(const std::vector<Member>& members)
     {
@@ -4035,6 +4058,16 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             if (over && !chosen && clicked()) {
                 ClickGameTab(i, game_u, member.agent_id);
             }
+            if (over && member.hero_id != GW::Constants::HeroID::NoHero) {
+                hint(HeroName(member.hero_id, GW::PartyMgr::GetHeroInfo(member.hero_id)) + (outpost ? "\nRight-click to remove from the party" : ""));
+                if (outpost && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                    // not to be left looking at someone who has gone
+                    if (chosen) {
+                        ClickGameTab(0, game_u, self_id);
+                    }
+                    GW::GameThread::Enqueue([id = member.hero_id] { GW::PartyMgr::KickHero(id); });
+                }
+            }
         }
     }
 
@@ -4629,16 +4662,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             const auto cell_max = P(x + PICK_WIDE - 4.f, y + PICK_TALL - 2.f);
             const bool over = Over(cell_min, cell_max);
             draw_list->AddRectFilled(cell_min, cell_max, over ? IM_COL32(92, 76, 48, 255) : IM_COL32(34, 31, 28, 235));
-            // a mercenary carries its own name; the others are named by the game's table of heroes
-            std::string name;
-            if (hero.name[0]) {
-                char plain[64] = {};
-                WideCharToMultiByte(CP_UTF8, 0, hero.name, static_cast<int>(wcsnlen(hero.name, std::size(hero.name))), plain, sizeof(plain) - 1, nullptr, nullptr);
-                name = plain;
-            }
-            else if (const auto data = GW::PartyMgr::GetHeroConstData(hero.hero_id)) {
-                name = AttributeName(data->name_id);
-            }
+            const std::string shown = HeroName(hero.hero_id, &hero);
             const Member as_member{0, hero.hero_id, static_cast<uint32_t>(hero.primary)};
             if (const auto portrait = PortraitOf(as_member); portrait && *portrait) {
                 draw_list->AddImage(*portrait, P(x + 2.f, y + 2.f), P(x + 36.f, y + 36.f), {0.18f, 0.08f}, {0.82f, 0.66f});
@@ -4647,7 +4671,6 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 draw_list->AddImage(*icon, P(x + 7.f, y + 7.f), P(x + 31.f, y + 31.f));
             }
             const auto primary = static_cast<uint32_t>(hero.primary);
-            const std::string shown = name.empty() ? std::string("...") : name;
             const float fit = std::min(13.f, 13.f * 104.f / std::max(1.f, text_width(13.f, shown)));
             text(x + 40.f, y + 3.f, fit, CREAM, shown);
             text(x + 40.f, y + 20.f, 11.f, IM_COL32(178, 170, 150, 255), std::format("Level {} {}", hero.level, primary < std::size(professions) ? professions[primary] : ""));
