@@ -13,6 +13,8 @@ namespace GameTooltip {
     const GW::Item* GroundItem();
     // While the mouse is over a map of ours, the game's worded tooltips are put out of sight. Render thread.
     void BlockOverMap(bool over);
+    // The same while the mouse is on a marker of ours on the world map. Render thread.
+    void BlockOverMarker(bool over);
     // Every game frame, on the game thread: puts away what is shown in our own way
     void Tick();
     // Watching the name tags of things on the ground; game thread, once the game is up and before the Companion goes

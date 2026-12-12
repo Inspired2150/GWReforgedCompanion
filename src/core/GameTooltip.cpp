@@ -16,6 +16,7 @@
 namespace {
     GW::HookEntry tag_entry;
     std::atomic<bool> over_map = false;
+    std::atomic<bool> over_marker = false;
 
     std::atomic<uint32_t> hovered_agent = 0; // the thing on the ground the mouse is on
     POINT hovered_at{};                      // where the mouse was when it got there
@@ -79,6 +80,11 @@ void GameTooltip::BlockOverMap(const bool over)
     over_map = over;
 }
 
+void GameTooltip::BlockOverMarker(const bool over)
+{
+    over_marker = over;
+}
+
 void GameTooltip::Start()
 {
     for (const auto message : {GW::UI::UIMessage::kShowAgentNameTag, GW::UI::UIMessage::kSetAgentNameTagAttribs, GW::UI::UIMessage::kHideAgentNameTag}) {
@@ -102,7 +108,7 @@ void GameTooltip::Tick()
         }
     }
     std::wstring words;
-    if (over_map && Text(words)) {
+    if ((over_marker && GW::UI::GetCurrentTooltip()) || (over_map && Text(words))) {
         Hide();
     }
 }

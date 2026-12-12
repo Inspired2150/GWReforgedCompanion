@@ -26,6 +26,7 @@ public:
         float offset_x = 12.f;      // from the top left corner of the map, at that size
         float offset_y = 12.f;
         bool show_hall_of_monuments = true; // fetched from hom.guildwars2.com by character name
+        bool show_dungeons = true;           // every dungeon marked on the world map, plain to see from afar
         bool show_elite_skills = true;       // elite skill boss locations on the world map
         bool elite_show_missing = true;
         bool elite_show_collected = false;

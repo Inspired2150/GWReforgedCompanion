@@ -61,8 +61,8 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
   world map, when the data does not know it), and when there is no way on foot from where you are, it names the
   unlocked town to travel to by the map first.
 - Fast travel: hold a key to open a wheel of your cities and let go to travel there.
-- On the world map you can hover and right-click quest markers to make a quest active, and see where the elite skill
-  bosses are, filtered by profession and by whether you have the skill. A panel in the top left corner shows how much
+- On the world map every dungeon is marked clearly, you can hover and right-click quest markers to make a quest
+  active, and see where the elite skill bosses are, filtered by profession and by whether you have the skill. A panel in the top left corner shows how much
   of the world you have completed (missions, cities and outposts, vanquishes, elite skills, bonus objectives) and your
   Hall of Monuments points. The rest of the interface steps aside while the map is open.
 - A quest tracker that shows your active quest, the closest story quest with what is left on it, and the other quests

@@ -1,5 +1,6 @@
 #include "../core/Common.h"
 #include "../core/GwTooltip.h"
+#include "../core/GameTooltip.h"
 
 #include <cstring>
 #include <ctime>
@@ -20,6 +21,7 @@
 #include "../core/MapIcons.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
+#include "../core/WorldMap.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "WorldCompletion.h"
@@ -421,14 +423,92 @@ namespace {
         return gate;
     }
 
-    void DrawEliteSkills(ImDrawList* draw_list, const GW::Continent continent)
+    struct Dungeon {
+        GW::Constants::MapID map{};
+        GW::Continent continent{};
+        GW::Vec2f at{}; // on the world map, where the game puts its own marker
+    };
+
+    const std::vector<Dungeon>& Dungeons()
+    {
+        static std::vector<Dungeon> dungeons;
+        if (!dungeons.empty()) {
+            return dungeons;
+        }
+        for (uint32_t id = 1; id < static_cast<uint32_t>(GW::Constants::MapID::Count); id++) {
+            const auto map = static_cast<GW::Constants::MapID>(id);
+            const auto info = GW::Map::GetMapInfo(map);
+            GW::Vec2f at{};
+            // one marker for a dungeon: its first level, the one walked into from outside
+            if (!info || info->type != GW::RegionType::Dungeon || WorldMap::DungeonLevel(map) > 1 || !WorldMap::MarkerPosition(map, at)) {
+                continue;
+            }
+            const bool marked = std::ranges::any_of(dungeons, [&](const Dungeon& other) {
+                return other.continent == info->continent && std::abs(other.at.x - at.x) < 25.f && std::abs(other.at.y - at.y) < 25.f;
+            });
+            if (!marked) {
+                dungeons.push_back({map, info->continent, at});
+                Log::Log("world map: dungeon marker for map %u at %.0f,%.0f", id, at.x, at.y);
+            }
+        }
+        return dungeons;
+    }
+
+    // The name of a dungeon, without saying which level of it
+    std::string DungeonName(const GW::Constants::MapID map)
+    {
+        auto name = GameData::MapName(map)->string();
+        for (const char* level : {" (level", " (Level", " - Level", " Level "}) {
+            if (const auto at = name.find(level); at != std::string::npos) {
+                name.erase(at);
+            }
+        }
+        return name;
+    }
+
+    // Draws the dungeons' markers. Returns the one under the mouse, and where it is drawn.
+    const Dungeon* DrawDungeons(ImDrawList* draw_list, const GW::Continent continent, ImVec2& found)
+    {
+        EliteView view;
+        if (!options.show_dungeons || !GetEliteView(view)) {
+            return nullptr;
+        }
+        const auto scale = GwUi::Scale();
+        // Guild Wars 2's arched door on its own, a little larger than the game's marker so that it covers it
+        const auto size = 38.f * scale;
+        const auto mouse = ImGui::GetMousePos();
+        const Dungeon* under_mouse = nullptr;
+        draw_list->PushClipRect(view.min, view.max, true);
+        for (const auto& dungeon : Dungeons()) {
+            const auto at = view.ToScreen(dungeon.at);
+            if (dungeon.continent != continent || at.x < view.min.x || at.x > view.max.x || at.y < view.min.y || at.y > view.max.y) {
+                continue;
+            }
+            const bool hover = std::abs(mouse.x - at.x) <= size / 2.f && std::abs(mouse.y - at.y) <= size / 2.f && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
+            // the door sits high in its picture: moved down so that it is centred on the place; it swells a little under the mouse
+            const auto shown = hover ? size * 1.15f : size;
+            const ImVec2 centre{at.x, at.y + shown * 0.05f};
+            if (!MapIcons::Draw(draw_list, MapIcons::Icon::Dungeon, centre, shown)) {
+                draw_list->AddText({at.x - 7.f * scale, at.y - 8.f * scale}, IM_COL32(246, 226, 170, 255), ICON_FA_DUNGEON);
+            }
+            if (hover) {
+                under_mouse = &dungeon;
+                found = at;
+            }
+        }
+        draw_list->PopClipRect();
+        return under_mouse;
+    }
+
+    // Returns whether it showed a tooltip
+    bool DrawEliteSkills(ImDrawList* draw_list, const GW::Continent continent)
     {
         if (!options.show_elite_skills) {
-            return;
+            return false;
         }
         EliteView view;
         if (!GetEliteView(view)) {
-            return;
+            return false;
         }
         const auto scale = GwUi::Scale();
         draw_list->PushClipRect(view.min, view.max, true);
@@ -507,6 +587,7 @@ namespace {
             }
             GwTooltip::End();
         }
+        return !tooltip_text.empty();
     }
 
     void DrawEliteSettings()
@@ -563,6 +644,7 @@ void WorldCompletion::Update(float)
 void WorldCompletion::Draw(IDirect3DDevice9*)
 {
     visible = options.visible;
+    GameTooltip::BlockOverMarker(false);
     if (!GW::UI::GetIsWorldMapShowing()) {
         return;
     }
@@ -576,8 +658,15 @@ void WorldCompletion::Draw(IDirect3DDevice9*)
         return;
     }
     const auto draw_list = ImGui::GetBackgroundDrawList();
-    if (options.show_elite_skills) {
-        DrawEliteSkills(draw_list, context->continent);
+    ImVec2 dungeon_at{};
+    const auto dungeon = DrawDungeons(draw_list, context->continent, dungeon_at);
+    const bool told = options.show_elite_skills && DrawEliteSkills(draw_list, context->continent);
+    if (dungeon) {
+        // the game's own tooltip for its marker underneath is kept away
+        GameTooltip::BlockOverMarker(true);
+        if (!told) {
+            GwTooltip::Map("Dungeon - " + DungeonName(dungeon->map), dungeon_at, {});
+        }
     }
     if (options.visible) {
         Refresh();
@@ -609,6 +698,7 @@ void WorldCompletion::DrawPage()
     BeginCard("World completion", ICON_FA_GLOBE);
     Toggle("Show it on the world map", &options.visible, "A panel in the top left corner of the world map, as Guild Wars 2 has: how far along you are.");
     Toggle("Hall of Monuments", &options.show_hall_of_monuments, "Account-wide Hall of Monuments points, fetched from hom.guildwars2.com by character name. Only the character name is sent.");
+    Toggle("Dungeons", &options.show_dungeons, "Every dungeon marked clearly on the world map, with the minimap's icon.");
     Toggle("Elite skill locations", &options.show_elite_skills, "Elite skill bosses on the world map, with profession and collected filters in the bottom-left panel.");
     Toggle("Panel for the continent on show", &options.show_continent, "Under the first, for Tyria, Cantha, Elona or the Battle Isles, whichever the map is showing.");
     Toggle("Clear the screen for the map", &options.hide_interface, "While the world map is open, the unit frames, pet bar, action bar, minimap, damage meter, target frame and experience bar step aside. The quest tracker stays.");
