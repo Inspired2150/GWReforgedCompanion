@@ -5,12 +5,14 @@
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Camera.h>
 #include <GWCA/GameEntities/Hero.h>
+#include <GWCA/GameEntities/Item.h>
 #include <GWCA/GameEntities/Party.h>
 #include <GWCA/GameEntities/Quest.h>
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/CameraMgr.h>
 #include <GWCA/Managers/GameThreadMgr.h>
+#include <GWCA/Managers/ItemMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/PlayerMgr.h>
@@ -591,6 +593,49 @@ void Minimap::UpdateTerrain()
     Textures::QueueArgb(terrain_texture, std::move(pixels), grid->width, grid->height);
 }
 
+namespace {
+    // How full the bags are, as Guild Wars 2 shows it: two blocks of four dots across, a dot to a slot, lit from the first
+    // for as many as are filled. `corner` is the bottom right of the panel; near the left edge it goes to `otherwise`.
+    void DrawBagSlots(const ImVec2& corner, const float otherwise, const float screen)
+    {
+        int slots = 0, filled = 0;
+        for (const auto id : {GW::Constants::Bag::Backpack, GW::Constants::Bag::Belt_Pouch, GW::Constants::Bag::Bag_1, GW::Constants::Bag::Bag_2}) {
+            const auto bag = GW::Items::GetBag(id);
+            if (!bag || !bag->items.valid()) {
+                continue;
+            }
+            for (const auto item : bag->items) {
+                slots++;
+                filled += item != nullptr;
+            }
+        }
+        if (slots == 0) {
+            return;
+        }
+        constexpr int ACROSS = 4;
+        const int block = (slots + 1) / 2;
+        const int rows = (block + ACROSS - 1) / ACROSS;
+        const float pitch = 6.f * screen, apart = 4.f * screen, pad = 6.f * screen;
+        const ImVec2 size{pad * 2.f + pitch * ACROSS * 2.f + apart, pad * 2.f + pitch * static_cast<float>(rows)};
+        ImVec2 min{std::floor(corner.x - size.x), std::floor(corner.y - size.y)};
+        if (min.x < 0.f) {
+            min.x = std::floor(otherwise);
+        }
+        const ImVec2 max{min.x + size.x, min.y + size.y};
+        const auto draw_list = ImGui::GetBackgroundDrawList();
+        draw_list->AddRectFilled(min, max, IM_COL32(12, 11, 10, 185), 3.f * screen);
+        for (int i = 0; i < slots; i++) {
+            const int side = i / block;
+            const int at = i % block;
+            const ImVec2 centre{min.x + pad + pitch * (static_cast<float>(side * ACROSS + at % ACROSS) + 0.5f) + apart * static_cast<float>(side), min.y + pad + pitch * (static_cast<float>(at / ACROSS) + 0.5f)};
+            draw_list->AddCircleFilled(centre, 2.f * screen, i < filled ? IM_COL32(78, 186, 232, 255) : IM_COL32(118, 118, 120, 210), 8);
+        }
+        if (ImGui::IsMouseHoveringRect(min, max, false) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow)) {
+            GwTooltip::Tip("Bags: %d of %d slots filled, %d free", filled, slots, slots - filled);
+        }
+    }
+} // namespace
+
 void Minimap::Draw(IDirect3DDevice9*)
 {
     visible = options.visible;
@@ -840,6 +885,9 @@ void Minimap::Draw(IDirect3DDevice9*)
         draw_list->PopClipRect();
 
         DrawFrame(draw_list, origin, max, screen);
+        if (options.show_bag_slots) {
+            DrawBagSlots({origin.x - 8.f * screen, max.y}, max.x + 8.f * screen, screen);
+        }
         if (!options.lock_rotation) {
             // a small N on the edge that lies towards the true north
             const ImVec2 north{view.right.y, -view.forward.y};
@@ -945,6 +993,7 @@ void Minimap::DrawPage()
     SliderFloat("Height", &options.height, 120.f, 600.f, "%.0f px", "Sizes are for a 1080p screen and grow with a taller one.");
     SliderFloat("Zoom", &options.zoom, 600.f, 7000.f, "%.0f gw", "How much ground the map covers, in game units. The mouse wheel over the minimap changes it too.");
     Toggle("Zone name", &options.show_zone_name);
+    Toggle("Bag slots beside it", &options.show_bag_slots, "A dot for every slot of your bags, lit for as many as are filled. Point at it for the numbers.");
     Toggle("Lock rotation", &options.lock_rotation, "North stays at the top. Switch off to turn the minimap with the camera.");
     Toggle("Hide the game's own minimap", &options.hide_game_minimap, "Takes the original compass off the screen while this minimap is showing.");
     EndCard();
