@@ -31,6 +31,7 @@
 #include "../core/Textures.h"
 #include "../core/GameMapIcons.h"
 #include "../core/GameTooltip.h"
+#include "../core/GwTooltip.h"
 #include "../core/GroundPicture.h"
 #include "../core/MapGrid.h"
 #include "../core/MapIcons.h"
@@ -224,6 +225,7 @@ namespace {
     bool remembered_loaded = false;
     bool points_changed = false;
     std::string tooltip;
+    ImVec2 tooltip_at{}; // where the thing it names is drawn
 
     struct TerrainGeometry {
         IDirect3DTexture9** texture = nullptr;
@@ -1056,6 +1058,7 @@ namespace {
         const auto dy = mouse.y - pos.y;
         if (dx * dx + dy * dy <= radius * radius * 2.f) {
             tooltip = text;
+            tooltip_at = pos;
         }
     }
 
@@ -1495,7 +1498,7 @@ namespace {
     }
 } // namespace
 
-std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max, const bool exits, const bool chests_and_shrines, const bool townspeople)
+std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max, const bool exits, const bool chests_and_shrines, const bool townspeople, ImVec2* found)
 {
     std::string under_mouse;
     if (cached_map != GW::Map::GetMapID()) {
@@ -1511,6 +1514,9 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
     const auto hover = [&](const ImVec2& at, const std::string& text) {
         if ((mouse.x - at.x) * (mouse.x - at.x) + (mouse.y - at.y) * (mouse.y - at.y) <= radius * radius * 1.5f) {
             under_mouse = text;
+            if (found) {
+                *found = at;
+            }
         }
     };
 
@@ -1688,11 +1694,15 @@ void MissionMap::Draw(IDirect3DDevice9*)
         }
         Minimap::DrawParty(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, view.top_left, view.bottom_right);
     }
-    if (const auto object = GameMapIcons::DrawObjects(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, view.top_left, view.bottom_right, 26.f * GwUi::Scale()); !object.empty()) {
+    ImVec2 object_at{};
+    if (const auto object = GameMapIcons::DrawObjects(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, view.top_left, view.bottom_right, 26.f * GwUi::Scale(), &object_at); !object.empty()) {
         tooltip = object;
+        tooltip_at = object_at;
     }
-    if (const auto drop = LootBeams::DrawOnMap(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, view.top_left, view.bottom_right, 19.f * GwUi::Scale()); !drop.empty()) {
+    ImVec2 drop_at{};
+    if (const auto drop = LootBeams::DrawOnMap(draw_list, [&view](const float x, const float y) { return view.GameToScreen({x, y}); }, view.top_left, view.bottom_right, 19.f * GwUi::Scale(), &drop_at); !drop.empty()) {
         tooltip = drop;
+        tooltip_at = drop_at;
     }
     // the game's tooltips lie under what we paint, so leave their place open
     if (ImVec2 tip_min, tip_max; GameTooltip::Rect(tip_min, tip_max)) {
@@ -1718,7 +1728,7 @@ void MissionMap::Draw(IDirect3DDevice9*)
 
     const bool over_toggles = options.show_markers && DrawToggles(view);
     if (!over_toggles && !tooltip.empty()) {
-        ImGui::SetTooltip("%s", tooltip.c_str());
+        GwTooltip::Map(tooltip, tooltip_at, [&view](const float x, const float y) { return view.GameToScreen({x, y}); });
     }
     GwUi::PushTheme();
     if (ImGui::BeginPopup("##missionmapmenu")) {

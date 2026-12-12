@@ -46,7 +46,7 @@ public:
 
     // The same drops as markers on a map laid over the ground, size pixels across. Returns the name of the one the mouse
     // is over, or nothing. Render thread.
-    static std::string DrawOnMap(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max, float size);
+    static std::string DrawOnMap(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max, float size, ImVec2* found = nullptr);
 
 private:
     void DrawPage();

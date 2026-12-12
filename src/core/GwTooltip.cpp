@@ -1,5 +1,8 @@
 #include "Common.h"
 
+#include <GWCA/GameEntities/Agent.h>
+#include <GWCA/Managers/AgentMgr.h>
+
 #include "Fonts.h"
 #include "GwTooltip.h"
 #include "Textures.h"
@@ -154,6 +157,62 @@ void GwTooltip::Text(ImDrawList* draw_list, ImFont* font, const float size, cons
     const auto edge = std::max(1.f, std::floor(size / 15.f));
     draw_list->AddText(font, size, {at.x + edge, at.y + edge}, IM_COL32(0, 0, 0, 215), text.c_str(), nullptr, wrap);
     draw_list->AddText(font, size, at, color, text.c_str(), nullptr, wrap);
+}
+
+void GwTooltip::Map(const std::string& text, const ImVec2& at, const std::function<ImVec2(float, float)>& to_screen)
+{
+    if (text.empty()) {
+        return;
+    }
+    std::vector<Line> lines;
+    for (size_t from = 0; from <= text.size();) {
+        const auto to = std::min(text.find('\n', from), text.size());
+        if (to > from) {
+            lines.push_back({{{text.substr(from, to - from), lines.empty() ? IM_COL32(255, 255, 255, 255) : IM_COL32(170, 170, 170, 255)}}});
+        }
+        from = to + 1;
+    }
+    // game units from you: the gap on screen over how many pixels this map gives a unit
+    if (const auto player = GW::Agents::GetControlledCharacter(); player && to_screen) {
+        const auto here = to_screen(player->pos.x, player->pos.y);
+        const auto along = to_screen(player->pos.x + 1000.f, player->pos.y);
+        const auto unit = std::hypot(along.x - here.x, along.y - here.y) / 1000.f;
+        if (unit > 0.f) {
+            const auto away = static_cast<int>(std::lround(std::hypot(at.x - here.x, at.y - here.y) / unit / 10.f)) * 10;
+            auto figure = std::to_string(away);
+            for (int i = static_cast<int>(figure.size()) - 3; i > 0; i -= 3) {
+                figure.insert(static_cast<size_t>(i), ",");
+            }
+            lines.push_back({{{figure + " away", IM_COL32(215, 215, 215, 255)}}});
+        }
+    }
+    const auto k = Scale();
+    ImVec2 inner{};
+    for (const auto& line : lines) {
+        const auto size = Flow(nullptr, line, {}, WIDEST * k);
+        inner.x = std::max(inner.x, size.x);
+        inner.y += size.y;
+    }
+    const ImVec2 whole{std::ceil(inner.x) + PAD * 2.f * k, std::ceil(inner.y) + PAD * 2.f * k};
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
+    if (ImGui::BeginTooltip()) {
+        const auto draw_list = ImGui::GetWindowDrawList();
+        const auto min = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(whole);
+        Box(draw_list, min, {min.x + whole.x, min.y + whole.y});
+        ImVec2 cursor{min.x + PAD * k, min.y + PAD * k};
+        for (const auto& line : lines) {
+            cursor.y += Flow(draw_list, line, cursor, inner.x + 1.f).y;
+        }
+        ImGui::EndTooltip();
+    }
+    ImGui::PopStyleVar(4);
+    ImGui::PopStyleColor(2);
 }
 
 void GwTooltip::Show(const std::vector<Panel>& panels)

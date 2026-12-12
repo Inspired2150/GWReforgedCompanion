@@ -6,6 +6,7 @@
 #include "../core/Settings.h"
 #include "../core/Textures.h"
 #include "CompanionWindow.h"
+#include "../core/TooltipFade.h"
 #include "GwUi.h"
 
 #include <shellapi.h>
@@ -82,6 +83,7 @@ namespace {
         Stat("Version", GW_COMPANION_VERSION);
         Stat("Settings folder", "Documents\\GWReforgedCompanion");
         SliderFloat("Interface size", &settings.ui_scale, 0.8f, 1.8f, "%.2f", "How big text and panels are drawn, for the whole of GW Companion.");
+        SliderFloat("Tooltip delay", &settings.tooltip_delay, 0.f, 1.f, "%.2f s", "How long the mouse rests on something before its tooltip fades in.");
         {
             const char* names[16];
             const auto count = std::min(Fonts::HudFontCount(), 16);
@@ -158,6 +160,7 @@ void CompanionWindow::Close()
 void CompanionWindow::Draw(IDirect3DDevice9*)
 {
     Fonts::UiScale() = std::clamp(settings.ui_scale, 0.7f, 2.2f);
+    TooltipFade::Delay() = std::clamp(settings.tooltip_delay, 0.f, 1.f);
     Fonts::HudScale() = std::clamp(settings.hud_scale, 0.7f, 2.2f);
     Fonts::HudFont() = settings.hud_font;
     if (settings.show_button) {

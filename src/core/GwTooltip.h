@@ -32,6 +32,10 @@ namespace GwTooltip {
         std::vector<Line> lines;
     };
 
+    // A tooltip for something on a map: what it is (further lines of the text in grey) and how far off it is. `at` is
+    // where it is drawn and `to_screen` how the map places game positions, which the distance is read from.
+    void Map(const std::string& text, const ImVec2& at, const std::function<ImVec2(float, float)>& to_screen);
+
     // Shows the panels side by side at the mouse
     void Show(const std::vector<Panel>& panels);
 } // namespace GwTooltip

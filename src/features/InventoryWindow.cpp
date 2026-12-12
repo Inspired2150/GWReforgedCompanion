@@ -1213,11 +1213,11 @@ namespace {
         if (full.empty() || base.empty()) {
             return result;
         }
-        result.known = true;
         const auto at = full.find(base);
         if (at == std::string::npos) {
-            return result;
+            return result; // the parts cannot be told: claim nothing
         }
+        result.known = true;
         const auto trimmed = [](std::string text) {
             while (!text.empty() && text.front() == ' ') {
                 text.erase(text.begin());
@@ -1233,6 +1233,34 @@ namespace {
             result.rune.erase(0, 3);
         }
         return result;
+    }
+
+    // ---- which upgrade places a piece has ----
+
+    // By the game's own marks on the item (the two that say whether its first and second part may be changed, as
+    // GWToolbox++ reads them) and the rules of its kind. A false "unused" would mislead, so when in doubt there is no place.
+    struct Places {
+        bool prefix = false; // an insignia on armour
+        bool suffix = false; // a rune on armour
+    };
+
+    Places PlacesOf(const GW::Item* item)
+    {
+        using GW::Constants::ItemType;
+        Places places;
+        const bool armour = IsArmourPiece(item);
+        // unique (green) items take nothing, and nothing is known about an item not yet identified
+        if ((!armour && !IsWeaponOrOffhand(item)) || ItemTools::RarityColor(item) == IM_COL32(96, 235, 96, 255) || ItemTools::CanBeIdentified(item)) {
+            return places;
+        }
+        const bool caster_hand = item->type == ItemType::Wand || item->type == ItemType::Offhand || item->type == ItemType::Shield;
+        // the older wands, shields and foci, which take no inscription, take no other upgrade either
+        if (caster_hand && !item->GetIsInscribable()) {
+            return places;
+        }
+        places.prefix = !caster_hand && ((item->interaction >> 14) & 1) == 0; // a wand, shield or focus has no first part
+        places.suffix = ((item->interaction >> 15) & 1) == 0;
+        return places;
     }
 
     // ---- the tooltip's text: what is the item's own and what each upgrade added ----
@@ -1522,6 +1550,25 @@ namespace {
             suffix.icon = UpgradeIcon(suffix.name, WEAPON_PART_FILE);
         }
 
+        // the places still empty: said only when the name was read and the game marks the place as open
+        const auto slot_mark = Textures::FromAsset("ui/slot_unused.png");
+        const auto unused = [slot_mark](Block& block, const std::string& what) {
+            block.name = "Unused " + what + " Slot";
+            block.icon = slot_mark ? *slot_mark : nullptr;
+        };
+        if (inscription.name == "Unused Inscription Slot") {
+            unused(inscription, "Inscription");
+        }
+        if (upgrades.known) {
+            const auto places = PlacesOf(item);
+            if (places.prefix && upgrades.insignia.empty() && insignia.lines.empty() && prefix.lines.empty()) {
+                unused(armour ? insignia : prefix, armour ? std::string("Insignia") : WeaponPart(item->type, false));
+            }
+            if (places.suffix && upgrades.rune.empty() && rune.lines.empty() && suffix.lines.empty()) {
+                unused(armour ? rune : suffix, armour ? std::string("Rune") : WeaponPart(item->type, true));
+            }
+        }
+
         float gap = 5.f;
         for (auto& line : own) {
             line.gap = gap;
@@ -1532,7 +1579,7 @@ namespace {
             if (block->name.empty()) {
                 continue;
             }
-            const auto colour = block->name == "Unused Inscription Slot" ? TIP_WHITE : BLUE;
+            const auto colour = block->name.starts_with("Unused ") ? TIP_WHITE : BLUE;
             GwTooltip::Line title{{{block->name, colour}}, 11.f};
             title.lead = block->icon;
             lines.push_back(std::move(title));
@@ -4156,41 +4203,36 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9*)
             }
         }
 
-        // the places an item has for upgrades, filled or empty: nothing about what could go in them
-        const auto upgrade_rows = [&](const GW::Item* item, float& row_line_y, const float right_edge, const bool weapon, const bool rune_overlaps = false) {
+        // the places a weapon has for upgrades, filled or empty
+        const auto upgrade_rows = [&](const GW::Item* item, float& row_line_y, const float right_edge) {
             const auto upgrades = UpgradesOf(item);
+            if (!upgrades.known) {
+                return; // the names are still being decoded: say nothing rather than something wrong
+            }
             const auto size = 12.f * u * Fonts::HudScale();
-            const auto row = [&](const bool has_slot, const std::string& what, const char* kind, const char* missing, const bool overlaps = false) {
-                if (!has_slot) {
+            const auto row = [&](const bool has_place, const std::string& what, const std::string& part) {
+                if (!has_place && what.empty()) {
                     return;
                 }
                 const auto at = view.At(260.f, row_line_y);
-                const auto text = what.empty() ? std::string(missing) : std::format("{}: {}", kind, what);
-                const auto colour = what.empty() ? IM_COL32(104, 100, 92, 255) : (overlaps ? IM_COL32(255, 160, 60, 255) : MUTED);
+                const auto text = what.empty() ? std::format("Unused {} Slot", part) : std::format("{}: {}", part, what);
+                const auto colour = what.empty() ? IM_COL32(104, 100, 92, 255) : MUTED;
                 draw_list->AddText(font, size, {at.x + 1.f, at.y + 1.f}, IM_COL32(0, 0, 0, 180), text.c_str(), nullptr, right_edge - at.x);
                 draw_list->AddText(font, size, at, colour, text.c_str(), nullptr, right_edge - at.x);
                 row_line_y += 15.f * Fonts::HudScale();
             };
-            if (!upgrades.known) {
-                return; // the names are still being decoded: say nothing rather than something wrong
-            }
-            if (weapon) {
-                row(upgrades.insignia_slot, upgrades.insignia, "Prefix", "No prefix");
-                row(upgrades.rune_slot, upgrades.rune, "Suffix", "No suffix");
-                if (item->GetIsInscribable()) {
-                    std::string inscription;
-                    for (const auto& line : LinesOf(item)) {
-                        if (line.rfind("Inscription:", 0) == 0) {
-                            inscription = line.substr(12);
-                            inscription.erase(0, inscription.find_first_not_of(' '));
-                        }
+            const auto places = PlacesOf(item);
+            row(places.prefix, upgrades.insignia, WeaponPart(item->type, false));
+            row(places.suffix, upgrades.rune, WeaponPart(item->type, true));
+            if (item->GetIsInscribable()) {
+                std::string inscription;
+                for (const auto& line : LinesOf(item)) {
+                    if (line.rfind("Inscription:", 0) == 0) {
+                        inscription = line.substr(12);
+                        inscription.erase(0, inscription.find_first_not_of(' '));
                     }
-                    row(true, inscription, "Inscription", "No inscription");
                 }
-            }
-            else {
-                row(upgrades.insignia_slot, upgrades.insignia, "Insignia", "No insignia");
-                row(upgrades.rune_slot, upgrades.rune, "Rune", "No rune", rune_overlaps);
+                row(true, inscription == "None" ? std::string() : inscription, "Inscription");
             }
         };
 
@@ -4244,69 +4286,8 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9*)
                     }
                     lines++;
                 }
-                upgrade_rows(held, line_y, right, true);
+                upgrade_rows(held, line_y, right);
                 line_y += 4.f;
-            }
-            draw_list->PopClipRect();
-        }
-
-        // the armour worn, piece by piece: what each gives, and what its runes and insignias add (greyed when it does nothing now)
-        const float armour_y = line_y + 8.f;
-        band(armour_y, "Armor");
-        {
-            float armour_line_y = armour_y + 34.f;
-            const auto left = view.At(252.f, 0.f).x;
-            const auto right = view.At(WINDOW_RIGHT - 22.f, 0.f).x;
-            draw_list->PushClipRect({left, view.At(0.f, armour_y + 28.f).y}, {right + 8.f * u, view.At(0.f, WINDOW_BOTTOM - 4.f).y}, true);
-            // runes whose effect does not stack: what each worn piece gives of it, so that a second one of the same shows
-            const auto non_stacking_keys = [&](const GW::Item* piece_item) {
-                std::vector<std::string> keys;
-                for (const auto& line : LinesOf(piece_item)) {
-                    if (line.find("Non-stacking") == std::string::npos) {
-                        continue;
-                    }
-                    auto key = line.substr(0, line.find_first_of("+-"));
-                    while (!key.empty() && key.back() == ' ') {
-                        key.pop_back();
-                    }
-                    if (!key.empty() && std::ranges::find(keys, key) == keys.end()) {
-                        keys.push_back(key);
-                    }
-                }
-                return keys;
-            };
-            std::map<std::string, int> non_stacking_count;
-            for (const auto& piece : armour) {
-                if (const auto item = FirstOfType(equipped, piece.type)) {
-                    for (const auto& key : non_stacking_keys(item)) {
-                        non_stacking_count[key]++;
-                    }
-                }
-            }
-            for (const auto& piece : armour) {
-                const auto item = FirstOfType(equipped, piece.type);
-                if (!item) {
-                    continue;
-                }
-                // the name, cut short with dots if it is longer than the room
-                std::string piece_name = Decoded(item->complete_name_enc);
-                if (piece_name.empty()) {
-                    piece_name = piece.label;
-                }
-                const auto name_size = 13.f * u * Fonts::HudScale();
-                while (piece_name.size() > 4 && font->CalcTextSizeA(name_size, FLT_MAX, 0.f, piece_name.c_str()).x > right - left) {
-                    piece_name.resize(piece_name.size() - 4);
-                    piece_name += "...";
-                }
-                Shadow(draw_list, font, 13.f * u, view.At(252.f, armour_line_y), ItemTools::RarityColor(item), piece_name.c_str());
-                armour_line_y += 17.f * Fonts::HudScale();
-                // only what is fitted to the piece: its insignia and its rune, or that there is none
-                bool overlaps = false;
-                for (const auto& key : non_stacking_keys(item)) {
-                    overlaps = overlaps || non_stacking_count[key] > 1;
-                }
-                upgrade_rows(item, armour_line_y, right, false, overlaps);
-                armour_line_y += 1.f;
             }
             draw_list->PopClipRect();
         }

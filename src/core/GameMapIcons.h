@@ -11,7 +11,7 @@ namespace GameMapIcons {
 
     // Things lying about that are worth a mark of their own (a lost note, a dungeon map), found by name among the items on
     // the ground and the objects of the map. Returns the name of the one the mouse is over, or nothing.
-    std::string DrawObjects(ImDrawList* draw_list, const ToScreen& to_screen, const ImVec2& min, const ImVec2& max, float size);
+    std::string DrawObjects(ImDrawList* draw_list, const ToScreen& to_screen, const ImVec2& min, const ImVec2& max, float size, ImVec2* found = nullptr);
 
     // Whether the game has an icon of its own within this many game units of a spot.
     bool Near(float x, float y, float distance);

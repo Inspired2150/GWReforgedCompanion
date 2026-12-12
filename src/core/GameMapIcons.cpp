@@ -146,7 +146,7 @@ void GameMapIcons::Draw(ImDrawList* draw_list, const ToScreen& to_screen, const 
     }
 }
 
-std::string GameMapIcons::DrawObjects(ImDrawList* draw_list, const ToScreen& to_screen, const ImVec2& min, const ImVec2& max, const float size)
+std::string GameMapIcons::DrawObjects(ImDrawList* draw_list, const ToScreen& to_screen, const ImVec2& min, const ImVec2& max, const float size, ImVec2* found)
 {
     static std::map<std::wstring, std::unique_ptr<EncString>> names; // by the name as the game encodes it
     static std::set<std::wstring> told;
@@ -199,6 +199,9 @@ std::string GameMapIcons::DrawObjects(ImDrawList* draw_list, const ToScreen& to_
         }
         if (std::abs(mouse.x - at.x) <= half && std::abs(mouse.y - at.y) <= half) {
             under_mouse = name;
+            if (found) {
+                *found = at;
+            }
         }
     }
     return under_mouse;

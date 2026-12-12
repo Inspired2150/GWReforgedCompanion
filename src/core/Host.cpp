@@ -29,6 +29,7 @@
 #include "Paths.h"
 #include "Settings.h"
 #include "Textures.h"
+#include "TooltipFade.h"
 #include "WindowKeeper.h"
 #include "Worker.h"
 #include "WorldMap.h"
@@ -217,6 +218,7 @@ namespace {
         ImGui::SaveIniSettingsToDisk(imgui_ini.c_str());
         ImGui_ImplDX9_Shutdown();
         ImGui_ImplWin32_Shutdown();
+        TooltipFade::Shutdown();
         ImGui::DestroyContext();
         imgui_ready = false;
     }
@@ -318,6 +320,7 @@ namespace {
         WindowKeeper::Update();
         ImGui::EndFrame();
         ImGui::Render();
+        TooltipFade::Apply(ImGui::GetDrawData(), io.DeltaTime);
         ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
 
         if (clock() - last_save > 120 * CLOCKS_PER_SEC) {

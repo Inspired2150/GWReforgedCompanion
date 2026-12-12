@@ -308,7 +308,7 @@ namespace {
     }
 } // namespace
 
-std::string LootBeams::DrawOnMap(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max, const float size)
+std::string LootBeams::DrawOnMap(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max, const float size, ImVec2* found)
 {
     static uint32_t named = 0; // the drop whose name has been asked for
     static std::unique_ptr<EncString> name;
@@ -351,6 +351,9 @@ std::string LootBeams::DrawOnMap(ImDrawList* draw_list, const std::function<ImVe
                 name = std::make_unique<EncString>(beam.name.c_str());
             }
             under_mouse = name->string();
+            if (found) {
+                *found = at;
+            }
         }
     }
     return under_mouse;

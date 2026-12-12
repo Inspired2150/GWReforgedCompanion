@@ -39,6 +39,7 @@
 #include "Minimap.h"
 #include "MissionMap.h"
 #include "Navigation.h"
+#include "../core/GwTooltip.h"
 
 namespace {
     Minimap::Options options;
@@ -313,7 +314,7 @@ namespace {
             const auto dx = mouse.x - at.x;
             const auto dy = mouse.y - at.y;
             if (dx * dx + dy * dy <= radius * radius && !marker.name.empty()) {
-                ImGui::SetTooltip("%s", marker.name.c_str());
+                GwTooltip::Map(marker.name, at, [&view](const float x, const float y) { return view.ToScreen(x, y); });
             }
         }
     }
@@ -501,7 +502,7 @@ void Minimap::DrawParty(ImDrawList* draw_list, const std::function<ImVec2(float,
                     const auto mouse = ImGui::GetMousePos();
                     if (std::abs(mouse.x - at.x) < size / 2.f && std::abs(mouse.y - at.y) < size / 2.f && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow)) {
                         const auto name = AgentNameOf(living);
-                        ImGui::SetTooltip("%s", name.empty() ? "A fallen hero" : (name + " (fallen)").c_str());
+                        GwTooltip::Map(name.empty() ? "A fallen hero" : name + " (fallen)", at, to_screen);
                     }
                     continue;
                 }
@@ -787,24 +788,25 @@ void Minimap::Draw(IDirect3DDevice9*)
             }
         }
 
-        const auto place = MissionMap::DrawPlaces(draw_list, to_screen, origin, max, options.show_exits, options.show_chests_and_shrines, options.show_townspeople);
+        ImVec2 found{}; // where the thing under the mouse is drawn
+        const auto place = MissionMap::DrawPlaces(draw_list, to_screen, origin, max, options.show_exits, options.show_chests_and_shrines, options.show_townspeople, &found);
         if (hovered && !place.empty()) {
-            ImGui::SetTooltip("%s", place.c_str());
+            GwTooltip::Map(place, found, to_screen);
         }
         else if (hovered && nearest_to_mouse && nearest_to_mouse->GetIsDead() && IsPartyHero(nearest_to_mouse)) {
             const auto name = AgentNameOf(nearest_to_mouse);
-            ImGui::SetTooltip("%s", name.empty() ? "A fallen hero" : (name + " (fallen)").c_str());
+            GwTooltip::Map(name.empty() ? "A fallen hero" : name + " (fallen)", to_screen(nearest_to_mouse->pos.x, nearest_to_mouse->pos.y), to_screen);
         }
         if (options.show_game_icons) {
             GameMapIcons::Draw(draw_list, to_screen, origin, max, 22.f * scale);
         }
         DrawHeroFlags(draw_list, to_screen, origin, max);
-        const auto object = GameMapIcons::DrawObjects(draw_list, to_screen, origin, max, 20.f * scale);
+        const auto object = GameMapIcons::DrawObjects(draw_list, to_screen, origin, max, 20.f * scale, &found);
         if (hovered && !object.empty()) {
-            ImGui::SetTooltip("%s", object.c_str());
+            GwTooltip::Map(object, found, to_screen);
         }
-        if (const auto drop = LootBeams::DrawOnMap(draw_list, to_screen, origin, max, 15.f * scale); hovered && !drop.empty()) {
-            ImGui::SetTooltip("%s", drop.c_str());
+        if (const auto drop = LootBeams::DrawOnMap(draw_list, to_screen, origin, max, 15.f * scale, &found); hovered && !drop.empty()) {
+            GwTooltip::Map(drop, found, to_screen);
         }
 
         // you, pointing the way you face
