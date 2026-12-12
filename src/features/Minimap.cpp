@@ -623,8 +623,8 @@ namespace {
         }
         const ImVec2 max{min.x + size.x, min.y + size.y};
         const auto draw_list = ImGui::GetBackgroundDrawList();
-        const auto lit = Textures::FromAsset("gw2/inventory/slot_used.png");
-        const auto unlit = Textures::FromAsset("gw2/inventory/slot_free.png");
+        const auto lit = Textures::FromAsset("gw2/inventory/dot_used.png");
+        const auto unlit = Textures::FromAsset("gw2/inventory/dot_free.png");
         // the dot fills about a third of its picture; the rest is the shade around it
         const float reach = 6.f * screen;
         for (int i = 0; i < slots; i++) {
