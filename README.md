@@ -8,6 +8,13 @@ It runs on its own, with its own launcher and settings. It started from a copy o
 project now (credits are in [NOTICE.md](NOTICE.md)). The two have grown to do many of the same things, so running both
 at once is not recommended.
 
+## Disabled in PvP
+
+**GW Companion does not work in PvP matches.** It unloads itself when you join one and will not load during one; load it
+again after the match. PvP towns and outposts are fine.
+
+Versions 0.2.0 and older **crash Guild Wars** when you join a PvP match, so update if you have one of those.
+
 ## Download
 
 ### [⬇ Download GW Companion](https://github.com/Inspired2150/GWReforgedCompanion/releases/latest/download/GWCompanion.zip)
@@ -23,8 +30,6 @@ choose **More info**, then **Run anyway**. Some antivirus programs dislike any p
 - To have it load by itself, leave the launcher open and tick **Load automatically when a client starts**.
 - The launcher says when there is a newer version and, when you press **Update**, fetches it, swaps it in and loads it
   again. Your settings stay in `Documents\GWReforgedCompanion`.
-
-It cannot be used in PvP matches: it unloads itself on the way into one, and will not load during one. Load it again afterwards.
 
 **Use at your own risk.** GW Companion reads and draws over a running game client, like other community tools do. It
 does not play the game for you, though it will sort your bags, or identify and salvage in bulk, when you ask it to. It

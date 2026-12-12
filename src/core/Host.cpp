@@ -396,6 +396,11 @@ void Host::Run(const HMODULE module)
     }
 
     GW::Initialize();
+    // Part way into a map it cannot be told yet whether a match is waiting there, so wait until it can. Character select
+    // counts as loading too, and has nothing to wait for.
+    for (int i = 0; i < 900 && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading && !GW::GetPreGameContext(); i++) {
+        Sleep(100);
+    }
     if (Pvp::InMatch()) {
         Log::Log("a PvP match is under way: not starting");
         GW::Terminate();

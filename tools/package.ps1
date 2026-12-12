@@ -33,6 +33,8 @@ https://github.com/Inspired2150/GWReforgedCompanion
 Windows may say it "protected your PC" the first time, because the program is not code-signed:
 choose More info, then Run anyway.
 
+Disabled in PvP: it unloads itself when you join a PvP match and will not load during one.
+
 To update: unload, then replace this folder with the new one. Your settings are kept in Documents\GWReforgedCompanion.
 GW Companion is used at your own risk; it is not endorsed by ArenaNet. See NOTICE.md and LICENSE.
 "@ | Set-Content -Encoding ascii (Join-Path $folder "Read me.txt")
