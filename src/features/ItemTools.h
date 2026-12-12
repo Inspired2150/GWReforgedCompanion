@@ -55,6 +55,10 @@ public:
     static void DepositItem(uint32_t item_id);
     static void WithdrawItem(uint32_t item_id);
 
+    // What the Companion adds to an item's tooltip (salvage materials, trader price, quest), as the game encodes text.
+    // Game thread only.
+    static std::wstring TooltipExtras(const GW::Item* item);
+
     // Sends every material in the bags to the vault, a few at a time; false when the vault is not in reach
     static bool DepositMaterials();
 

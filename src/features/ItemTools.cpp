@@ -1869,6 +1869,24 @@ bool ItemTools::IsSalvageKit(const GW::Item* item) { return item && ::IsSalvageK
 bool ItemTools::CanBeIdentified(const GW::Item* item) { return item && ::CanBeIdentified(item); }
 bool ItemTools::CanBeSalvaged(const GW::Item* item) { return item && item->bag && item->bag->IsInventoryBag() && ::IsSalvagable(item); }
 
+std::wstring ItemTools::TooltipExtras(const GW::Item* item)
+{
+    std::wstring description;
+    if (!item) {
+        return description;
+    }
+    if (options.show_salvage_info) {
+        AppendSalvageInfo(item, description);
+    }
+    if (options.show_prices) {
+        AppendPriceInfo(item, description);
+    }
+    if (options.show_quest_info) {
+        AppendQuestInfo(item, description);
+    }
+    return description.empty() || !GW::UI::IsValidEncStr(description.data()) ? std::wstring() : description;
+}
+
 ImU32 ItemTools::RarityColor(const GW::Item* item)
 {
     return ::RarityColor(item);

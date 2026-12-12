@@ -25,6 +25,7 @@ public:
         bool bags_window = true; // the game's Bags window (B) is replaced by one of ours
         float bags_x = 0.34f;    // where it stands, as a part of the screen
         float bags_y = 0.14f;
+        int bags_columns = 14;   // places across, set by dragging its corner
         float ui_scale = 1.f;    // the size of the game's interface, as last seen from its windows
         bool bank_window = true; // the vault box is covered by one window with all its panes and a search
         bool hide_bags = true; // the game's separate Bags window would show around ours, so it is kept closed meanwhile

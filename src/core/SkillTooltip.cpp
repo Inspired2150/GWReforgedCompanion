@@ -12,6 +12,7 @@
 #include "EncString.h"
 #include "Fonts.h"
 #include "GameData.h"
+#include "GwTooltip.h"
 #include "SkillTooltip.h"
 #include "Textures.h"
 
@@ -212,18 +213,11 @@ namespace {
         float gap; // above it
     };
 
-    void Text(ImDrawList* draw_list, ImFont* font, const float size, const ImVec2& at, const ImU32 color, const std::string& text, const float wrap = 0.f)
-    {
-        const auto edge = std::max(1.f, std::floor(size / 15.f));
-        draw_list->AddText(font, size, {at.x + edge, at.y + edge}, IM_COL32(0, 0, 0, 215), text.c_str(), nullptr, wrap);
-        draw_list->AddText(font, size, at, color, text.c_str(), nullptr, wrap);
-    }
-
     // Measured from Guild Wars 2 on a screen 1440 high
     void Draw(const GW::Constants::SkillID skill_id, const GW::Skill& skill, const int rank, const std::string& attribute, const float remaining, const char* extra, const std::vector<Cost>& costs, const ImVec2* above)
     {
         const auto display = ImGui::GetIO().DisplaySize;
-        const auto k = display.y / 1440.f;
+        const auto k = GwTooltip::Scale();
         const auto regular = Fonts::Quest();
         const auto italic = Fonts::QuestItalic();
         const auto title_size = 17.f * k;
@@ -291,21 +285,10 @@ namespace {
             const ImVec2 max{min.x + size.x, min.y + size.y};
             ImGui::Dummy(size);
 
-            const auto background = Textures::FromAsset("gw2/tooltip/background.png");
-            if (background && *background) {
-                // drawn at its own size, not stretched, and as see-through as it is: the patch of window art that Guild
-                // Wars 2's tooltips show
-                const ImVec2 uv{std::min(1.f, size.x / (512.f * k)), std::min(1.f, size.y / (512.f * k))};
-                draw_list->AddImage(*background, min, max, {0.f, 0.f}, uv);
-            }
-            else {
-                draw_list->AddRectFilled(min, max, IM_COL32(26, 24, 21, 250));
-            }
-            const auto edge = std::max(1.f, std::floor(2.f * k));
-            draw_list->AddRect({min.x + edge / 2.f, min.y + edge / 2.f}, {max.x - edge / 2.f, max.y - edge / 2.f}, IM_COL32(4, 4, 4, 235), 0.f, 0, edge);
+            GwTooltip::Box(draw_list, min, max);
 
             const ImVec2 origin{min.x + pad, min.y + pad};
-            Text(draw_list, regular, title_size, origin, IM_COL32(255, 204, 119, 255), name);
+            GwTooltip::Text(draw_list, regular, title_size, origin, IM_COL32(255, 204, 119, 255), name);
             auto x = origin.x + width;
             for (auto cost = costs.rbegin(); cost != costs.rend(); ++cost) {
                 if (cost->icon) {
@@ -317,13 +300,13 @@ namespace {
                     x -= 2.f * k;
                 }
                 x -= extent(regular, cost_size, cost->text).x;
-                Text(draw_list, regular, cost_size, {x, origin.y}, cost->color, cost->text);
+                GwTooltip::Text(draw_list, regular, cost_size, {x, origin.y}, cost->color, cost->text);
                 x -= 9.f * k;
             }
             auto y = origin.y + title_size;
             for (const auto& paragraph : paragraphs) {
                 y += paragraph.gap;
-                Text(draw_list, paragraph.font, paragraph.size, {origin.x, y}, paragraph.color, paragraph.text, width);
+                GwTooltip::Text(draw_list, paragraph.font, paragraph.size, {origin.x, y}, paragraph.color, paragraph.text, width);
                 y += extent(paragraph.font, paragraph.size, paragraph.text, width).y;
             }
             ImGui::EndTooltip();

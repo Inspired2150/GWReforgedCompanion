@@ -1,0 +1,36 @@
+#pragma once
+
+// Tooltips painted like Guild Wars 2's: its window art, a thin black edge, Trebuchet with a shadow. Sizes are those of a
+// screen 1440 high and are scaled to the one in use. Render thread, inside an ImGui frame.
+namespace GwTooltip {
+    float Scale();
+
+    // The panel: the art, as see-through as it is, inside its edge
+    void Box(ImDrawList* draw_list, const ImVec2& min, const ImVec2& max);
+    void Text(ImDrawList* draw_list, ImFont* font, float size, const ImVec2& at, ImU32 color, const std::string& text, float wrap = 0.f);
+
+    // A run of one colour within a line, optionally followed by a small picture (a coin)
+    struct Span {
+        std::string text;
+        ImU32 color = IM_COL32_WHITE;
+        IDirect3DTexture9* icon = nullptr;
+    };
+
+    struct Line {
+        std::vector<Span> spans;
+        float gap = 0.f; // space above, to set a block apart
+        bool italic = false;
+    };
+
+    // An item's tooltip: its picture and name, then what there is to say about it
+    struct Panel {
+        std::string header; // a grey line in italics above everything ("Currently Equipped")
+        IDirect3DTexture9* icon = nullptr;
+        std::string name;
+        ImU32 name_color = IM_COL32_WHITE;
+        std::vector<Line> lines;
+    };
+
+    // Shows the panels side by side at the mouse
+    void Show(const std::vector<Panel>& panels);
+} // namespace GwTooltip
