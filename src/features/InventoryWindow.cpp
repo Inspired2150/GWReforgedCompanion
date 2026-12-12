@@ -1630,6 +1630,126 @@ namespace {
     }
 
     // What the "Energy +n" lines of an item add, those whose conditions are met
+    // What worn gear adds to or takes from maximum health; nothing while the game's text for a piece is still being read.
+    // "while ..." bonuses are left out, since they do not hold standing about. Only the best of the non-stacking ones (vigor)
+    // counts, and an insignia that gives by the piece it is on gives that piece's line.
+    std::optional<int> HealthFromGear(const GW::Bag* equipped)
+    {
+        if (!equipped || !equipped->items.valid()) {
+            return std::nullopt;
+        }
+        int total = 0;
+        int best_non_stacking = 0;
+        for (const auto item : equipped->items) {
+            if (!item || !item->info_string || !*item->info_string) {
+                continue;
+            }
+            if (Decoded(item->info_string).empty()) {
+                return std::nullopt;
+            }
+            const bool chest = item->type == GW::Constants::ItemType::Chestpiece;
+            const bool legs = item->type == GW::Constants::ItemType::Leggings;
+            for (const auto& line : LinesOf(item)) {
+                const auto at = line.find("Health ");
+                if (at == std::string::npos || at + 7 >= line.size() || (line[at + 7] != '+' && line[at + 7] != '-')) {
+                    continue;
+                }
+                const auto lower = Lower(line);
+                if (lower.find("while") != std::string::npos) {
+                    continue;
+                }
+                if ((lower.find("chest armor") != std::string::npos && !chest) || (lower.find("leg armor") != std::string::npos && !legs) || (lower.find("other armor") != std::string::npos && (chest || legs))) {
+                    continue;
+                }
+                const auto amount = std::atoi(line.c_str() + at + 7);
+                if (amount > 0 && lower.find("(non-stacking)") != std::string::npos) {
+                    best_non_stacking = std::max(best_non_stacking, amount);
+                }
+                else {
+                    total += amount;
+                }
+            }
+        }
+        return total + best_non_stacking;
+    }
+
+    // Neither death penalty nor morale boost, as far as the game says
+    bool MoraleIsEven(const uint32_t agent_id)
+    {
+        const auto world = GW::GetWorldContext();
+        if (!world) {
+            return false;
+        }
+        for (const auto& link : world->party_morale_related) {
+            if (link.party_member_info && link.party_member_info->agent_id == agent_id) {
+                return link.party_member_info->morale == 100;
+            }
+        }
+        return false;
+    }
+
+    // Heroes' maximum health, from their level and gear: the game tells only your own character's, and what it holds for a
+    // hero is out of date once their gear changes. With death penalty or morale boost outside a town it is left alone. Your
+    // own is worked out too, only to set beside the game's figure in the log as a check on the sum. Game thread.
+    void WorkOutHeroHealth()
+    {
+        static ULONGLONG next = 0;
+        static std::unordered_map<uint32_t, uint32_t> last;
+        static std::map<uint32_t, std::pair<int, uint32_t>> told;
+        const auto now = GetTickCount64();
+        const auto instance = GW::Map::GetInstanceType();
+        if (now < next || instance == GW::Constants::InstanceType::Loading) {
+            return;
+        }
+        next = now + 500;
+        const auto base = [](const uint32_t level) { return 100 + 20 * (static_cast<int>(std::clamp(level, 1u, 20u)) - 1); };
+        const auto tell = [](const uint32_t agent_id, const char* whose, const int sum, const uint32_t game) {
+            if (auto& seen = told[agent_id]; seen != std::pair{sum, game}) {
+                seen = {sum, game};
+                Log::Log("health from gear: %s (agent %u) %d, the game says %u", whose, agent_id, sum, game);
+            }
+        };
+
+        if (const auto self = GW::Agents::GetControlledCharacter()) {
+            const auto inventory = GW::Items::GetInventory();
+            if (const auto gear = HealthFromGear(inventory ? inventory->equipped_items : nullptr)) {
+                tell(self->agent_id, "you", base(self->level) + *gear, self->max_hp);
+            }
+        }
+
+        std::unordered_map<uint32_t, uint32_t> found;
+        const auto party = GW::PartyMgr::GetPartyInfo();
+        const auto player_number = GW::PlayerMgr::GetPlayerNumber();
+        if (party) {
+            for (const auto& hero : party->heroes) {
+                if (hero.owner_player_id != player_number || !hero.agent_id) {
+                    continue;
+                }
+                if (instance != GW::Constants::InstanceType::Outpost && !MoraleIsEven(hero.agent_id)) {
+                    continue;
+                }
+                const auto agent = static_cast<GW::AgentLiving*>(GW::Agents::GetAgentByID(hero.agent_id));
+                const auto level = agent && agent->GetIsLivingType() && agent->level ? static_cast<uint32_t>(agent->level) : static_cast<uint32_t>(hero.level);
+                const auto inventory = GW::Items::GetHeroInventory(hero.hero_id);
+                const auto gear = level ? HealthFromGear(inventory ? inventory->equipped_items : nullptr) : std::nullopt;
+                if (!gear) {
+                    // still being read: what it was stands
+                    if (const auto before = last.find(hero.agent_id); before != last.end()) {
+                        found.insert(*before);
+                    }
+                    continue;
+                }
+                const auto sum = std::max(1, base(level) + *gear);
+                found[hero.agent_id] = static_cast<uint32_t>(sum);
+                tell(hero.agent_id, "hero", sum, agent && agent->GetIsLivingType() ? agent->max_hp : 0u);
+            }
+        }
+        if (found != last) {
+            last = found;
+            GameData::SetWorkedOutHp(std::move(found));
+        }
+    }
+
     int EnergyOf(const GW::Item* item, const Conditions& context)
     {
         int total = 0;
@@ -3572,6 +3692,7 @@ void InventoryWindow::Init()
 
 void InventoryWindow::Update(float)
 {
+    WorkOutHeroHealth();
     {
         // An earlier build tried to move the game's inventory window and left its saved place far off the screen
         static bool checked = false;

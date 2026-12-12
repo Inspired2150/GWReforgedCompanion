@@ -211,6 +211,17 @@ IDirect3DTexture9** GameData::ProfessionIcon(const GW::Constants::Profession pro
     return Textures::FromAsset(std::format("gw1/professions/{:02}.png", static_cast<uint32_t>(profession)));
 }
 
+namespace {
+    std::mutex worked_out_mutex;
+    std::unordered_map<uint32_t, uint32_t> worked_out_hp;
+} // namespace
+
+void GameData::SetWorkedOutHp(std::unordered_map<uint32_t, uint32_t> by_agent)
+{
+    std::scoped_lock lock(worked_out_mutex);
+    worked_out_hp = std::move(by_agent);
+}
+
 uint32_t GameData::MaxHp(const GW::AgentLiving* agent)
 {
     if (!agent) {
@@ -224,6 +235,12 @@ uint32_t GameData::MaxHp(const GW::AgentLiving* agent)
     else if (const auto map_agent = GW::Agents::GetMapAgentByID(agent->agent_id)) {
         if (map_agent->max_health > 1.5f && map_agent->max_health < 100000.f) {
             known = static_cast<uint32_t>(std::lround(map_agent->max_health));
+        }
+    }
+    {
+        std::scoped_lock lock(worked_out_mutex);
+        if (const auto found = worked_out_hp.find(agent->agent_id); found != worked_out_hp.end() && (!known || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost)) {
+            return found->second;
         }
     }
     std::scoped_lock lock(health_mutex);
