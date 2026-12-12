@@ -632,7 +632,7 @@ namespace {
             const int at = i % block;
             const ImVec2 centre{min.x + pad + pitch * (static_cast<float>(side * ACROSS + at % ACROSS) + 0.5f) + apart * static_cast<float>(side), min.y + pad + pitch * (static_cast<float>(at / ACROSS) + 0.5f)};
             if (const auto dot = i < filled ? lit : unlit; dot && *dot) {
-                draw_list->AddImage(*dot, {centre.x - reach, centre.y - reach}, {centre.x + reach, centre.y + reach});
+                draw_list->AddImage(*dot, {centre.x - reach, centre.y - reach}, {centre.x + reach, centre.y + reach}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 102)); // 40%: there to glance at, not to catch the eye
             }
         }
         if (ImGui::IsMouseHoveringRect(min, max, false) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow)) {
