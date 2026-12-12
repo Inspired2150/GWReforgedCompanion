@@ -41,6 +41,7 @@ public:
     };
 
     void Init() override;
+    void Suspend() override;
     void Update(float delta) override;
     void Shutdown() override;
 

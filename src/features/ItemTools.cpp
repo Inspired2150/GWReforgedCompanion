@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../core/Pvp.h"
 
 #include <cwctype>
 #include <deque>
@@ -537,6 +538,9 @@ namespace {
     GW::HookEntry kit_hook_entry;
     void OnKitMessage(GW::HookStatus*, const GW::UI::UIMessage message, void* wparam, void*)
     {
+        if (Pvp::Active()) {
+            return;
+        }
         if (!wparam) {
             Log::Log("items: game message 0x%X", static_cast<unsigned>(message));
             return;
@@ -556,6 +560,10 @@ namespace {
     {
         GW::Hook::EnterHook();
         description_original(item_id, flags, quantity, unknown, out_name, out_description);
+        if (Pvp::Active()) {
+            GW::Hook::LeaveHook();
+            return;
+        }
         if (out_description && (options.show_salvage_info || options.show_quest_info || options.show_prices)) {
             if (*out_description != built_description.data()) {
                 built_description.assign(*out_description ? *out_description : L"");
@@ -1357,6 +1365,9 @@ namespace {
 
     void OnGameText(GW::HookStatus*, const GW::UI::UIMessage message, void* wparam, void*)
     {
+        if (Pvp::Active()) {
+            return;
+        }
         if (!wparam || batch.job != Job::Salvage || batch.stage != Stage::Running) {
             return;
         }

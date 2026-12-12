@@ -1,4 +1,5 @@
 #include "Common.h"
+#include "Pvp.h"
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/GameEntities/Agent.h>
@@ -29,6 +30,9 @@ namespace {
 
     void OnNameTag(GW::HookStatus* status, const GW::UI::UIMessage message, void* wparam, void*)
     {
+        if (Pvp::Active()) {
+            return;
+        }
         if (!wparam) {
             return;
         }

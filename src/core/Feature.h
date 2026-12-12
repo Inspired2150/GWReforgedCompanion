@@ -15,6 +15,8 @@ public:
     virtual void Update(float delta_seconds) { (void)delta_seconds; }
     // Called on the render thread inside an ImGui frame, only while the game interface is showing.
     virtual void Draw(IDirect3DDevice9* device) { (void)device; }
+    // Called every game frame of a PvP match, in place of Update and Draw: puts back whatever of the game's was changed.
+    virtual void Suspend() {}
     // Called just before the host shuts down.
     virtual void Shutdown() {}
     // True for what should step aside while the world map is open, leaving it to the map's own overlays.

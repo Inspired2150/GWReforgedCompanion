@@ -1,4 +1,5 @@
 #include "Common.h"
+#include "Pvp.h"
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/GameContainers/Array.h>
@@ -28,6 +29,9 @@ namespace {
     // The quest you choose yourself is the one to keep
     void OnSetActiveQuest(GW::HookStatus*, GW::UI::UIMessage, void* wparam, void*)
     {
+        if (Pvp::Active()) {
+            return;
+        }
         if (clock() < load_guard_until) {
             return; // the game picks a quest by itself when you arrive somewhere; that is not a choice of yours
         }

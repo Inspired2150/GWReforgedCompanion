@@ -31,6 +31,7 @@ public:
     };
 
     void Init() override;
+    void Suspend() override;
     void Update(float delta) override;
     void Draw(IDirect3DDevice9*) override;
     void Shutdown() override;

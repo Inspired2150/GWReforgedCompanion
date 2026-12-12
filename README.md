@@ -24,6 +24,8 @@ choose **More info**, then **Run anyway**. Some antivirus programs dislike any p
 - The launcher says when there is a newer version and, when you press **Update**, fetches it, swaps it in and loads it
   again. Your settings stay in `Documents\GWReforgedCompanion`.
 
+It switches itself off during PvP matches: nothing is drawn, it takes no input and does no work until the match is over.
+
 **Use at your own risk.** GW Companion reads and draws over a running game client, like other community tools do. It
 does not play the game for you, though it will sort your bags, or identify and salvage in bulk, when you ask it to. It
 is not endorsed by ArenaNet, and you are responsible for following the game's rules.
