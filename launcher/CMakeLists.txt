@@ -1,5 +1,9 @@
+string(REPLACE "." "," PROJECT_VERSION_COMMAS "${GW_COMPANION_VERSION}")
+configure_file(app.rc.in "${CMAKE_CURRENT_BINARY_DIR}/app.rc" @ONLY)
+
 add_executable(GWCompanionLauncher WIN32
     main.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/app.rc"
     "${PROJECT_SOURCE_DIR}/src/core/Fonts.cpp")
 target_include_directories(GWCompanionLauncher PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_compile_options(GWCompanionLauncher PRIVATE /W4 /WX)

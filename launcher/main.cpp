@@ -27,11 +27,13 @@ namespace {
     constexpr float kTitleBar = 46.f;
     constexpr wchar_t kGameWindowClass[] = L"ArenaNet_Dx_Window_Class";
     constexpr wchar_t kDllName[] = L"GWCompanion.dll";
+    constexpr int kIcon = 101; // app.rc
 
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* context = nullptr;
     IDXGISwapChain* swap_chain = nullptr;
     ID3D11RenderTargetView* target_view = nullptr;
+    ID3D11ShaderResourceView* emblem = nullptr; // the icon, for the window itself
 
     struct Client {
         DWORD pid = 0;
@@ -276,6 +278,35 @@ namespace {
         }
     }
 
+    void CreateEmblem(const HINSTANCE instance)
+    {
+        constexpr int size = 96;
+        const auto icon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(kIcon), IMAGE_ICON, size, size, LR_DEFAULTCOLOR));
+        ICONINFO info = {};
+        if (!icon || !GetIconInfo(icon, &info)) {
+            return;
+        }
+        BITMAPINFO format = {};
+        format.bmiHeader = {sizeof(BITMAPINFOHEADER), size, -size, 1, 32, BI_RGB};
+        std::vector<uint32_t> pixels(size * size);
+        const auto screen = GetDC(nullptr);
+        const bool read = GetDIBits(screen, info.hbmColor, 0, size, pixels.data(), &format, DIB_RGB_COLORS) == size;
+        ReleaseDC(nullptr, screen);
+        DeleteObject(info.hbmColor);
+        DeleteObject(info.hbmMask);
+        DestroyIcon(icon);
+        if (!read) {
+            return;
+        }
+        const D3D11_TEXTURE2D_DESC desc = {size, size, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE};
+        const D3D11_SUBRESOURCE_DATA data = {pixels.data(), size * sizeof(uint32_t)};
+        ID3D11Texture2D* texture = nullptr;
+        if (SUCCEEDED(device->CreateTexture2D(&desc, &data, &texture))) {
+            device->CreateShaderResourceView(texture, nullptr, &emblem);
+            texture->Release();
+        }
+    }
+
     // ---- the window ----
 
     LRESULT CALLBACK WindowProc(const HWND window, const UINT message, const WPARAM wparam, const LPARAM lparam)
@@ -316,12 +347,8 @@ namespace {
 
     void DrawBrand(ImDrawList* draw_list, const ImVec2& origin)
     {
-        const ImVec2 centre{origin.x + 56.f, origin.y + 70.f};
-        // the emblem: nested gold diamonds
-        const ImU32 colors[] = {GwUi::kGoldDim, IM_COL32(236, 190, 70, 255), IM_COL32(255, 222, 120, 255), IM_COL32(120, 80, 20, 255)};
-        for (int i = 0; i < 4; i++) {
-            const auto r = 34.f - static_cast<float>(i) * 7.f;
-            draw_list->AddQuadFilled({centre.x, centre.y - r}, {centre.x + r * 0.86f, centre.y}, {centre.x, centre.y + r}, {centre.x - r * 0.86f, centre.y}, colors[i]);
+        if (emblem) {
+            draw_list->AddImage(reinterpret_cast<ImTextureID>(emblem), {origin.x + 14.f, origin.y + 28.f}, {origin.x + 98.f, origin.y + 112.f});
         }
         ImGui::PushFont(Fonts::Main(), Fonts::Px(Fonts::Size::large));
         draw_list->AddText({origin.x + 112.f, origin.y + 38.f}, GwUi::kGold, "GW Companion");
@@ -470,7 +497,7 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, int)
     dll_path = std::filesystem::path(exe).parent_path() / kDllName;
     LoadSettings();
 
-    WNDCLASSEXW window_class = {sizeof(window_class), CS_CLASSDC | CS_DROPSHADOW, WindowProc, 0, 0, instance, nullptr, LoadCursorW(nullptr, IDC_ARROW), nullptr, nullptr, L"GWCompanionLauncher", nullptr};
+    WNDCLASSEXW window_class = {sizeof(window_class), CS_CLASSDC | CS_DROPSHADOW, WindowProc, 0, 0, instance, LoadIconW(instance, MAKEINTRESOURCEW(kIcon)), LoadCursorW(nullptr, IDC_ARROW), nullptr, nullptr, L"GWCompanionLauncher", nullptr};
     RegisterClassExW(&window_class);
     const auto window = CreateWindowExW(0, window_class.lpszClassName, L"GW Companion", WS_POPUP | WS_MINIMIZEBOX | WS_VISIBLE, 0, 0, kWidth, kHeight, nullptr, nullptr, instance, nullptr);
     // centre on the screen
@@ -491,9 +518,14 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, int)
     Fonts::Build();
     ImGui_ImplWin32_Init(window);
     ImGui_ImplDX11_Init(device, context);
+    CreateEmblem(instance);
 
     Scan();
     SetStatus(clients.empty() ? "Waiting for Guild Wars to start." : "Ready.", GwUi::kMuted);
+    // started from inside the zip, the launcher is alone in a temporary folder
+    if (!std::filesystem::exists(dll_path)) {
+        SetStatus("Extract the whole zip first: GWCompanion.dll is not beside the launcher.", GwUi::kRed);
+    }
 
     bool running = true;
     MSG message = {};
@@ -542,6 +574,7 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, int)
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
     ReleaseTarget();
+    if (emblem) emblem->Release();
     if (swap_chain) swap_chain->Release();
     if (context) context->Release();
     if (device) device->Release();

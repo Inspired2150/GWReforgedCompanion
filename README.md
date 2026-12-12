@@ -7,6 +7,15 @@ a handful of things the game never had are added along the way, like a proper va
 It runs on its own, with its own launcher and settings, and it happily sits next to GWToolbox++ if you use that too.
 It started from a copy of GWToolbox++'s code but is a separate project now (credits are in [NOTICE.md](NOTICE.md)).
 
+## Download
+
+1. Get `GWCompanion-<version>.zip` from the [latest release](https://github.com/Inspired2150/GWReforgedCompanion/releases/latest).
+2. Extract the whole zip into a folder of its own.
+3. Start Guild Wars, double-click `GWCompanionLauncher.exe` and press **Load**.
+
+Nothing else needs installing. The program is not code-signed, so Windows may say it "protected your PC" the first time:
+choose **More info**, then **Run anyway**. Some antivirus programs dislike any program that loads into a game.
+
 ## What you get
 
 **Your party and the fight**
@@ -26,8 +35,8 @@ It started from a copy of GWToolbox++'s code but is a separate project now (cred
 **Maps and getting around**
 - A minimap and a mission map overlay that show the ground you can actually walk on. The minimap can paint it with the
   zone's own ground textures, read from your Gw.dat.
-- A soft fog of war over the ground you have not been near yet, so what is explored shows at a glance. It is kept
-  between visits, and starts fresh in dungeons, whose levels are laid out again each time.
+- A soft fog of war over the ground you have not been near yet, so what is explored shows at a glance. It starts
+  fresh every time you enter a zone.
 - Exits and dungeon entrances are marked, and pointing at one tells you where it leads. The way out of a dungeon is
   learned from where you appear the first time you walk in. Shrines, chests, merchants, collectors, storage, rune
   vendors, lost notes and dungeon maps and the like get their own icons, enemies show up as skulls (a horned one for

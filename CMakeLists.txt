@@ -30,6 +30,8 @@ add_compile_definitions(
     "GW_COMPANION_VERSION=\"${GW_COMPANION_VERSION}\""
 )
 add_compile_options(/permissive- /utf-8 /constexpr:depth2048 /constexpr:steps10000000 /bigobj)
+# what we hand out names only its debug file, not the folders of the machine that built it
+add_link_options(/PDBALTPATH:%_PDB%)
 
 include(deps)
 
