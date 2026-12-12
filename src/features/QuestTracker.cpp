@@ -220,6 +220,46 @@ namespace {
         }
     }
 
+    // In a mission, and wherever else the game sets objectives for the area, those lead the tracker in place of your quest.
+    // Read again only when they change.
+    std::vector<std::unique_ptr<Objective>> mission_objectives;
+    EncString mission_name;
+
+    bool RefreshMissionObjectives()
+    {
+        static std::wstring last;
+        static GW::Constants::MapID last_map{};
+        std::wstring now;
+        const auto world = GW::GetWorldContext();
+        if (world && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable) {
+            for (const auto& objective : world->mission_objectives) {
+                if (objective.enc_str && (objective.type & OBJECTIVE_FLAG_BULLET)) {
+                    now += (objective.type & OBJECTIVE_FLAG_COMPLETED) ? L'+' : L'-';
+                    now += objective.enc_str;
+                    now += L'\n';
+                }
+            }
+        }
+        const auto map = GW::Map::GetMapID();
+        if (now == last && map == last_map) {
+            return !mission_objectives.empty();
+        }
+        last = now;
+        last_map = map;
+        mission_objectives.clear();
+        if (!now.empty()) {
+            for (const auto& objective : world->mission_objectives) {
+                if (objective.enc_str && (objective.type & OBJECTIVE_FLAG_BULLET)) {
+                    mission_objectives.push_back(std::make_unique<Objective>(objective.enc_str, (objective.type & OBJECTIVE_FLAG_COMPLETED) != 0));
+                }
+            }
+            const auto area = GW::Map::GetCurrentMapInfo();
+            mission_name.reset(area && area->name_id ? area->name_id : 3);
+            Log::Log("quest tracker: %zu mission objectives on map %u", mission_objectives.size(), static_cast<unsigned>(map));
+        }
+        return !mission_objectives.empty();
+    }
+
     std::string FormatDistance(const float distance)
     {
         char text[32];
@@ -615,6 +655,7 @@ void QuestTracker::Shutdown()
         quest_log_original = nullptr;
     }
     objectives.clear();
+    mission_objectives.clear();
     quest_names.clear();
 }
 
@@ -685,6 +726,8 @@ void QuestTracker::Draw(IDirect3DDevice9*)
     }
     const bool has_quest = active_quest_id != GW::Constants::QuestID::None;
     const auto active = has_quest ? GW::QuestMgr::GetQuest(active_quest_id) : nullptr;
+    const bool on_mission = RefreshMissionObjectives();
+    const auto leading_id = on_mission ? GW::Constants::QuestID::None : active_quest_id;
     const auto distance_to = [player](const GW::Quest& quest) {
         return std::isfinite(quest.marker.x) && std::isfinite(quest.marker.y) ? std::hypot(quest.marker.x - player->pos.x, quest.marker.y - player->pos.y) : -1.f;
     };
@@ -726,7 +769,7 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             };
             for (auto& quest : *log) {
                 // the log's "Primary ..." groups: your main quests, and the main quests of each region, such as "Primary Norn Quests"
-                if (!quest.name || quest.quest_id == active_quest_id || !(quest.IsPrimary() || quest.IsAreaPrimary())) {
+                if (!quest.name || quest.quest_id == leading_id || !(quest.IsPrimary() || quest.IsAreaPrimary())) {
                     continue;
                 }
                 if (!story) {
@@ -745,7 +788,7 @@ void QuestTracker::Draw(IDirect3DDevice9*)
         }
         if (options.show_area_quests) {
             for (auto& quest : *log) {
-                if (!quest.name || quest.quest_id == active_quest_id || (story && quest.quest_id == story->quest_id) || quest.map_to != map_id) {
+                if (!quest.name || quest.quest_id == leading_id || (story && quest.quest_id == story->quest_id) || quest.map_to != map_id) {
                     continue;
                 }
                 nearby.push_back({quest.quest_id, QuestName(quest), distance_to(quest)});
@@ -777,7 +820,7 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             objectives = ParseObjectives(active->objectives);
         }
     }
-    if (!has_quest && !story && nearby.empty()) {
+    if (!has_quest && !on_mission && !story && nearby.empty()) {
         return;
     }
 
@@ -814,11 +857,14 @@ void QuestTracker::Draw(IDirect3DDevice9*)
         float y = 0.f;
         bool hovered = false;
 
-        // ---- the quest you are on: the story marker, its name, what to do ----
-        if (has_quest) {
+        // ---- the mission you are in, or else the quest you are on: the story marker, its name, what to do ----
+        const auto led = on_mission ? nullptr : active;
+        const auto goes_to = on_mission ? static_cast<GW::Constants::MapID>(0) : active_quest_map;
+        const auto& steps = on_mission ? mission_objectives : objectives;
+        if (has_quest || on_mission) {
             // the arrow turns with the camera towards the way to your quest, and rests pointing down without one
             ImVec2 towards{0.f, 1.f};
-            if (options.arrow_points) {
+            if (options.arrow_points && !on_mission) {
                 float x = 0.f, y_world = 0.f;
                 bool known = heading_provider && heading_provider(x, y_world);
                 if (!known && active && std::isfinite(active->marker.x) && std::isfinite(active->marker.y)) {
@@ -839,7 +885,7 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             paint.Pin(towards);
 
             std::string distance;
-            if (options.show_distance) {
+            if (options.show_distance && !on_mission) {
                 float value = 0.f;
                 if (!(distance_provider && distance_provider(value) && value > 0.f)) {
                     value = active && active->map_to == map_id ? distance_to(*active) : -1.f;
@@ -849,14 +895,14 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                 }
             }
             const auto distance_width = distance.empty() ? 0.f : paint.Measure(font, TITLE, distance).x;
-            const auto title = active_quest_name.string();
+            const auto title = on_mission ? mission_name.string() : active_quest_name.string();
             const auto title_wrap = wrap - (distance.empty() ? 0.f : distance_width + 8.f);
             const auto title_height = std::max(TITLE, paint.Measure(font, TITLE, title, title_wrap).y);
             if (paint.Row(0.f, 5.f + title_height, nullptr, hovered)) {
                 options.collapsed = !options.collapsed;
             }
             if (hovered) {
-                auto body = active ? QuestText(*active) : std::string();
+                auto body = led ? QuestText(*led) : std::string();
                 if (body.size() > 700) {
                     body.resize(700);
                     body += "...";
@@ -870,9 +916,9 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             y = 5.f + title_height + 5.f;
 
             std::string where;
-            if (options.show_location && active_quest_map != static_cast<GW::Constants::MapID>(0) && active_quest_map != map_id) {
-                where = GameData::MapName(active_quest_map)->string();
-                const auto info = GW::Map::GetMapInfo(active_quest_map);
+            if (options.show_location && goes_to != static_cast<GW::Constants::MapID>(0) && goes_to != map_id) {
+                where = GameData::MapName(goes_to)->string();
+                const auto info = GW::Map::GetMapInfo(goes_to);
                 const auto here = GW::Map::GetCurrentMapInfo();
                 if (!where.empty() && info && here && info->continent != here->continent && *ContinentName(info->continent)) {
                     where += std::format(" ({})", ContinentName(info->continent));
@@ -883,39 +929,39 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             if (!where.empty()) {
                 static GW::Constants::MapID hub_from{}, hub_to{}, hub_map{};
                 static ULONGLONG hub_at = 0;
-                if (hub_from != map_id || hub_to != active_quest_map || GetTickCount64() - hub_at > 5000) {
+                if (hub_from != map_id || hub_to != goes_to || GetTickCount64() - hub_at > 5000) {
                     hub_from = map_id;
-                    hub_to = active_quest_map;
+                    hub_to = goes_to;
                     hub_at = GetTickCount64();
-                    hub_map = WorldMap::FindMapPath(map_id, active_quest_map).empty() ? WorldMap::TravelHub(map_id, active_quest_map) : GW::Constants::MapID::None;
+                    hub_map = WorldMap::FindMapPath(map_id, goes_to).empty() ? WorldMap::TravelHub(map_id, goes_to) : GW::Constants::MapID::None;
                 }
-                if (hub_map != GW::Constants::MapID::None && hub_from == map_id && hub_to == active_quest_map) {
+                if (hub_map != GW::Constants::MapID::None && hub_from == map_id && hub_to == goes_to) {
                     hub = GameData::MapName(hub_map)->string();
                 }
             }
 
             if (!options.collapsed) {
                 // what is to be done, in italics like a story step, and what is done, struck through, in the order the quest log has them
-                const bool anything_left = std::ranges::any_of(objectives, [](const auto& objective) { return !objective->completed; });
-                y = DrawObjectives(paint, font, italic, objectives, y, TEXT_LEFT, right, TITLE, SMALL, active, false);
-                if (!anything_left && !objectives.empty()) {
+                const bool anything_left = std::ranges::any_of(steps, [](const auto& objective) { return !objective->completed; });
+                y = DrawObjectives(paint, font, italic, steps, y, TEXT_LEFT, right, TITLE, SMALL, led, false);
+                if (!anything_left && !steps.empty()) {
                     y += paint.Text(italic, TITLE, TEXT_LEFT, y, TEXT_COLOR, "All objectives complete.", wrap) + 3.f;
                 }
-                if (objectives.empty() && active) {
+                if (steps.empty() && led) {
                     y += paint.Text(italic, SMALL, TEXT_LEFT, y, DONE_COLOR, "Loading the objectives...", wrap) + 3.f;
                 }
                 y += 2.f;
                 if (!where.empty()) {
                     y += paint.Text(font, SMALL, TEXT_LEFT, y, SOFT_COLOR, "Travel to " + where + ".", right - TEXT_LEFT) + 3.f;
                 }
-                if (active && active_quest_map == map_id && !(std::isfinite(active->marker.x) && std::isfinite(active->marker.y))) {
+                if (led && goes_to == map_id && !(std::isfinite(led->marker.x) && std::isfinite(led->marker.y))) {
                     y += paint.Text(italic, SMALL, TEXT_LEFT, y, DONE_COLOR, "The game does not say where in this zone it goes, so there is no line to follow.", right - TEXT_LEFT) + 3.f;
                 }
                 if (!hub.empty()) {
                     y += paint.Text(italic, SMALL, TEXT_LEFT, y, EVENT_COLOR, "There is no way on foot from here. Travel to " + hub + " by the map first.", right - TEXT_LEFT) + 3.f;
                 }
                 // the way there goes through a mission outpost that is not yours yet: say so, rather than let the door refuse
-                if (const auto locked = active_quest_map != static_cast<GW::Constants::MapID>(0) ? WorldMap::LockedOnTheWay(map_id, active_quest_map) : GW::Constants::MapID::None; locked != GW::Constants::MapID::None) {
+                if (const auto locked = goes_to != static_cast<GW::Constants::MapID>(0) ? WorldMap::LockedOnTheWay(map_id, goes_to) : GW::Constants::MapID::None; locked != GW::Constants::MapID::None) {
                     const auto name = GameData::MapName(locked)->string();
                     if (!name.empty()) {
                         y += paint.Text(italic, SMALL, TEXT_LEFT, y, IM_COL32(236, 120, 104, 255), name + " is not unlocked yet, so its door will stay shut. Finish the missions before it first.", right - TEXT_LEFT) + 3.f;
@@ -924,7 +970,7 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             }
             else {
                 // folded: say what is hidden, so that a tracker that shows nothing is not a tracker with nothing to do
-                const auto left = static_cast<int>(std::ranges::count_if(objectives, [](const auto& objective) { return !objective->completed; }));
+                const auto left = static_cast<int>(std::ranges::count_if(steps, [](const auto& objective) { return !objective->completed; }));
                 const auto hint = left > 0 ? std::format("{} step{} to do. Click the name to unfold.", left, left == 1 ? "" : "s") : std::string("Click the name to unfold.");
                 y += paint.Text(italic, SMALL, TEXT_LEFT, y, DONE_COLOR, hint, wrap) + 3.f;
             }
