@@ -18,7 +18,7 @@ bool MapIcons::IsDungeonChest(const std::string& name)
     static const std::set<std::string> chests = {
         "chest of kathandrax", "hidesplitter's chest", "murakai's chest", "prismatic chest", "havok's chest", "chest of burrows", "frostmaw's chest",
         "dragrimmar chest", "destroyer chest", "zoldark's chest", "eldritch chest", "fendi's chest", "oola's chest", "arachni's spoils",
-        "chest of the slaver", "hierophant's chest", "mountain heart chest", "shiverpeak chest", "bogroot chest", "bogroot's chest", "chest of wintersday"};
+        "chest of the slaver", "hierophant's chest", "mountain heart chest", "bogroot chest", "bogroot's chest", "chest of wintersday"};
     std::string lower = name;
     std::ranges::transform(lower, lower.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return chests.contains(lower);

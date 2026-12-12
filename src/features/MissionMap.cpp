@@ -98,6 +98,13 @@ namespace {
     constexpr float GWINCHES_PER_WORLD_MAP_UNIT = 96.f;
 
     constexpr float SAME_PLACE = 2500.f;
+
+    // The chest your storage is in: the same thing to you as the Xunlai agent beside it
+    bool IsStorageChest(const std::string& name)
+    {
+        return name == "Xunlai Chest";
+    }
+
     constexpr clock_t SCAN_INTERVAL_MS = 500;
     constexpr clock_t SAVE_INTERVAL_MS = 10000;
     constexpr float ICON_SCALE = 1.15f;
@@ -569,7 +576,7 @@ namespace {
             return;
         }
         for (const auto& record : entry->second) {
-            points.push_back({{record.x, record.y}, {}, record.name, static_cast<PointKind>(std::clamp(record.kind, 0, 3)), false});
+            points.push_back({{record.x, record.y}, {}, record.name, IsStorageChest(record.name) ? PointKind::Npc : static_cast<PointKind>(std::clamp(record.kind, 0, 3)), false});
         }
     }
 
@@ -716,11 +723,12 @@ namespace {
             if (decoded.empty()) {
                 continue;
             }
-            const bool chest = ContainsWord(decoded, "chest");
+            const bool storage = IsStorageChest(decoded);
+            const bool chest = !storage && ContainsWord(decoded, "chest");
             const bool shrine = ContainsWord(decoded, "shrine");
             // "Dungeon Lock", "Boss Lock": where a dungeon's key goes
             const bool lock = gadget && !chest && ContainsWord(decoded, "lock");
-            if ((gadget && !chest && !shrine && !lock) || ContainsWord(decoded, "invisible")) {
+            if ((gadget && !chest && !shrine && !lock && !storage) || ContainsWord(decoded, "invisible")) {
                 continue;
             }
             const auto kind = chest ? PointKind::Chest : lock ? PointKind::Lock : shrine ? PointKind::Shrine : PointKind::Npc;
@@ -1158,6 +1166,11 @@ namespace {
 
     const char* ServiceTag(const std::string& name, const char*& glyph, MapIcons::Icon& icon)
     {
+        if (IsStorageChest(name)) {
+            glyph = ICON_FA_ARCHIVE;
+            icon = MapIcons::Icon::Bank;
+            return "storage";
+        }
         const auto open = name.find('[');
         if (open == std::string::npos) {
             return nullptr;
@@ -1203,6 +1216,15 @@ namespace {
             return false;
         }
         return std::ranges::any_of(tameable_species, [&](const char* species) { return HasWord(lower, species); });
+    }
+
+    // Storage is found in towns and outposts only. A mission's map is also its outpost's, so what was seen there is not
+    // to be shown once the mission is under way.
+    bool IsStorageLeftInTown(const Point& point)
+    {
+        const char* glyph = nullptr;
+        auto icon = MapIcons::Icon::Npc;
+        return !point.seen && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable && ServiceTag(point.name, glyph, icon) && icon == MapIcons::Icon::Bank;
     }
 
     // Storage chests stand in pairs and rows: the first of them in a spot is marked, and the others near it are not
@@ -1273,7 +1295,7 @@ namespace {
             if (point.kind != PointKind::Chest && ground_painted && options.show_game_icons && GameMapIcons::Near(point.game.x, point.game.y, 250.f)) {
                 continue;
             }
-            if (point.kind == PointKind::Npc && IsRepeatedBank(point, drawn_banks)) {
+            if (point.kind == PointKind::Npc && (IsStorageLeftInTown(point) || IsRepeatedBank(point, drawn_banks))) {
                 continue;
             }
             const auto pos = view.GameToScreen(point.game);
@@ -1648,7 +1670,7 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
         for (const auto& point : points) {
             const char* glyph = nullptr;
             auto icon = MapIcons::Icon::Npc;
-            if (point.kind != PointKind::Npc || !ServiceTag(point.name, glyph, icon) || GameMapIcons::Near(point.game.x, point.game.y, 250.f) || IsRepeatedBank(point, drawn_banks)) {
+            if (point.kind != PointKind::Npc || !ServiceTag(point.name, glyph, icon) || GameMapIcons::Near(point.game.x, point.game.y, 250.f) || IsStorageLeftInTown(point) || IsRepeatedBank(point, drawn_banks)) {
                 continue;
             }
             const auto at = to_screen(point.game.x, point.game.y);

@@ -176,9 +176,11 @@ void GwTooltip::Text(ImDrawList* draw_list, ImFont* font, const float size, cons
 
 void GwTooltip::Map(const std::string& text, const ImVec2& at, const std::function<ImVec2(float, float)>& to_screen)
 {
-    if (text.empty()) {
+    static int spoken_in = -1; // the frame that last had a map tooltip
+    if (text.empty() || spoken_in == ImGui::GetFrameCount()) {
         return;
     }
+    spoken_in = ImGui::GetFrameCount();
     std::vector<Line> lines;
     for (size_t from = 0; from <= text.size();) {
         const auto to = std::min(text.find('\n', from), text.size());
