@@ -116,14 +116,6 @@ namespace {
             return TRUE;
         }
 
-        // a drag on something we show that the game has elsewhere goes to the game there
-        if (LPARAM told = 0; !game_keeps_mouse && Input::RemappedDrag(message, wparam, lparam, told)) {
-            if (message == WM_LBUTTONDOWN) {
-                CallWindowProcW(previous_wndproc, window, WM_MOUSEMOVE, 0, told);
-            }
-            return CallWindowProcW(previous_wndproc, window, message, wparam, told);
-        }
-
         switch (message) {
             case WM_MOUSELEAVE:
             case WM_NCMOUSELEAVE:

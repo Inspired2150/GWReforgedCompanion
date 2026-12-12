@@ -8,10 +8,4 @@ namespace Input {
 
     // True once if a right click happened inside the rectangle since the last frame.
     bool ConsumeRightClickIn(const ImVec2& min, const ImVec2& max, ImVec2* position = nullptr);
-
-    // A drag that begins in this area of the screen is told to the game as if it began at `as_if`: for turning a figure
-    // that is shown somewhere else than where the game has it. To be asked every frame; lapses otherwise.
-    void RemapDrag(const ImVec2& min, const ImVec2& max, const ImVec2& as_if);
-    // For the host: whether this mouse message belongs to such a drag, and if so where the game is to think it was.
-    bool RemappedDrag(UINT message, WPARAM wparam, LPARAM lparam, LPARAM& told);
 } // namespace Input
