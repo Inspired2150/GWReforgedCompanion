@@ -2,8 +2,8 @@
 
 #include <GWCA/Managers/UIMgr.h>
 
-// Where the game's own tooltip is on screen. The companion draws after the game, so anything it paints would otherwise
-// cover the text, and the item tools square off its corners.
+// The game's own tooltip: where it is on screen (the companion draws after the game, so anything it paints would
+// otherwise cover the text), and what it says, for showing the words in a panel of our own.
 namespace GameTooltip {
     // The tooltip is a window directly under the top frame; its outer rectangle is the whole panel.
     inline bool IsTooltipFrame(const GW::UI::Frame* frame)
@@ -13,6 +13,30 @@ namespace GameTooltip {
         }
         const auto* parent = frame->relation.GetParent();
         return parent && parent->frame_id == 1;
+    }
+
+    // The words of a tooltip that is only words, as the game encodes them. False for none, and for the tooltips of items
+    // and skills, which carry numbers instead.
+    inline bool Text(std::wstring& encoded)
+    {
+        const auto info = GW::UI::GetCurrentTooltip();
+        if (!info || !info->payload || info->payload_len < 4 || info->payload_len > 1024 || info->payload_len % 2) {
+            return false;
+        }
+        const auto words = reinterpret_cast<const wchar_t*>(info->payload);
+        encoded.assign(words, wcsnlen(words, info->payload_len / 2));
+        return !encoded.empty() && GW::UI::IsValidEncStr(encoded.c_str());
+    }
+
+    // Puts the game's tooltip out of sight; the game makes a new one for the next thing pointed at. Game thread only.
+    inline void Hide()
+    {
+        for (uint32_t id = 1; id < 4096; id++) {
+            const auto frame = GW::UI::GetFrameById(id);
+            if (IsTooltipFrame(frame)) {
+                GW::UI::SetFrameVisible(frame, false);
+            }
+        }
     }
 
     // False when no tooltip is showing. Render thread.

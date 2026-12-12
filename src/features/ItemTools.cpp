@@ -19,7 +19,6 @@
 #include <GWCA/Utilities/Scanner.h>
 
 #include "../core/EncString.h"
-#include "../core/GameTooltip.h"
 #include "../core/Input.h"
 #include "../core/Prices.h"
 #include "../core/QuestGuard.h"
@@ -875,171 +874,6 @@ namespace {
             }
         }
         return ids;
-    }
-
-    std::set<uint32_t> frames_before_tooltip;
-    clock_t tooltip_seen_at = 0;
-    bool tooltip_logged = false;
-    int tooltips_logged = 0;
-
-    void CaptureTooltips()
-    {
-        if (!options.capture_tooltips || tooltips_logged >= 8) {
-            return;
-        }
-        const auto tooltip = GW::UI::GetCurrentTooltip();
-        if (!tooltip) {
-            tooltip_logged = false;
-            tooltip_seen_at = 0;
-            static clock_t last_baseline = 0;
-            if (clock() - last_baseline > CLOCKS_PER_SEC / 2) {
-                last_baseline = clock();
-                frames_before_tooltip = VisibleFrames();
-            }
-            return;
-        }
-        if (tooltip_logged) {
-            return;
-        }
-        if (!tooltip_seen_at) {
-            tooltip_seen_at = clock();
-        }
-        if (clock() - tooltip_seen_at < CLOCKS_PER_SEC / 3) {
-            return; // give the tooltip a moment to be built
-        }
-        tooltip_logged = true;
-        tooltips_logged++;
-        const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-        POINT cursor{};
-        GetCursorPos(&cursor);
-        if (const auto window = GW::MemoryMgr::GetGWWindowHandle()) {
-            ScreenToClient(window, &cursor);
-        }
-        const auto render_rva = tooltip->render && *tooltip->render ? reinterpret_cast<uintptr_t>(*tooltip->render) - base : 0;
-        Log::Log("tooltip probe #%d: bits=0x%X render=+0x%X payload_len=%u payload0=0x%X unk=%X,%X,%X,%X cursor=%ld,%ld", tooltips_logged, tooltip->bit_field, static_cast<unsigned>(render_rva), tooltip->payload_len, tooltip->payload && tooltip->payload_len >= 4 ? tooltip->payload[0] : 0u, tooltip->unk1, tooltip->unk2, tooltip->unk3, tooltip->unk4, cursor.x, cursor.y);
-        if (const auto hovered = GW::Items::GetHoveredItem()) {
-            Log::Log("tooltip probe #%d: hovered item id=%u model=%u type=%u", tooltips_logged, hovered->item_id, hovered->model_id, static_cast<unsigned>(hovered->type));
-        }
-        const auto root = GW::UI::GetRootFrame();
-        int shown = 0;
-        for (const auto id : VisibleFrames()) {
-            if (frames_before_tooltip.contains(id) || shown >= 40) {
-                continue;
-            }
-            const auto frame = GW::UI::GetFrameById(id);
-            if (!frame) {
-                continue;
-            }
-            shown++;
-            const auto top_left = frame->position.GetContentTopLeft(root);
-            const auto bottom_right = frame->position.GetContentBottomRight(root);
-            const auto* parent = frame->relation.parent ? frame->relation.GetParent() : nullptr;
-            const auto callback_rva = frame->frame_callbacks.size() && frame->frame_callbacks[0].callback ? reinterpret_cast<uintptr_t>(frame->frame_callbacks[0].callback) - base : 0;
-            if (parent && parent->frame_id == 1 && frame->child_offset_id == 0xFFFFFFFF && frame->template_type == 2) {
-                const auto outer_top_left = frame->position.GetTopLeftOnScreen(frame);
-                const auto outer_bottom_right = frame->position.GetBottomRightOnScreen(frame);
-                const auto& position = frame->position;
-                Log::Log("tooltip probe #%d: TOOLTIP FRAME %u outer=%.0f,%.0f-%.0f,%.0f content=%.0f,%.0f-%.0f,%.0f raw l=%.1f b=%.1f r=%.1f t=%.1f content l=%.1f b=%.1f r=%.1f t=%.1f screen l=%.1f b=%.1f r=%.1f t=%.1f scale=%.3f viewport=%.0fx%.0f", tooltips_logged, id, outer_top_left.x, outer_top_left.y, outer_bottom_right.x, outer_bottom_right.y, top_left.x, top_left.y, bottom_right.x, bottom_right.y, position.left, position.bottom, position.right, position.top, position.content_left, position.content_bottom, position.content_right, position.content_top, position.screen_left, position.screen_bottom, position.screen_right, position.screen_top, position.scale_factor, position.viewport_width, position.viewport_height);
-            }
-            Log::Log("tooltip probe #%d: new frame %u parent=%u offset=0x%X type=%u template=%u layout=%u state=0x%X vis=0x%X callbacks=%u first=+0x%X rect=%.0f,%.0f-%.0f,%.0f", tooltips_logged, id, parent ? parent->frame_id : 0u, frame->child_offset_id, frame->type, frame->template_type, frame->frame_layout, frame->frame_state, frame->visibility_flags, static_cast<unsigned>(frame->frame_callbacks.size()), static_cast<unsigned>(callback_rva), top_left.x, top_left.y, bottom_right.x, bottom_right.y);
-        }
-        Log::Log("tooltip probe #%d: %d new frames", tooltips_logged, shown);
-    }
-
-
-    // ---- square tooltips ----
-    // The game draws tooltips itself, with rounded corners about 6 px across. The tooltip is a window directly under the
-    // top frame; its outer rectangle is the whole panel. The corners are filled in and the border is carried round them.
-
-    // Fills the sliver between a rounded corner and the square corner around it
-    void FillCorner(ImDrawList* draw_list, const ImVec2& corner, const ImVec2& centre, const float radius, const float from, const float to, const ImU32 color)
-    {
-        constexpr int segments = 8;
-        const auto uv = draw_list->_Data->TexUvWhitePixel;
-        draw_list->PrimReserve(segments * 3, segments + 2);
-        const auto base = static_cast<ImDrawIdx>(draw_list->_VtxCurrentIdx);
-        draw_list->PrimWriteVtx(corner, uv, color);
-        for (int i = 0; i <= segments; i++) {
-            const auto angle = from + (to - from) * static_cast<float>(i) / segments;
-            draw_list->PrimWriteVtx({centre.x + std::cos(angle) * radius, centre.y + std::sin(angle) * radius}, uv, color);
-        }
-        for (int i = 0; i < segments; i++) {
-            draw_list->PrimWriteIdx(base);
-            draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(base + 1 + i));
-            draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(base + 2 + i));
-        }
-    }
-
-    // A band of a circle between two radii, from one angle to another
-    void FillBand(ImDrawList* draw_list, const ImVec2& centre, const float inner, const float outer, const float from, const float to, const ImU32 color)
-    {
-        constexpr int segments = 10;
-        const auto uv = draw_list->_Data->TexUvWhitePixel;
-        draw_list->PrimReserve(segments * 6, (segments + 1) * 2);
-        const auto base = static_cast<ImDrawIdx>(draw_list->_VtxCurrentIdx);
-        for (int i = 0; i <= segments; i++) {
-            const auto angle = from + (to - from) * static_cast<float>(i) / segments;
-            const auto c = std::cos(angle), s = std::sin(angle);
-            draw_list->PrimWriteVtx({centre.x + c * inner, centre.y + s * inner}, uv, color);
-            draw_list->PrimWriteVtx({centre.x + c * outer, centre.y + s * outer}, uv, color);
-        }
-        for (int i = 0; i < segments; i++) {
-            const auto a = static_cast<ImDrawIdx>(base + i * 2);
-            draw_list->PrimWriteIdx(a);
-            draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(a + 1));
-            draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(a + 3));
-            draw_list->PrimWriteIdx(a);
-            draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(a + 3));
-            draw_list->PrimWriteIdx(static_cast<ImDrawIdx>(a + 2));
-        }
-    }
-
-    // A square frame around the game's tooltip: the rounded panel stays as it is, inside a one-pixel border with square
-    // corners, with the gap between them filled the way the panel itself is (black, about 84% opaque).
-    void DrawSquareTooltip()
-    {
-        ImVec2 min, max;
-        if (!GameTooltip::Rect(min, max)) {
-            return;
-        }
-        const auto draw_list = ImGui::GetBackgroundDrawList();
-        const auto x0 = std::round(min.x), y0 = std::round(min.y), x1 = std::round(max.x), y1 = std::round(max.y);
-        constexpr float radius = 6.f; // the game's corner
-        constexpr float margin = 3.f; // how far the frame stands off the panel
-        const auto fill = IM_COL32(0, 0, 0, 214);
-        const auto border = IM_COL32(157, 157, 157, 255);
-        constexpr float pi = 3.14159265f;
-
-        // the corners of the panel itself
-        FillCorner(draw_list, {x0, y0}, {x0 + radius, y0 + radius}, radius, pi, 1.5f * pi, fill);
-        FillCorner(draw_list, {x1, y0}, {x1 - radius, y0 + radius}, radius, 1.5f * pi, 2.f * pi, fill);
-        FillCorner(draw_list, {x1, y1}, {x1 - radius, y1 - radius}, radius, 0.f, 0.5f * pi, fill);
-        FillCorner(draw_list, {x0, y1}, {x0 + radius, y1 - radius}, radius, 0.5f * pi, pi, fill);
-
-        // the game's own border, straight along the sides and curved at the corners, is covered over with near-black so
-        // that only the square frame shows
-        const auto cover = IM_COL32(0, 0, 0, 238);
-        draw_list->AddRectFilled({x0 + radius, y0}, {x1 - radius, y0 + 2.f}, cover);
-        draw_list->AddRectFilled({x0 + radius, y1 - 2.f}, {x1 - radius, y1}, cover);
-        draw_list->AddRectFilled({x0, y0 + radius}, {x0 + 2.f, y1 - radius}, cover);
-        draw_list->AddRectFilled({x1 - 2.f, y0 + radius}, {x1, y1 - radius}, cover);
-        FillBand(draw_list, {x0 + radius, y0 + radius}, radius - 2.6f, radius + 0.6f, pi, 1.5f * pi, cover);
-        FillBand(draw_list, {x1 - radius, y0 + radius}, radius - 2.6f, radius + 0.6f, 1.5f * pi, 2.f * pi, cover);
-        FillBand(draw_list, {x1 - radius, y1 - radius}, radius - 2.6f, radius + 0.6f, 0.f, 0.5f * pi, cover);
-        FillBand(draw_list, {x0 + radius, y1 - radius}, radius - 2.6f, radius + 0.6f, 0.5f * pi, pi, cover);
-
-        // the band around the panel
-        draw_list->AddRectFilled({x0 - margin, y0 - margin}, {x1 + margin, y0}, fill);
-        draw_list->AddRectFilled({x0 - margin, y1}, {x1 + margin, y1 + margin}, fill);
-        draw_list->AddRectFilled({x0 - margin, y0}, {x0, y1}, fill);
-        draw_list->AddRectFilled({x1, y0}, {x1 + margin, y1}, fill);
-
-        // and the border on the outside of it
-        const auto left = x0 - margin, top = y0 - margin, right = x1 + margin, bottom = y1 + margin;
-        draw_list->AddRectFilled({left, top}, {right, top + 1.f}, border);
-        draw_list->AddRectFilled({left, bottom - 1.f}, {right, bottom}, border);
-        draw_list->AddRectFilled({left, top}, {left + 1.f, bottom}, border);
-        draw_list->AddRectFilled({right - 1.f, top}, {right, bottom}, border);
     }
 
     ImU32 RarityColor(const GW::Item* item)
@@ -1963,7 +1797,6 @@ void ItemTools::Update(float)
     if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
         return;
     }
-    CaptureTooltips();
     StepBatch();
     StepMoves();
     FlushCapturedTexts();
@@ -2008,9 +1841,6 @@ void ItemTools::Update(float)
 
 void ItemTools::Draw(IDirect3DDevice9*)
 {
-    if (options.square_tooltips) {
-        DrawSquareTooltip();
-    }
     if (options.right_click_menu && MenuAllowed() && !ImGui::GetIO().WantCaptureMouse) {
         if (const auto hovered = GW::Items::GetHoveredItem()) {
             const auto display = ImGui::GetIO().DisplaySize;
@@ -2048,8 +1878,6 @@ void ItemTools::DrawPage()
     if (options.show_quest_info) {
         ColorRow("Quest text color", &options.quest_color.value);
     }
-    Toggle("Square tooltips", &options.square_tooltips, "Squares off the rounded corners of the game's tooltips (items, skills and the rest).");
-    Toggle("Record tooltip details in the log", &options.capture_tooltips, "Writes what the game builds for the first few tooltips you hover to log.txt. Used to work out how to draw square tooltips.");
     Note("Added to the game's own tooltips. Quest items are matched to your quest log by their name, so a quest has to be in your log and its objectives loaded.");
     EndCard();
 }

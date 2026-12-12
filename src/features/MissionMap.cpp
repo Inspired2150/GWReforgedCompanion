@@ -12,6 +12,7 @@
 #include <GWCA/GameEntities/Pathing.h>
 #include <GWCA/GameEntities/Quest.h>
 #include <GWCA/Managers/AgentMgr.h>
+#include <GWCA/Context/WorldContext.h>
 #include <GWCA/Managers/GameThreadMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/QuestMgr.h>
@@ -1727,8 +1728,44 @@ void MissionMap::Draw(IDirect3DDevice9*)
     }
 
     const bool over_toggles = options.show_markers && DrawToggles(view);
+    // The game raises tooltips of its own for its icons under the paint. Their words are shown in our panel instead and
+    // the game's is put out of sight.
+    bool measured = true; // whether where the thing lies is known, for how far off it is
+    if (const auto mouse = ImGui::GetMousePos(); mouse.x >= view.top_left.x && mouse.x < view.bottom_right.x && mouse.y >= view.top_left.y && mouse.y < view.bottom_right.y) {
+        if (std::wstring words; GameTooltip::Text(words)) {
+            GW::GameThread::Enqueue([] { GameTooltip::Hide(); });
+            if (tooltip.empty()) {
+                static std::wstring shown;
+                static std::unique_ptr<EncString> decoded;
+                if (words != shown || !decoded) {
+                    shown = words;
+                    decoded = std::make_unique<EncString>(shown.c_str());
+                }
+                tooltip = decoded->string();
+                // the icon it speaks of is the one of the game's under the mouse
+                tooltip_at = mouse;
+                measured = false;
+                auto nearest = 24.f * 24.f;
+                if (const auto world = GW::GetWorldContext()) {
+                    for (const auto& icon : world->mission_map_icons) {
+                        const auto at = view.GameToScreen({icon.X, icon.Y});
+                        const auto gap = (at.x - mouse.x) * (at.x - mouse.x) + (at.y - mouse.y) * (at.y - mouse.y);
+                        if (gap < nearest) {
+                            nearest = gap;
+                            tooltip_at = at;
+                            measured = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
     if (!over_toggles && !tooltip.empty()) {
-        GwTooltip::Map(tooltip, tooltip_at, [&view](const float x, const float y) { return view.GameToScreen({x, y}); });
+        std::function<ImVec2(float, float)> to_screen;
+        if (measured) {
+            to_screen = [&view](const float x, const float y) { return view.GameToScreen({x, y}); };
+        }
+        GwTooltip::Map(tooltip, tooltip_at, to_screen);
     }
     GwUi::PushTheme();
     if (ImGui::BeginPopup("##missionmapmenu")) {
