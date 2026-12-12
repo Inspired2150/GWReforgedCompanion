@@ -3466,54 +3466,135 @@ namespace {
         }
     }
 
-    // Moves the game's inventory window by so many pixels. Its stored numbers are offsets from whichever edges or middle of
-    // the screen it is pinned to, so how they move its sides is found by trying each, and the two are then solved for.
-    void MoveGameWindow(const ImVec2& by, const ImVec2& pixels)
+    // Moves the game's inventory window by so much in the numbers the game keeps for it. It is pinned by a single point
+    // (both corners it stores are that point), so both move together.
+    void MoveGameWindow(const ImVec2& by)
     {
-        GW::GameThread::Enqueue([by, pixels] {
+        GW::GameThread::Enqueue([by] {
             const auto now = GW::UI::GetWindowPosition(GW::UI::WindowID_Inventory);
             if (!now) {
                 return;
             }
             auto moved = *now;
-            const auto solve = [&](const bool across) {
-                const auto axis = [across](const GW::UI::WindowPosition& at) { return across ? at.xAxis(1.f, false) : at.yAxis(1.f, false); };
-                const auto number = [across](GW::Vec2f& point) -> float& { return across ? point.x : point.y; };
-                const auto base = axis(*now);
-                const float size = base.y - base.x;
-                if (std::abs(size) < 1.f) {
-                    return false;
-                }
-                auto trial = *now;
-                number(trial.p1) += 10.f;
-                const auto first = axis(trial);
-                trial = *now;
-                number(trial.p2) += 10.f;
-                const auto second = axis(trial);
-                const float a = (first.x - base.x) / 10.f, b = (second.x - base.x) / 10.f;
-                const float c = (first.y - base.y) / 10.f, d = (second.y - base.y) / 10.f;
-                const float determinant = a * d - b * c;
-                if (std::abs(determinant) < 0.001f) {
-                    return false;
-                }
-                // both sides by the same amount, in the game's measure
-                const float wanted = (across ? by.x / pixels.x : by.y / pixels.y) * size;
-                number(moved.p1) += wanted * (d - b) / determinant;
-                number(moved.p2) += wanted * (a - c) / determinant;
-                return true;
-            };
-            const bool across = solve(true);
-            const bool down = solve(false);
+            moved.p1.x += by.x;
+            moved.p2.x += by.x;
+            moved.p1.y += by.y;
+            moved.p2.y += by.y;
             static int told = 0;
-            if (told < 4) {
+            if (told < 12) {
                 told++;
-                Log::Log("inventory window: moving the game's window by %.0f,%.0f pixels: state 0x%X p1 %.1f,%.1f p2 %.1f,%.1f to p1 %.1f,%.1f p2 %.1f,%.1f (solved %d %d)", by.x, by.y, now->state, now->p1.x, now->p1.y, now->p2.x, now->p2.y,
-                         moved.p1.x, moved.p1.y, moved.p2.x, moved.p2.y, across ? 1 : 0, down ? 1 : 0);
+                Log::Log("inventory window: moving the game's window: state 0x%X from %.1f,%.1f by %.1f,%.1f", now->state, now->p1.x, now->p1.y, by.x, by.y);
             }
-            if (across || down) {
-                GW::UI::SetWindowPosition(GW::UI::WindowID_Inventory, &moved);
-            }
+            GW::UI::SetWindowPosition(GW::UI::WindowID_Inventory, &moved);
         });
+    }
+
+    // Keeps the middle of the game's figure at a place on the screen. How the game's numbers turn into pixels (and which
+    // way) is not known beforehand, so it is learnt from what each step does.
+    void BringGameFigureTo(const ImVec2& target, const ImVec2& figure)
+    {
+        static ImVec2 per_pixel{1.f, 1.f};
+        static ImVec2 last_target{-1.f, -1.f};
+        static ImVec2 sent{}, from{};
+        static bool waiting = false;
+        static int tries = 0;
+        static int idle = 0; // steps in a row that moved nothing
+        static ULONGLONG sent_at = 0;
+        const auto now = GetTickCount64();
+        if (std::abs(target.x - last_target.x) > 1.f || std::abs(target.y - last_target.y) > 1.f) {
+            last_target = target;
+            tries = 0;
+        }
+        if (waiting) {
+            if (now - sent_at < 60) {
+                return;
+            }
+            waiting = false;
+            const ImVec2 went{figure.x - from.x, figure.y - from.y};
+            const auto learnt = [](const float asked, const float got, const float so_far) {
+                if (std::abs(asked) < 2.f || std::abs(got) < 1.f) {
+                    return so_far;
+                }
+                const float ratio = asked / got;
+                return std::abs(ratio) > 0.2f && std::abs(ratio) < 5.f ? ratio : so_far;
+            };
+            per_pixel = {learnt(sent.x, went.x, per_pixel.x), learnt(sent.y, went.y, per_pixel.y)};
+            idle = std::abs(went.x) < 0.5f && std::abs(went.y) < 0.5f ? idle + 1 : 0;
+            if (idle == 4) {
+                Log::Log("inventory window: the game's window does not move when told to");
+            }
+        }
+        const ImVec2 off{target.x - figure.x, target.y - figure.y};
+        if ((std::abs(off.x) <= 1.5f && std::abs(off.y) <= 1.5f) || tries >= 16 || idle >= 4) {
+            return;
+        }
+        tries++;
+        sent = {off.x * per_pixel.x, off.y * per_pixel.y};
+        from = figure;
+        sent_at = now;
+        waiting = true;
+        MoveGameWindow(sent);
+    }
+
+    // Takes a rectangle out of a set of rectangles
+    void CutFrom(std::vector<ImVec4>& pieces, const ImVec4& hole)
+    {
+        std::vector<ImVec4> left;
+        for (const auto& piece : pieces) {
+            if (hole.x >= piece.z || hole.z <= piece.x || hole.y >= piece.w || hole.w <= piece.y) {
+                left.push_back(piece);
+                continue;
+            }
+            if (piece.y < hole.y) {
+                left.push_back({piece.x, piece.y, piece.z, hole.y});
+            }
+            if (piece.w > hole.w) {
+                left.push_back({piece.x, hole.w, piece.z, piece.w});
+            }
+            const float top = std::max(piece.y, hole.y);
+            const float bottom = std::min(piece.w, hole.w);
+            if (piece.x < hole.x) {
+                left.push_back({piece.x, top, hole.x, bottom});
+            }
+            if (piece.z > hole.z) {
+                left.push_back({hole.z, top, piece.z, bottom});
+            }
+        }
+        pieces = std::move(left);
+    }
+
+    // Where the game's other panels and windows are: those that stand beside its inventory window
+    std::vector<ImVec4> OtherPanels(const GW::UI::Frame* window)
+    {
+        static std::vector<uint32_t> beside;
+        static const GW::UI::Frame* of = nullptr;
+        static uint32_t frames = 0;
+        const auto parent = window->relation.GetParent();
+        if (of != window || frames++ % 30 == 0) {
+            of = window;
+            beside.clear();
+            for (uint32_t id = 1; parent && id < 4096; id++) {
+                const auto frame = GW::UI::GetFrameById(id);
+                if (frame && frame != window && Shown(frame) && frame->relation.GetParent() == parent) {
+                    beside.push_back(id);
+                }
+            }
+        }
+        const auto display = ImGui::GetIO().DisplaySize;
+        std::vector<ImVec4> panels;
+        for (const auto id : beside) {
+            const auto frame = GW::UI::GetFrameById(id);
+            if (!frame || !Shown(frame) || frame->relation.GetParent() != parent) {
+                continue;
+            }
+            const auto min = frame->position.GetTopLeftOnScreen(frame);
+            const auto max = frame->position.GetBottomRightOnScreen(frame);
+            // the layers that span the screen are not panels
+            if (max.x > min.x && max.y > min.y && (max.x - min.x) * (max.y - min.y) < display.x * display.y / 4.f) {
+                panels.push_back({min.x, min.y, max.x, max.y});
+            }
+        }
+        return panels;
     }
 
 } // namespace
@@ -3758,23 +3839,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         options.hero_y = origin.y / display.y;
     }
     // bring the game's window under ours
-    {
-        static ImVec2 last_target{-1.f, -1.f};
-        static int tries = 0;
-        static ULONGLONG tried_at = 0;
-        const ImVec2 target{origin.x + to_figure.x, origin.y + to_figure.y};
-        const ImVec2 off{target.x - game_centre.x, target.y - game_centre.y};
-        if (std::abs(target.x - last_target.x) > 1.f || std::abs(target.y - last_target.y) > 1.f) {
-            last_target = target;
-            tries = 0;
-        }
-        const auto now = GetTickCount64();
-        if ((std::abs(off.x) > 1.5f || std::abs(off.y) > 1.5f) && tries < 8 && now - tried_at > 30) {
-            tries++;
-            tried_at = now;
-            MoveGameWindow(off, {game_max.x - game_min.x, game_max.y - game_min.y});
-        }
-    }
+    BringGameFigureTo({origin.x + to_figure.x, origin.y + to_figure.y}, game_centre);
 
     View view;
     view.origin = origin;
@@ -3815,12 +3880,20 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     const auto press = [](const GW::UI::ControlAction action) { GW::GameThread::Enqueue([action] { GW::UI::Keypress(action); }); };
     const auto clicked = [] { return ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active; };
 
-    // the game's own window is put out of sight: what was there before the game drew its interface is painted back over it
+    // The game's own window is put out of sight: what was there before the game drew its interface is painted back over
+    // it. Not under the solid part of ours, which hides it anyway, and not where the game's other panels are.
     if (world_behind && !GW::UI::GetIsWorldMapShowing()) {
         const float margin = 14.f * game_u;
-        const ImVec2 from{std::max(0.f, game_min.x - margin), std::max(0.f, game_min.y - margin)};
-        const ImVec2 to{std::min(display.x, game_max.x + margin), std::min(display.y, game_max.y + margin)};
-        draw_list->AddImage(world_behind, from, to, {from.x / display.x, from.y / display.y}, {to.x / display.x, to.y / display.y});
+        std::vector<ImVec4> pieces{{std::max(0.f, game_min.x - margin), std::max(0.f, game_min.y - margin), std::min(display.x, game_max.x + margin), std::min(display.y, game_max.y + margin)}};
+        const auto solid_min = P(160.f, 102.f);
+        const auto solid_max = P(1072.f, 772.f);
+        CutFrom(pieces, {solid_min.x, solid_min.y, solid_max.x, solid_max.y});
+        for (const auto& panel : OtherPanels(window)) {
+            CutFrom(pieces, panel);
+        }
+        for (const auto& piece : pieces) {
+            draw_list->AddImage(world_behind, {piece.x, piece.y}, {piece.z, piece.w}, {piece.x / display.x, piece.y / display.y}, {piece.z / display.x, piece.w / display.y});
+        }
     }
 
     // ---- the window: the painted body, the black rail down its left, the title bar and the emblem over its corner ----
