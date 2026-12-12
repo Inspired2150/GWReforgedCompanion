@@ -115,6 +115,8 @@ Apart from the game's own connection, GW Companion makes two requests of its own
 | ![Damage meter](docs/screenshots/damage-meter.png) | ![Damage meter breakdown](docs/screenshots/damage-meter-tooltip.png) |
 | **Minimap** | **Fast travel wheel** (hold a key, release to travel) |
 | ![Minimap](docs/screenshots/minimap.png) | ![Fast travel wheel](docs/screenshots/travel-wheel.png) |
+| **Item tooltip** | **Map quest tooltip** |
+| ![Item tooltip](docs/screenshots/item-tooltip.png) | ![Quest tooltip on the map](docs/screenshots/quest-tooltip.png) |
 | **Vault** | |
 | ![Vault](docs/screenshots/vault.png) | |
 
