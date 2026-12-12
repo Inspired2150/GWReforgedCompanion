@@ -21,8 +21,8 @@ choose **More info**, then **Run anyway**. Some antivirus programs dislike any p
 
 - The gold compass on the screen opens the settings. If you hide it, the launcher's **Settings** button brings it back.
 - To have it load by itself, leave the launcher open and tick **Load automatically when a client starts**.
-- To update, unload it (from the launcher or the **About** page), download again and replace the folder. Your settings
-  stay in `Documents\GWReforgedCompanion`.
+- The launcher says when there is a newer version and, when you press **Update**, fetches it, swaps it in and loads it
+  again. Your settings stay in `Documents\GWReforgedCompanion`.
 
 **Use at your own risk.** GW Companion reads and draws over a running game client, like other community tools do. It
 does not play the game for you, though it will sort your bags, or identify and salvage in bulk, when you ask it to. It
@@ -98,11 +98,13 @@ Everything is set up from the GW Companion window, which opens from its floating
 
 ## What goes online
 
-Apart from the game's own connection, GW Companion makes two requests of its own, and both can be switched off:
+Apart from the game's own connection, GW Companion makes three requests of its own. The first two can be switched off.
 
 - **Trader prices:** the public price list is fetched from `kamadan.gwtoolbox.com`, for item tooltips and for the loot
   beams' price threshold (switch both off to stop it). Nothing about you or your game is sent.
 - **Hall of Monuments:** your points are asked of `hom.guildwars2.com`, which sends your character's name.
+- **Updates:** the launcher asks `github.com` whether there is a newer release, and downloads it only when you press
+  **Update**. Nothing about you is sent.
 
 ## Screenshots
 

@@ -18,6 +18,7 @@
 
 #include "../src/core/Fonts.h"
 #include "../src/ui/GwUi.h"
+#include "update.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -41,6 +42,7 @@ namespace {
         std::string title;
         bool loaded = false;
         uintptr_t module_base = 0;
+        std::wstring module_path; // where the loaded copy came from
     };
 
     std::vector<Client> clients;
@@ -51,6 +53,15 @@ namespace {
     std::vector<DWORD> auto_attempted;
     std::filesystem::path dll_path;
     DWORD last_scan = 0;
+
+    // updating
+    bool update_later = false;           // the banner was put away
+    bool update_unasked = false;         // --update: take a newer version without being asked
+    std::vector<DWORD> to_reload;        // clients to load into again, once the new version is in place
+    DWORD unload_since = 0;              // when the clients were asked to let go, before installing
+    bool restart_wanted = false;
+    DWORD started = 0;
+    bool close_wanted = false;           // loaded automatically, and set to close after that
 
     std::string Narrow(const std::wstring& text)
     {
@@ -95,9 +106,10 @@ namespace {
 
     // ---- finding Guild Wars and what we have loaded into it ----
 
-    bool FindModule(const DWORD pid, uintptr_t& base)
+    bool FindModule(const DWORD pid, uintptr_t& base, std::wstring& from)
     {
         base = 0;
+        from.clear();
         const auto process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
         if (!process) {
             return false;
@@ -111,6 +123,7 @@ namespace {
                 wchar_t name[MAX_PATH] = {};
                 if (GetModuleFileNameExW(process, modules[i], name, MAX_PATH) && _wcsicmp(std::filesystem::path(name).filename().c_str(), kDllName) == 0) {
                     base = reinterpret_cast<uintptr_t>(modules[i]);
+                    from = name;
                     found = true;
                 }
             }
@@ -132,7 +145,7 @@ namespace {
         wchar_t title[256] = {};
         GetWindowTextW(window, title, static_cast<int>(std::size(title)));
         client.title = Narrow(title);
-        client.loaded = FindModule(client.pid, client.module_base);
+        client.loaded = FindModule(client.pid, client.module_base, client.module_path);
         reinterpret_cast<std::vector<Client>*>(lparam)->push_back(std::move(client));
         return TRUE;
     }
@@ -468,6 +481,138 @@ namespace {
         }
     }
 
+    // ---- updating ----
+
+    std::filesystem::path Folder()
+    {
+        return dll_path.parent_path();
+    }
+
+    // Whether a client runs the copy that sits beside this launcher, which the update is about to replace
+    bool RunsOurs(const Client& client)
+    {
+        return client.loaded && _wcsicmp(client.module_path.c_str(), dll_path.c_str()) == 0;
+    }
+
+    // Starts the launcher again from this folder, to load into the clients that were unloaded
+    bool Restart()
+    {
+        wchar_t exe[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        // this program was renamed out of the way if it is the one that was replaced: the new one has its old name
+        auto path = std::filesystem::path(exe);
+        if (path.extension().wstring().starts_with(L".old")) {
+            path.replace_extension();
+        }
+        std::wstring command = L"\"" + path.wstring() + L"\" --after " + std::to_wstring(GetCurrentProcessId());
+        for (const auto pid : to_reload) {
+            command += L" --reload " + std::to_wstring(pid);
+        }
+        STARTUPINFOW startup = {sizeof(startup)};
+        PROCESS_INFORMATION process = {};
+        if (!CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, path.parent_path().c_str(), &startup, &process)) {
+            return false;
+        }
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return true;
+    }
+
+    // Once the new files are fetched: take the old copy out of the game, swap the files, start again
+    void CarryOnUpdating()
+    {
+        const auto update = Update::Get();
+        if (update_unasked && update.stage == Update::Stage::Available) {
+            update_unasked = false;
+            Update::Download();
+        }
+        if (update.stage != Update::Stage::Ready) {
+            return;
+        }
+        if (!unload_since) {
+            to_reload.clear();
+            for (const auto& client : clients) {
+                if (RunsOurs(client)) {
+                    std::string error;
+                    if (Call(client, "Unload", "", error)) {
+                        to_reload.push_back(client.pid);
+                    }
+                }
+            }
+            unload_since = GetTickCount();
+            return;
+        }
+        const bool held = std::ranges::any_of(clients, [](const Client& client) { return RunsOurs(client); });
+        if (held && GetTickCount() - unload_since < 10000) {
+            last_scan = 0; // look again at once
+            return;
+        }
+        std::string error;
+        if (Update::Install(Folder(), error)) {
+            restart_wanted = Restart();
+            if (!restart_wanted) {
+                SetStatus("Updated. Close this window and start the launcher again.", GwUi::kGold);
+            }
+        }
+        else {
+            // nothing changed: the old copy goes back where it was
+            Scan();
+            for (const auto& client : clients) {
+                if (!client.loaded && std::ranges::find(to_reload, client.pid) != to_reload.end()) {
+                    LoadInto(client);
+                }
+            }
+            SetStatus(error, GwUi::kRed);
+        }
+        unload_since = 0;
+    }
+
+    // The strip that offers a newer version, and tells how fetching it goes. Returns the height it takes.
+    float DrawUpdate(ImDrawList* draw_list, const ImVec2& origin, const float width)
+    {
+        const auto update = Update::Get();
+        const bool offering = update.stage == Update::Stage::Available && !update_later;
+        const bool busy = update.stage == Update::Stage::Downloading || update.stage == Update::Stage::Ready;
+        const bool failed = update.stage == Update::Stage::Failed && !update_later;
+        if (!offering && !busy && !failed) {
+            return 0.f;
+        }
+        constexpr float height = 56.f;
+        const ImVec2 max{origin.x + width, origin.y + height};
+        draw_list->AddRectFilledMultiColor(origin, max, IM_COL32(74, 58, 28, 235), IM_COL32(74, 58, 28, 235), IM_COL32(46, 36, 20, 235), IM_COL32(46, 36, 20, 235));
+        draw_list->AddRect(origin, max, GwUi::kGold, 5.f);
+        const auto title = failed ? std::string("Could not update") : (busy ? "Updating to version " : "Version ") + update.version + (busy ? "" : " is available");
+        draw_list->AddText({origin.x + 16.f, origin.y + 8.f}, GwUi::kCream, title.c_str());
+        const auto detail = failed ? update.error : std::string("You have version ") + Update::Version() + ".";
+        if (!busy) {
+            draw_list->AddText({origin.x + 16.f, origin.y + 31.f}, failed ? GwUi::kRed : GwUi::kMuted, detail.c_str());
+        }
+        else {
+            // how far the download has come, then the swap
+            const ImVec2 bar_min{origin.x + 16.f, origin.y + 34.f};
+            const ImVec2 bar_max{max.x - 16.f, origin.y + 44.f};
+            const float done = update.stage == Update::Stage::Ready ? 1.f : update.progress;
+            draw_list->AddRectFilled(bar_min, bar_max, GwUi::kTrackOff, 4.f);
+            draw_list->AddRectFilled(bar_min, {bar_min.x + (bar_max.x - bar_min.x) * done, bar_max.y}, GwUi::kGold, 4.f);
+        }
+        if (offering || failed) {
+            ImGui::SetCursorScreenPos({max.x - 248.f, origin.y + 11.f});
+            if (ImGui::Button(failed ? ICON_FA_REDO "  Try again" : ICON_FA_DOWNLOAD "  Update", {112.f, 34.f})) {
+                Update::Download();
+            }
+            ImGui::SetCursorScreenPos({max.x - 128.f, origin.y + 11.f});
+            if (failed) {
+                if (ImGui::Button("By hand", {112.f, 34.f})) {
+                    ShellExecuteW(nullptr, L"open", Update::kDownloadPage, nullptr, nullptr, SW_SHOWNORMAL);
+                }
+            }
+            else if (ImGui::Button("Later", {112.f, 34.f})) {
+                update_later = true;
+            }
+        }
+        return height + 12.f;
+    }
+
     void DrawInterface(bool& running)
     {
         ImGui::SetNextWindowPos({0.f, 0.f});
@@ -501,8 +646,13 @@ namespace {
         DrawBrand(draw_list, origin);
         GwUi::Ornament(draw_list, {origin.x + 32.f, origin.y + 136.f}, kWidth - 64.f);
 
-        // the clients
-        const ImVec2 list_origin{origin.x + 32.f, origin.y + 158.f};
+        // which version this is, by the window's buttons
+        const auto version = std::string("version ") + Update::Version();
+        draw_list->AddText({origin.x + kWidth - 112.f - ImGui::CalcTextSize(version.c_str()).x, origin.y + 14.f}, GwUi::kMuted, version.c_str());
+
+        // a newer version, then the clients
+        const float banner = DrawUpdate(draw_list, {origin.x + 32.f, origin.y + 152.f}, kWidth - 64.f);
+        const ImVec2 list_origin{origin.x + 32.f, origin.y + 158.f + banner};
         DrawClients(draw_list, list_origin, kWidth - 64.f);
 
         // footer: options and status
@@ -540,11 +690,35 @@ namespace {
 
 int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, int)
 {
+    // --update takes a newer version without asking; --after and --reload come from the launcher this one replaces
+    std::vector<DWORD> reload;
+    int count = 0;
+    if (const auto arguments = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        for (int i = 1; i < count; i++) {
+            const std::wstring argument = arguments[i];
+            if (argument == L"--update") {
+                update_unasked = true;
+            }
+            else if (argument == L"--reload" && i + 1 < count) {
+                reload.push_back(wcstoul(arguments[++i], nullptr, 10));
+            }
+            else if (argument == L"--after" && i + 1 < count) {
+                if (const auto before = OpenProcess(SYNCHRONIZE, FALSE, wcstoul(arguments[++i], nullptr, 10))) {
+                    WaitForSingleObject(before, 5000);
+                    CloseHandle(before);
+                }
+            }
+        }
+        LocalFree(arguments);
+    }
     ImGui_ImplWin32_EnableDpiAwareness();
     wchar_t exe[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
     dll_path = std::filesystem::path(exe).parent_path() / kDllName;
     LoadSettings();
+    Update::CleanUp(Folder());
+    Update::Check();
+    started = GetTickCount();
 
     WNDCLASSEXW window_class = {sizeof(window_class), CS_CLASSDC | CS_DROPSHADOW, WindowProc, 0, 0, instance, LoadIconW(instance, MAKEINTRESOURCEW(kIcon)), LoadCursorW(nullptr, IDC_ARROW), nullptr, nullptr, L"GWCompanionLauncher", nullptr};
     RegisterClassExW(&window_class);
@@ -576,7 +750,17 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, int)
         SetStatus("Extract the whole zip first: GWCompanion.dll is not beside the launcher.", GwUi::kRed);
     }
 
+    // back into the games the old version was taken out of
+    for (const auto pid : reload) {
+        const auto client = std::ranges::find_if(clients, [pid](const Client& entry) { return entry.pid == pid; });
+        if (client != clients.end() && !client->loaded) {
+            auto_attempted.push_back(pid);
+            LoadInto(*client);
+        }
+    }
+
     bool running = true;
+    DWORD checked = started;
     MSG message = {};
     while (running) {
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -594,16 +778,32 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, int)
         if (now - last_scan > 800) {
             last_scan = now;
             Scan();
-            if (auto_load) {
+            // (not while files are being swapped: that would put the old copy straight back)
+            if (auto_load && Update::Get().stage != Update::Stage::Ready) {
                 for (const auto& client : clients) {
                     if (!client.loaded && std::ranges::find(auto_attempted, client.pid) == auto_attempted.end()) {
                         auto_attempted.push_back(client.pid);
                         LoadInto(client);
-                        if (close_after_load) {
-                            running = false;
-                        }
+                        close_wanted = close_after_load;
                     }
                 }
+            }
+        }
+
+        // look for a newer version now and then while left open
+        if (now - checked > 6 * 60 * 60 * 1000) {
+            checked = now;
+            Update::Check();
+        }
+        CarryOnUpdating();
+        if (restart_wanted) {
+            break;
+        }
+        // closing after an automatic load waits until it is known whether there is something newer to offer
+        if (close_wanted) {
+            const auto stage = Update::Get().stage;
+            if (stage == Update::Stage::Current || (stage == Update::Stage::Checking && now - started > 8000)) {
+                running = false;
             }
         }
 
@@ -619,6 +819,7 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR, int)
         swap_chain->Present(1, 0);
     }
 
+    Update::Shutdown();
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
