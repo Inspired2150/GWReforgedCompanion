@@ -1687,7 +1687,7 @@ namespace {
     }
 
     // Heroes' maximum health, from their level and gear: the game tells only your own character's, and what it holds for a
-    // hero is out of date once their gear changes. Death penalty and morale boost scale the whole. Your own is worked out
+    // hero is out of date once their gear changes. Death penalty and morale boost are counted in. Your own is worked out
     // too, only to set beside the game's figure in the log as a check on the sum. Game thread.
     void WorkOutHeroHealth()
     {
@@ -1701,6 +1701,8 @@ namespace {
         }
         next = now + 500;
         const auto base = [](const uint32_t level) { return 100 + 20 * (static_cast<int>(std::clamp(level, 1u, 20u)) - 1); };
+        // morale boost and death penalty are a percentage of what the level alone gives, not of what gear adds
+        const auto of_morale = [&base](const uint32_t level, const uint32_t morale) { return static_cast<int>(std::lround(base(level) * (static_cast<int>(morale) - 100) / 100.0)); };
         const auto tell = [](const uint32_t agent_id, const char* whose, const int sum, const uint32_t game) {
             if (auto& seen = told[agent_id]; seen != std::pair{sum, game}) {
                 seen = {sum, game};
@@ -1715,7 +1717,7 @@ namespace {
             const auto equipped = inventory ? inventory->equipped_items : nullptr;
             if (const auto gear = HealthFromGear(equipped)) {
                 const auto morale = MoraleOf(self->agent_id, own_morale);
-                const auto sum = (base(self->level) + *gear) * static_cast<int>(morale) / 100;
+                const auto sum = base(self->level) + *gear + of_morale(self->level, morale);
                 tell(self->agent_id, "you", sum, self->max_hp);
                 static std::pair<int, uint32_t> listed;
                 if (self->max_hp && std::abs(sum - static_cast<int>(self->max_hp)) > 1 && listed != std::pair{sum, self->max_hp}) {
@@ -1757,7 +1759,7 @@ namespace {
                     continue;
                 }
                 const auto morale = MoraleOf(hero.agent_id, own_morale);
-                const auto sum = std::max(1, (base(level) + *gear) * static_cast<int>(morale) / 100);
+                const auto sum = std::max(1, base(level) + *gear + of_morale(level, morale));
                 found[hero.agent_id] = static_cast<uint32_t>(sum);
                 tell(hero.agent_id, "hero", sum, agent && agent->GetIsLivingType() ? agent->max_hp : 0u);
             }
