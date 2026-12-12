@@ -17,6 +17,7 @@
 #include "../core/GameData.h"
 #include "../core/Input.h"
 #include "../core/MapGrid.h"
+#include "../core/MapIcons.h"
 #include "../core/Paths.h"
 #include "../core/Settings.h"
 #include "../core/Worker.h"
@@ -1154,9 +1155,11 @@ void Navigation::Draw(IDirect3DDevice9*)
         auto marker = destination.world;
         const auto at = view.ToScreen(marker);
         if (at.x >= view.screen_min.x && at.x <= view.screen_max.x && at.y >= view.screen_min.y && at.y <= view.screen_max.y) {
-            draw_list->AddCircleFilled(at, 7.f, IM_COL32(0, 0, 0, 200));
-            draw_list->AddCircleFilled(at, 5.5f, GwUi::kGold);
-            draw_list->AddCircleFilled(at, 2.2f, IM_COL32(60, 40, 8, 255));
+            if (destination.is_quest || !MapIcons::Draw(draw_list, MapIcons::Icon::CustomMarker, at, 22.f * GwUi::Scale(), IM_COL32_WHITE)) {
+                draw_list->AddCircleFilled(at, 7.f, IM_COL32(0, 0, 0, 200));
+                draw_list->AddCircleFilled(at, 5.5f, GwUi::kGold);
+                draw_list->AddCircleFilled(at, 2.2f, IM_COL32(60, 40, 8, 255));
+            }
             std::string name;
             if (destination.sail) {
                 name = std::string(ICON_FA_SHIP "  Sail to ") + ContinentName(destination.sail_to);

@@ -3,8 +3,7 @@
 #include "../core/Feature.h"
 
 // A soft darkening over the ground of the minimap and the mission map that you have not been near yet, so that what is explored
-// shows at a glance. It is kept per map, between visits too, except in dungeons: their levels are laid out again each time you
-// go in, so what was explored last time says nothing.
+// shows at a glance. It starts fresh every time you enter a zone; nothing is kept between visits or sessions.
 class FogOfWar : public Feature {
 public:
     static FogOfWar& Instance()
@@ -21,7 +20,6 @@ public:
         bool show_on_mission_map = true;
         float strength = 0.38f;     // how dark the unexplored ground is, 0 to 1
         float vision = 2400.f;      // how far from you the ground counts as seen, in game units
-        bool remember = true;       // keep what is explored for next time, outside dungeons
     };
 
     void Init() override;

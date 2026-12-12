@@ -2,6 +2,10 @@
 
 #include "../core/Feature.h"
 
+namespace GW {
+    struct AgentLiving;
+}
+
 // Extra information drawn on the game's own mission map: zone exits and dungeon entrances, chests, shrines, NPCs,
 // elites, enemies, level changes and the walkable terrain, plus the navigation line to your destination.
 class MissionMap : public Feature {
@@ -24,6 +28,7 @@ public:
         bool show_chests_and_shrines = true;
         bool show_npcs = true;
         bool show_mobs = true;
+        bool show_tameable = true;     // charmable animals, marked with a paw
         bool show_toggles = true;      // the little on-map strip that switches the marker families
         bool show_all_quests = true;
         bool show_toolbox_markers = true;
@@ -56,6 +61,10 @@ public:
     static bool ExitNear(float x, float y, float distance);
     // Whether DrawPlaces marks someone with a service (merchant, trainer...) at this spot, in game units.
     static bool HasServiceAt(float x, float y);
+    // Whether this living is a charmable animal (a tameable beast).
+    static bool IsTameable(const GW::AgentLiving* living);
+    // Whether this living is a default friendly NPC (no service icon of its own), heroes included.
+    static bool IsDefaultNpc(const GW::AgentLiving* living);
 
 private:
     void DrawPage();

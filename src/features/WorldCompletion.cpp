@@ -1,6 +1,9 @@
 #include "../core/Common.h"
 #include "../core/GwTooltip.h"
 
+#include <cstring>
+#include <ctime>
+
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Context/MapContext.h>
 #include <GWCA/Context/WorldContext.h>
@@ -11,17 +14,21 @@
 #include <GWCA/Managers/UIMgr.h>
 
 #include "../core/Fonts.h"
+#include "../core/GameData.h"
+#include "../core/HallOfMonuments.h"
 #include "../core/Log.h"
+#include "../core/MapIcons.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "WorldCompletion.h"
+#include "WorldMapConstants.h"
 
 namespace {
     WorldCompletion::Options options;
 
-    enum Category { Missions, Cities, Vanquishes, EliteSkills, Bonuses, CategoryCount };
+    enum Category { Missions, Cities, Vanquishes, Skills, EliteSkills, Bonuses, CategoryCount };
 
     struct Description {
         const char* label;
@@ -34,7 +41,8 @@ namespace {
         {"Missions", "Missions completed", "gw2/completion/heart.png"},
         {"Cities", "Cities and outposts you have unlocked", "gw2/completion/waypoint.png"},
         {"Vanquished", "Areas vanquished", "gw2/completion/poi.png"},
-        {"Elite skills", "Elite skills captured", "gw2/completion/hero_point.png"},
+        {"Skills", "Skills learned", "gw2/completion/hero_point.png"},
+        {"Elite skills", "Elite skills captured", "gw2/completion/elite_skills.png"},
         {"Bonuses", "Mission bonus objectives completed", "gw2/completion/challenge.png"},
     };
 
@@ -60,6 +68,9 @@ namespace {
             uint32_t sum_done = 0;
             uint32_t sum_total = 0;
             for (size_t i = 0; i < CategoryCount; i++) {
+                if (i == Skills) {
+                    continue; // the skill list is informational, not part of world completion
+                }
                 sum_done += done[i];
                 sum_total += total[i];
             }
@@ -130,7 +141,7 @@ namespace {
         // elite skills a player can capture, on the continent of the campaign they belong to
         for (uint32_t id = 1; id < 3500; id++) {
             const auto skill = GW::SkillbarMgr::GetSkillConstantData(static_cast<GW::Constants::SkillID>(id));
-            if (!skill || !skill->IsElite() || !skill->IsPlayable() || skill->IsPvP() || skill->IsPvE() || skill->profession == static_cast<GW::Constants::ProfessionByte>(0)) {
+            if (!skill || !skill->IsPlayable() || skill->IsPvP()) {
                 continue;
             }
             auto continent = GW::Continent::Kryta;
@@ -140,7 +151,10 @@ namespace {
             else if (skill->campaign == GW::Constants::Campaign::Nightfall) {
                 continent = GW::Continent::Elona;
             }
-            catalogue[EliteSkills].push_back({id, continent});
+            catalogue[Skills].push_back({id, continent});
+            if (skill->IsElite() && !skill->IsPvE() && skill->profession != static_cast<GW::Constants::ProfessionByte>(0)) {
+                catalogue[EliteSkills].push_back({id, continent});
+            }
         }
         catalogue_built = true;
     }
@@ -172,6 +186,7 @@ namespace {
                     case Vanquishes:
                         done = Bit(context->vanquished_areas, entry.map_id);
                         break;
+                    case Skills:
                     case EliteSkills: {
                         const auto skill = static_cast<GW::Constants::SkillID>(entry.map_id);
                         done = GW::SkillbarMgr::GetIsSkillLearnt(skill) || GW::SkillbarMgr::GetIsSkillUnlocked(skill);
@@ -192,8 +207,8 @@ namespace {
         if (!logged) {
             logged = true;
             for (const auto& [continent, counts] : by_continent) {
-                Log::Log("world completion: continent %u missions %u/%u cities %u/%u vanquishes %u/%u elite skills %u/%u bonuses %u/%u", continent, counts.done[Missions], counts.total[Missions],
-                         counts.done[Cities], counts.total[Cities], counts.done[Vanquishes], counts.total[Vanquishes], counts.done[EliteSkills], counts.total[EliteSkills], counts.done[Bonuses], counts.total[Bonuses]);
+                Log::Log("world completion: continent %u missions %u/%u cities %u/%u vanquishes %u/%u skills %u/%u elite skills %u/%u bonuses %u/%u", continent, counts.done[Missions], counts.total[Missions],
+                         counts.done[Cities], counts.total[Cities], counts.done[Vanquishes], counts.total[Vanquishes], counts.done[Skills], counts.total[Skills], counts.done[EliteSkills], counts.total[EliteSkills], counts.done[Bonuses], counts.total[Bonuses]);
             }
         }
     }
@@ -226,14 +241,21 @@ namespace {
 
     // One panel, laid out as in Guild Wars 2's: a heading, a flat progress bar with the medal over its end, and five rows
     // of an icon and a number. Measured on the original, in units `u` of its pixels. Returns the panel's height.
-    float DrawPanel(ImDrawList* draw_list, const ImVec2& min, const float u, const char* title, const char* medal_asset, const Counts& counts, const char* where)
+    float DrawPanel(ImDrawList* draw_list, const ImVec2& min, const float u, const char* title, const char* medal_asset, const Counts& counts, const char* where, const HallOfMonuments::Stats* hom = nullptr)
     {
         static IDirect3DTexture9** backdrop = nullptr;
         if (!backdrop) {
             backdrop = Textures::FromAsset("gw2/completion/backdrop.png");
         }
         const auto width = std::round(158.f * u);
-        const auto height = std::round(158.f * u);
+        const auto first_offset = std::round(50.f * u);
+        auto rows_height = 0.f;
+        for (size_t i = 0; i < CategoryCount; i++) {
+            const auto icon_size = std::round(16.f * u);
+            rows_height += std::max(std::round(19.f * u), icon_size + std::round(2.f * u));
+        }
+        const auto hom_height = hom ? std::round(26.f * u) : 0.f;
+        const auto height = std::max(std::round(158.f * u), first_offset + rows_height + hom_height + std::round(8.f * u));
         const ImVec2 max{min.x + width, min.y + height};
         const auto font = Fonts::Quest();
 
@@ -283,21 +305,21 @@ namespace {
         }
 
         // the rows
-        const auto row = std::round(19.f * u);
-        const auto first = min.y + std::round(50.f * u);
+        auto row_y = min.y + first_offset;
         for (size_t i = 0; i < CategoryCount; i++) {
-            const ImVec2 row_min{left - std::round(4.f * u), first + row * static_cast<float>(i)};
-            const ImVec2 row_max{max.x - std::round(10.f * u), row_min.y + row};
             const auto icon_size = std::round(16.f * u);
+            const auto row_height = std::max(std::round(19.f * u), icon_size + std::round(2.f * u));
+            const ImVec2 row_min{left - std::round(4.f * u), row_y};
+            const ImVec2 row_max{max.x - std::round(10.f * u), row_y + row_height};
             if (const auto icon = Textures::FromAsset(descriptions[i].asset); icon && *icon) {
-                const ImVec2 at{left, row_min.y + (row - icon_size) / 2.f};
+                const ImVec2 at{left, row_min.y + (row_height - icon_size) / 2.f};
                 draw_list->AddImage(*icon, at, {at.x + icon_size, at.y + icon_size});
             }
             const bool finished = counts.total[i] > 0 && counts.done[i] >= counts.total[i];
             char numbers[32];
             snprintf(numbers, sizeof(numbers), "%u/%u", counts.done[i], counts.total[i]);
             const auto text_size = 8.7f * u;
-            Text(draw_list, font, text_size, {min.x + std::round(48.f * u), row_min.y + (row - text_size) / 2.f - 0.5f * u}, finished ? IM_COL32(246, 212, 110, 255) : IM_COL32(240, 236, 226, 255), numbers);
+            Text(draw_list, font, text_size, {min.x + std::round(48.f * u), row_min.y + (row_height - text_size) / 2.f - 0.5f * u}, finished ? IM_COL32(246, 212, 110, 255) : IM_COL32(240, 236, 226, 255), numbers);
             if (ImGui::IsMouseHoveringRect(row_min, row_max, false)) {
                 ImGui::SetNextFrameWantCaptureMouse(true);
                 GwTooltip::Begin();
@@ -305,8 +327,220 @@ namespace {
                 ImGui::Text("%u of %u in %s", counts.done[i], counts.total[i], where);
                 GwTooltip::End();
             }
+            row_y += row_height;
+        }
+        if (hom) {
+            const auto icon_size = std::round(18.f * u);
+            const ImVec2 row_min{left - std::round(4.f * u), row_y + std::round(4.f * u)};
+            const ImVec2 row_max{max.x - std::round(10.f * u), row_min.y + std::round(26.f * u)};
+            if (const auto icon = Textures::FromAsset("gw2/completion/medal.png"); icon && *icon) {
+                draw_list->AddImage(*icon, {left, row_min.y + (row_max.y - row_min.y - icon_size) / 2.f}, {left + icon_size, row_min.y + (row_max.y - row_min.y + icon_size) / 2.f});
+            }
+            const auto text_size = 8.7f * u;
+            Text(draw_list, font, text_size, {left + std::round(26.f * u), row_min.y + (row_max.y - row_min.y - text_size) / 2.f - 0.5f * u}, IM_COL32(240, 236, 226, 255), "Hall of Monuments");
+            std::string value = "...";
+            if (hom->ready) {
+                value = std::format("{} / 50", hom->total);
+            }
+            else if (hom->failed) {
+                value = "unavailable";
+            }
+            const auto value_width = font->CalcTextSizeA(text_size, FLT_MAX, 0.f, value.c_str()).x;
+            Text(draw_list, font, text_size, {row_max.x - value_width, row_min.y + (row_max.y - row_min.y - text_size) / 2.f - 0.5f * u}, hom->ready ? IM_COL32(246, 212, 110, 255) : IM_COL32(190, 186, 176, 255), value.c_str());
+            if (ImGui::IsMouseHoveringRect(row_min, row_max, false) && hom->ready) {
+                ImGui::SetNextFrameWantCaptureMouse(true);
+                GwTooltip::Begin();
+                ImGui::TextColored({0.96f, 0.84f, 0.45f, 1.f}, "Hall of Monuments");
+                ImGui::Text("Honor %u/%u   Devotion %u/%u", hom->points[0], hom->maximum[0], hom->points[1], hom->maximum[1]);
+                ImGui::Text("Fellowship %u/%u   Valor %u/%u", hom->points[2], hom->maximum[2], hom->points[3], hom->maximum[3]);
+                ImGui::Text("Resilience %u/%u", hom->points[4], hom->maximum[4]);
+                GwTooltip::End();
+            }
         }
         return height;
+    }
+
+    struct EliteView {
+        ImVec2 min{};
+        ImVec2 max{};
+        GW::Vec2f world_min{};
+        GW::Vec2f span{};
+        float scale_x = 1.f;
+        float scale_y = 1.f;
+
+        [[nodiscard]] ImVec2 ToScreen(const GW::Vec2f& point) const
+        {
+            return {min.x + (point.x - world_min.x) * scale_x, min.y + (point.y - world_min.y) * scale_y};
+        }
+    };
+
+    bool GetEliteView(EliteView& view)
+    {
+        const auto context = GW::Map::GetWorldMapContext();
+        if (!context) {
+            return false;
+        }
+        const auto frame = GW::UI::GetFrameById(context->frame_id);
+        const auto root = GW::UI::GetRootFrame();
+        if (!(frame && root && frame->IsCreated() && frame->IsVisible())) {
+            return false;
+        }
+        view.span = {context->bottom_right.x - context->top_left.x, context->bottom_right.y - context->top_left.y};
+        if (!(view.span.x > 0.f) || !(view.span.y > 0.f)) {
+            return false;
+        }
+        view.min = {frame->position.GetContentTopLeft(root).x, frame->position.GetContentTopLeft(root).y};
+        view.max = {frame->position.GetContentBottomRight(root).x, frame->position.GetContentBottomRight(root).y};
+        if (!(view.max.x > view.min.x) || !(view.max.y > view.min.y)) {
+            return false;
+        }
+        view.world_min = context->top_left;
+        view.scale_x = (view.max.x - view.min.x) / view.span.x;
+        view.scale_y = (view.max.y - view.min.y) / view.span.y;
+        return true;
+    }
+
+    struct EventGate {
+        bool gated = false;
+        bool open = false;
+    };
+
+    EventGate GateFor(const char* note)
+    {
+        EventGate gate;
+        if (!note || !std::strstr(note, "Proof of Triumph")) {
+            return gate;
+        }
+        gate.gated = true;
+        std::time_t now = std::time(nullptr);
+        std::tm local{};
+        localtime_s(&local, &now);
+        const auto month = local.tm_mon + 1;
+        const auto day = local.tm_mday;
+        gate.open = (month == 4 && day >= 22) || (month == 5 && day <= 6);
+        return gate;
+    }
+
+    void DrawEliteSkills(ImDrawList* draw_list, const GW::Continent continent)
+    {
+        if (!options.show_elite_skills) {
+            return;
+        }
+        EliteView view;
+        if (!GetEliteView(view)) {
+            return;
+        }
+        const auto scale = GwUi::Scale();
+        draw_list->PushClipRect(view.min, view.max, true);
+        std::string tooltip_text;
+        for (const auto& boss : WorldMapConstants::elite_boss_locations) {            const auto info = GW::Map::GetMapInfo(boss.map_id);
+            if (!info || info->continent != continent) {
+                continue;
+            }
+            const auto skill = GW::SkillbarMgr::GetSkillConstantData(boss.skill_id);
+            if (!skill) {
+                continue;
+            }
+            const auto profession = static_cast<uint32_t>(skill->profession);
+            if (profession < 1 || profession > options.elite_professions.size() || !options.elite_professions[profession - 1]) {
+                continue;
+            }
+            const auto collected = GW::SkillbarMgr::GetIsSkillLearnt(boss.skill_id) || GW::SkillbarMgr::GetIsSkillUnlocked(boss.skill_id);
+            if ((collected && !options.elite_show_collected) || (!collected && !options.elite_show_missing)) {
+                continue;
+            }
+            const auto color = GameData::ProfessionColor(static_cast<GW::Constants::Profession>(profession));
+            const auto texture = GameData::SkillIcon(boss.skill_id);
+            const auto gate = GateFor(boss.note);
+            const auto unavailable = gate.gated && !gate.open && !collected;
+            for (const auto& coords : boss.coords) {
+                const auto at = view.ToScreen(coords);
+                if (at.x < view.min.x || at.x > view.max.x || at.y < view.min.y || at.y > view.max.y) {
+                    continue;
+                }
+                const auto size = 22.f * scale;
+                const auto radius = size * 0.5f;
+                draw_list->AddCircleFilled(at, radius, IM_COL32(10, 12, 14, collected ? 150 : 210));
+                if (texture && *texture) {
+                    draw_list->AddImageRounded(*texture, {at.x - radius, at.y - radius}, {at.x + radius, at.y + radius}, {0.f, 0.f}, {1.f, 1.f},
+                                               IM_COL32(255, 255, 255, collected ? 140 : 255), radius);
+                }
+                else {
+                    const auto icon = collected ? MapIcons::Icon::Npc : MapIcons::Icon::Boss;
+                    if (!MapIcons::Draw(draw_list, icon, at, size, IM_COL32(255, 255, 255, collected ? 140 : 255))) {
+                        draw_list->AddCircleFilled(at, size * 0.35f, color);
+                    }
+                }
+                draw_list->AddCircle(at, radius, unavailable ? IM_COL32(230, 80, 70, 255) : (color & 0x00FFFFFFu) | (collected ? 120u << IM_COL32_A_SHIFT : 255u << IM_COL32_A_SHIFT), 0,
+                                     1.4f * scale);
+                if (gate.gated && !collected) {
+                    const auto font = ImGui::GetFont();
+                    const auto note_size = 14.f * scale;
+                    const char* first = unavailable ? "Unavailable now" : "Proof of Triumph";
+                    const auto first_extent = font->CalcTextSizeA(note_size, FLT_MAX, 0.f, first);
+                    const auto second_extent = font->CalcTextSizeA(note_size, FLT_MAX, 0.f, "Apr 22 - May 6");
+                    const auto width = std::max(first_extent.x, second_extent.x);
+                    const ImVec2 note_min{at.x - width / 2.f - 4.f * scale, at.y + size * 0.68f};
+                    draw_list->AddRectFilled(note_min, {note_min.x + width + 8.f * scale, note_min.y + note_size * 2.f + 4.f * scale}, IM_COL32(0, 0, 0, 215));
+                    draw_list->AddText(font, note_size, {at.x - first_extent.x / 2.f, note_min.y + 2.f * scale}, unavailable ? IM_COL32(245, 135, 120, 255) : IM_COL32(230, 220, 180, 255), first);
+                    draw_list->AddText(font, note_size, {at.x - second_extent.x / 2.f, note_min.y + note_size + 2.f * scale}, IM_COL32(210, 205, 190, 255), "Apr 22 - May 6");
+                }
+                if (ImGui::GetMousePos().x >= at.x - size / 2.f && ImGui::GetMousePos().x <= at.x + size / 2.f && ImGui::GetMousePos().y >= at.y - size / 2.f &&
+                    ImGui::GetMousePos().y <= at.y + size / 2.f) {
+                    const auto& skill_name = GameData::SkillName(boss.skill_id)->string();
+                    const auto gate_note = gate.gated ? (gate.open ? "\nProof of Triumph: available Apr 22 - May 6" : "\nCurrently unobtainable: Proof of Triumph is available Apr 22 - May 6") : "";
+                    tooltip_text = std::format("{}\n{}{}{}{}", boss.boss_name, skill_name.empty() ? "Unknown skill" : skill_name, collected ? "  (collected)" : "",
+                                               boss.note ? std::format("\n{}", boss.note) : std::string(), gate_note);
+                }
+            }
+        }
+        draw_list->PopClipRect();
+        if (!tooltip_text.empty()) {
+            // the boss's name in gold, what it carries and when below
+            const auto cut = tooltip_text.find('\n');
+            GwTooltip::Begin();
+            ImGui::TextColored({1.f, 0.8f, 0.47f, 1.f}, "%s", tooltip_text.substr(0, cut).c_str());
+            if (cut != std::string::npos) {
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 330.f * GwTooltip::Scale());
+                ImGui::TextUnformatted(tooltip_text.c_str() + cut + 1);
+                ImGui::PopTextWrapPos();
+            }
+            GwTooltip::End();
+        }
+    }
+
+    void DrawEliteSettings()
+    {
+        static constexpr const char* profession_names[] = {"Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish"};
+        const auto scale = GwUi::Scale();
+        ImGui::SetNextWindowPos({20.f * scale, ImGui::GetIO().DisplaySize.y - 20.f * scale}, ImGuiCond_Always, {0.f, 1.f});
+        ImGui::SetNextWindowSizeConstraints({240.f * scale, 0.f}, {330.f * scale, FLT_MAX});
+        GwUi::PushTheme();
+        if (ImGui::Begin("Elite skill locations", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav)) {
+            ImGui::Checkbox("Show elite skill locations", &options.show_elite_skills);
+            ImGui::Checkbox("Missing", &options.elite_show_missing);
+            ImGui::SameLine();
+            ImGui::Checkbox("Collected", &options.elite_show_collected);
+            ImGui::Separator();
+            ImGui::TextDisabled("Professions");
+            if (ImGui::SmallButton("All")) {
+                options.elite_professions.fill(true);
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("None")) {
+                options.elite_professions.fill(false);
+            }
+            if (ImGui::BeginTable("##elite_professions", 2, ImGuiTableFlags_SizingStretchSame)) {
+                for (size_t i = 0; i < std::size(profession_names); i++) {
+                    ImGui::TableNextColumn();
+                    ImGui::Checkbox(profession_names[i], &options.elite_professions[i]);
+                }
+                ImGui::EndTable();
+            }
+            ImGui::TextDisabled("Only bosses on the continent on show.");
+        }
+        ImGui::End();
+        GwUi::PopTheme();
     }
 } // namespace
 
@@ -321,10 +555,15 @@ void WorldCompletion::Init()
     CompanionWindow::RegisterPage("World Completion", ICON_FA_GLOBE, "Your progress, on the world map", [this] { DrawPage(); }, 16.f);
 }
 
+void WorldCompletion::Update(float)
+{
+    HallOfMonuments::Update(options.visible && options.show_hall_of_monuments);
+}
+
 void WorldCompletion::Draw(IDirect3DDevice9*)
 {
     visible = options.visible;
-    if (!options.visible || !GW::UI::GetIsWorldMapShowing()) {
+    if (!GW::UI::GetIsWorldMapShowing()) {
         return;
     }
     const auto context = GW::Map::GetWorldMapContext();
@@ -336,25 +575,32 @@ void WorldCompletion::Draw(IDirect3DDevice9*)
     if (!(frame && root && frame->IsCreated() && frame->IsVisible())) {
         return;
     }
-    Refresh();
-    if (!catalogue_built) {
-        return;
-    }
-    const auto top_left = frame->position.GetContentTopLeft(root);
-    // the reference is measured in its own pixels; this is how many of ours one of them is
-    const auto u = ImGui::GetIO().DisplaySize.y / 1080.f * options.size * 1.25f;
-    const auto scale = u / 1.25f;
     const auto draw_list = ImGui::GetBackgroundDrawList();
-    ImVec2 at{top_left.x + options.offset_x * scale, top_left.y + options.offset_y * scale};
-    const auto height = DrawPanel(draw_list, at, u, "World Completion", "gw2/completion/medal.png", world, "the world");
-    if (options.show_continent) {
-        const auto found = by_continent.find(static_cast<uint32_t>(context->continent));
-        if (found != by_continent.end()) {
-            at.y += height + std::round(30.f * u);
-            const auto name = std::format("{} Completion", ContinentName(context->continent));
-            DrawPanel(draw_list, at, u, name.c_str(), nullptr, found->second, ContinentName(context->continent));
+    if (options.show_elite_skills) {
+        DrawEliteSkills(draw_list, context->continent);
+    }
+    if (options.visible) {
+        Refresh();
+        if (catalogue_built) {
+            const auto top_left = frame->position.GetContentTopLeft(root);
+            // the reference is measured in its own pixels; this is how many of ours one of them is
+            const auto u = ImGui::GetIO().DisplaySize.y / 1080.f * options.size * 1.25f;
+            const auto scale = u / 1.25f;
+            ImVec2 at{top_left.x + options.offset_x * scale, top_left.y + options.offset_y * scale};
+            const auto hom = HallOfMonuments::Get();
+            const auto* hom_stats = options.show_hall_of_monuments ? &hom : nullptr;
+            const auto height = DrawPanel(draw_list, at, u, "World Completion", "gw2/completion/world_medal.png", world, "the world", hom_stats);
+            if (options.show_continent) {
+                const auto found = by_continent.find(static_cast<uint32_t>(context->continent));
+                if (found != by_continent.end()) {
+                    at.y += height + std::round(30.f * u);
+                    const auto name = std::format("{} Completion", ContinentName(context->continent));
+                    DrawPanel(draw_list, at, u, name.c_str(), nullptr, found->second, ContinentName(context->continent));
+                }
+            }
         }
     }
+    DrawEliteSettings();
 }
 
 void WorldCompletion::DrawPage()
@@ -362,11 +608,13 @@ void WorldCompletion::DrawPage()
     using namespace GwUi;
     BeginCard("World completion", ICON_FA_GLOBE);
     Toggle("Show it on the world map", &options.visible, "A panel in the top left corner of the world map, as Guild Wars 2 has: how far along you are.");
+    Toggle("Hall of Monuments", &options.show_hall_of_monuments, "Account-wide Hall of Monuments points, fetched from hom.guildwars2.com by character name. Only the character name is sent.");
+    Toggle("Elite skill locations", &options.show_elite_skills, "Elite skill bosses on the world map, with profession and collected filters in the bottom-left panel.");
     Toggle("Panel for the continent on show", &options.show_continent, "Under the first, for Tyria, Cantha, Elona or the Battle Isles, whichever the map is showing.");
     Toggle("Clear the screen for the map", &options.hide_interface, "While the world map is open, the unit frames, pet bar, action bar, minimap, damage meter, target frame and experience bar step aside. The quest tracker stays.");
     SliderFloat("Size", &options.size, 0.6f, 2.f, "%.2f");
     SliderFloat("Distance from the left", &options.offset_x, 0.f, 600.f, "%.0f px");
     SliderFloat("Distance from the top", &options.offset_y, 0.f, 400.f, "%.0f px");
-    Note("Missions, cities and outposts unlocked, areas vanquished, elite skills captured and mission bonus objectives, as the game reports them for your character. It refreshes once a second.");
+    Note("Missions, cities and outposts unlocked, areas vanquished, skills and elite skills captured, mission bonus objectives, as the game reports them for your character. It refreshes once a second.");
     EndCard();
 }

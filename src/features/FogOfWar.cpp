@@ -7,9 +7,7 @@
 #include <GWCA/Managers/MapMgr.h>
 
 #include "../core/DungeonExits.h"
-#include "../core/Log.h"
 #include "../core/MapGrid.h"
-#include "../core/Paths.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
@@ -30,8 +28,6 @@ namespace {
         int height = 0;
         std::vector<uint8_t> seen;
         bool dirty = true;     // the picture is out of date
-        bool unsaved = false;
-        bool dungeon = false;
         ULONGLONG built_at = 0;
         float built_strength = -1.f;
         IDirect3DTexture9** texture = nullptr;
@@ -39,84 +35,11 @@ namespace {
 
     std::mutex mutex;
     std::map<uint32_t, Mask> masks;
-    std::map<uint32_t, Mask> saved; // read from the file, adopted when the map is next entered
-    bool loaded_saved = false;
     bool was_loading = false;
     bool arrived = false;
-    ULONGLONG last_save = 0;
 
-    std::filesystem::path SavePath()
-    {
-        return Paths::Data() / L"explored.bin";
-    }
-
-    void Load()
-    {
-        loaded_saved = true;
-        std::ifstream file(SavePath(), std::ios::binary);
-        if (!file) {
-            return;
-        }
-        uint32_t count = 0;
-        file.read(reinterpret_cast<char*>(&count), 4);
-        for (uint32_t i = 0; i < count && file; i++) {
-            uint32_t id = 0;
-            Mask mask;
-            file.read(reinterpret_cast<char*>(&id), 4);
-            file.read(reinterpret_cast<char*>(&mask.min_x), 4);
-            file.read(reinterpret_cast<char*>(&mask.min_y), 4);
-            file.read(reinterpret_cast<char*>(&mask.cell), 4);
-            file.read(reinterpret_cast<char*>(&mask.width), 4);
-            file.read(reinterpret_cast<char*>(&mask.height), 4);
-            if (!file || mask.width <= 0 || mask.height <= 0 || mask.width > 1024 || mask.height > 1024) {
-                break;
-            }
-            mask.seen.resize(static_cast<size_t>(mask.width) * mask.height);
-            file.read(reinterpret_cast<char*>(mask.seen.data()), static_cast<std::streamsize>(mask.seen.size()));
-            if (file) {
-                saved[id] = std::move(mask);
-            }
-        }
-        Log::Log("fog of war: %zu maps with explored ground remembered", saved.size());
-    }
-
-    void Save()
-    {
-        std::scoped_lock lock(mutex);
-        std::map<uint32_t, const Mask*> all;
-        for (const auto& [id, mask] : saved) {
-            all[id] = &mask;
-        }
-        bool any = false;
-        for (auto& [id, mask] : masks) {
-            if (!mask.dungeon) {
-                all[id] = &mask;
-                any = any || mask.unsaved;
-                mask.unsaved = false;
-            }
-        }
-        if (!any) {
-            return;
-        }
-        std::ofstream file(SavePath(), std::ios::binary | std::ios::trunc);
-        if (!file) {
-            return;
-        }
-        const auto count = static_cast<uint32_t>(all.size());
-        file.write(reinterpret_cast<const char*>(&count), 4);
-        for (const auto& [id, mask] : all) {
-            file.write(reinterpret_cast<const char*>(&id), 4);
-            file.write(reinterpret_cast<const char*>(&mask->min_x), 4);
-            file.write(reinterpret_cast<const char*>(&mask->min_y), 4);
-            file.write(reinterpret_cast<const char*>(&mask->cell), 4);
-            file.write(reinterpret_cast<const char*>(&mask->width), 4);
-            file.write(reinterpret_cast<const char*>(&mask->height), 4);
-            file.write(reinterpret_cast<const char*>(mask->seen.data()), static_cast<std::streamsize>(mask->seen.size()));
-        }
-    }
-
-    // The mask of the map you are on, made when it is first needed (from the ground it has, or from what was remembered of it)
-    Mask* MaskFor(const MapGrid::Grid& grid, const bool dungeon)
+    // The mask of the map you are on, made when it is first needed from the ground it has.
+    Mask* MaskFor(const MapGrid::Grid& grid)
     {
         const auto id = static_cast<uint32_t>(grid.map_id);
         auto found = masks.find(id);
@@ -131,13 +54,6 @@ namespace {
         mask.width = std::max(1, static_cast<int>(std::ceil((grid.MaxX() - grid.min_x) / mask.cell)));
         mask.height = std::max(1, static_cast<int>(std::ceil((grid.MaxY() - grid.min_y) / mask.cell)));
         mask.seen.assign(static_cast<size_t>(mask.width) * mask.height, 0);
-        mask.dungeon = dungeon;
-        if (!dungeon && options.remember) {
-            if (const auto old = saved.find(id); old != saved.end() && old->second.width == mask.width && old->second.height == mask.height && std::abs(old->second.min_x - mask.min_x) < 1.f &&
-                std::abs(old->second.min_y - mask.min_y) < 1.f && std::abs(old->second.cell - mask.cell) < 0.5f) {
-                mask.seen = old->second.seen;
-            }
-        }
         mask.texture = Textures::NewSlot();
         return &masks.emplace(id, std::move(mask)).first->second;
     }
@@ -151,16 +67,11 @@ void FogOfWar::Init()
 
 void FogOfWar::Shutdown()
 {
-    Save();
 }
 
 void FogOfWar::Update(float)
 {
     DungeonExits::Update();
-    if (!loaded_saved) {
-        std::scoped_lock lock(mutex);
-        Load();
-    }
     const auto instance = GW::Map::GetInstanceType();
     if (instance == GW::Constants::InstanceType::Loading) {
         was_loading = true;
@@ -178,18 +89,14 @@ void FogOfWar::Update(float)
     if (!player || !grid || grid->map_id != GW::Map::GetMapID()) {
         return;
     }
-    const auto info = GW::Map::GetMapInfo(grid->map_id);
-    const bool dungeon = info && info->type == GW::RegionType::Dungeon;
     {
         std::scoped_lock lock(mutex);
-        auto* mask = MaskFor(*grid, dungeon);
+        auto* mask = MaskFor(*grid);
         if (arrived) {
             arrived = false;
-            if (dungeon) {
-                // the level is laid out again each time you go in
-                std::ranges::fill(mask->seen, 0);
-                mask->dirty = true;
-            }
+            // a fresh visit: everything is unexplored again
+            std::ranges::fill(mask->seen, 0);
+            mask->dirty = true;
         }
         const auto radius = std::max(options.vision, 600.f);
         const auto cells = static_cast<int>(std::ceil(radius / mask->cell));
@@ -213,12 +120,7 @@ void FogOfWar::Update(float)
         }
         if (changed) {
             mask->dirty = true;
-            mask->unsaved = true;
         }
-    }
-    if (options.remember && GetTickCount64() - last_save > 60000) {
-        last_save = GetTickCount64();
-        Save();
     }
 }
 
@@ -289,15 +191,13 @@ void FogOfWar::DrawPage()
     Toggle("On the mission map", &options.show_on_mission_map);
     SliderFloat("How dark", &options.strength, 0.05f, 0.9f, "%.2f", "How much the ground you have not been near is shaded.");
     SliderFloat("How far you see", &options.vision, 800.f, 5000.f, "%.0f", "The ground within this many game units of you counts as explored.");
-    Toggle("Remember between visits", &options.remember, "Outside dungeons, whose levels change each time.");
     if (Button("Forget what is explored here")) {
         std::scoped_lock lock(mutex);
         if (const auto found = masks.find(static_cast<uint32_t>(GW::Map::GetMapID())); found != masks.end()) {
             std::ranges::fill(found->second.seen, 0);
             found->second.dirty = true;
-            found->second.unsaved = true;
         }
     }
-    Note("Dungeon levels start unexplored each time you go in, since they are laid out again. Towns and outposts have no fog.");
+    Note("Every zone starts unexplored each time you enter it; nothing is kept between visits or sessions. Towns and outposts have no fog.");
     EndCard();
 }

@@ -112,6 +112,7 @@ namespace {
     constexpr ImU32 UNCONFIRMED_COLOR = IM_COL32(165, 170, 175, 170);
     constexpr ImU32 SHRINE_COLOR = IM_COL32(170, 210, 240, 255);
     constexpr ImU32 NPC_COLOR = IM_COL32(150, 210, 140, 230);
+    constexpr ImU32 TAMEABLE_COLOR = IM_COL32(255, 220, 130, 255);
     constexpr ImU32 UPPER_LEVEL_FILL = IM_COL32(235, 200, 140, 28);
     constexpr ImU32 STAIR_COLOR = IM_COL32(240, 225, 195, 200);
 
@@ -1169,9 +1170,39 @@ namespace {
                 return service.keyword;
             }
         }
-        glyph = ICON_FA_COMMENT_DOTS;
-        icon = MapIcons::Icon::Npc;
-        return "other";
+        // A tag we do not know a service for is not worth one of the big map icons on every such NPC.
+        return nullptr;
+    }
+
+    // Every species that can become an animal companion, plus the pre-Searing Strider (the Moa Bird's model).
+    constexpr const char* tameable_species[] = {
+        "albino rat", "black bear", "black moa", "black widow", "black wolf", "brown bear", "crane", "crocodile", "dune lizard", "flamingo", "hound of balthazar",
+        "hyena", "iguana", "jahai rat", "jingle bear", "lion", "lioness", "lurker", "lynx", "melandru's stalker", "moa bird", "moss spider", "mountain eagle",
+        "panda", "phoenix", "polar bear", "racing beetle", "rainbow phoenix", "raven", "reef lurker", "strider", "tiger", "warthog", "white crab", "white jingle moa",
+        "white moa", "white tiger", "white wolf", "wolf",
+    };
+
+    bool HasWord(const std::string& text, const std::string_view word)
+    {
+        for (auto at = text.find(word); at != std::string::npos; at = text.find(word, at + 1)) {
+            const bool left = at == 0 || !std::isalnum(static_cast<unsigned char>(text[at - 1]));
+            const auto end = at + word.size();
+            const bool right = end >= text.size() || !std::isalnum(static_cast<unsigned char>(text[end]));
+            if (left && right) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool IsTameableName(const std::string& agent_name)
+    {
+        std::string lower = agent_name;
+        std::ranges::transform(lower, lower.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (lower.starts_with("pet - ") || lower.starts_with("pet -") || lower.starts_with("pet:")) {
+            return false;
+        }
+        return std::ranges::any_of(tameable_species, [&](const char* species) { return HasWord(lower, species); });
     }
 
     // Storage chests stand in pairs and rows: the first of them in a spot is marked, and the others near it are not
@@ -1206,9 +1237,38 @@ namespace {
         const auto scale = GwUi::Scale() * ICON_SCALE;
         const auto radius = 9.f * scale;
         std::vector<GW::Vec2f> drawn_banks;
+        struct LiveNpc {
+            std::wstring encoded;
+            GW::Vec2f pos{};
+        };
+        std::vector<LiveNpc> live_npcs;
+        if (const auto agents = GW::Agents::GetAgentArray()) {
+            for (const auto agent : *agents) {
+                const auto living = agent ? agent->GetAsAgentLiving() : nullptr;
+                if (!living || !MissionMap::IsDefaultNpc(living)) {
+                    continue;
+                }
+                if (const auto encoded = GW::Agents::GetAgentEncName(agent->agent_id); encoded && *encoded) {
+                    live_npcs.push_back({encoded, {agent->pos.x, agent->pos.y}});
+                }
+            }
+        }
         for (const auto& point : points) {
             if (point.kind == PointKind::Npc ? !options.show_npcs : !options.show_chests_and_shrines) {
                 continue;
+            }
+            if (point.kind == PointKind::Npc && !point.encoded.empty()) {
+                const char* glyph = nullptr;
+                auto icon = MapIcons::Icon::Npc;
+                const bool service = ServiceTag(point.name, glyph, icon) != nullptr;
+                if (!service) {
+                    const bool live = std::ranges::any_of(live_npcs, [&point](const LiveNpc& npc) {
+                        return npc.encoded == point.encoded && DistanceSquared(npc.pos, point.game) < 400.f * 400.f;
+                    });
+                    if (live) {
+                        continue; // in range: the agent pass draws it at the live position
+                    }
+                }
             }
             if (point.kind != PointKind::Chest && ground_painted && options.show_game_icons && GameMapIcons::Near(point.game.x, point.game.y, 250.f)) {
                 continue;
@@ -1231,8 +1291,10 @@ namespace {
                 const bool usable = ServiceTag(point.name, glyph, icon) != nullptr;
                 const auto faded = IM_COL32(255, 255, 255, static_cast<int>(shade));
                 if (!usable) {
-                    draw_list->AddCircleFilled(pos, 3.f * scale, tint(NPC_COLOR));
-                    draw_list->AddCircle(pos, 3.f * scale, IM_COL32(0, 0, 0, 200));
+                    if (!MapIcons::Draw(draw_list, MapIcons::Icon::FriendlyNpc, pos, radius * 2.4f, IM_COL32(255, 255, 255, static_cast<int>(shade)))) {
+                        draw_list->AddCircleFilled(pos, 3.f * scale, tint(NPC_COLOR));
+                        draw_list->AddCircle(pos, 3.f * scale, IM_COL32(0, 0, 0, 200));
+                    }
                 }
                 else if (MapIcons::Draw(draw_list, icon, pos, radius * 2.4f, faded)) {
                     // drawn
@@ -1374,11 +1436,31 @@ namespace {
         std::vector<ImVec2> bosses;
         for (const auto agent : *agents) {
             const auto living = agent ? agent->GetAsAgentLiving() : nullptr;
-            if (!living || living->allegiance != GW::Constants::Allegiance::Enemy || !living->GetIsAlive()) {
+            if (!living || !living->GetIsAlive()) {
                 continue;
             }
             const auto pos = view.GameToScreen({living->pos.x, living->pos.y});
             if (!view.Contains(pos)) {
+                continue;
+            }
+            if (options.show_tameable && MissionMap::IsTameable(living)) {
+                if (!MapIcons::Draw(draw_list, MapIcons::Icon::Tameable, pos, 20.f * scale)) {
+                    const auto font = ImGui::GetFont();
+                    const auto glyph_size = 15.f * scale;
+                    const auto extent = font->CalcTextSizeA(glyph_size, FLT_MAX, 0.f, ICON_FA_PAW);
+                    draw_list->AddText(font, glyph_size, {pos.x - extent.x / 2.f, pos.y - extent.y / 2.f}, TAMEABLE_COLOR, ICON_FA_PAW);
+                }
+                continue;
+            }
+            if (options.show_npcs && MissionMap::IsDefaultNpc(living) && !MissionMap::HasServiceAt(living->pos.x, living->pos.y)) {
+                if (MapIcons::Draw(draw_list, MapIcons::Icon::FriendlyNpc, pos, 18.f * scale)) {
+                    continue;
+                }
+            }
+            if (!options.show_mobs) {
+                continue;
+            }
+            if (living->allegiance != GW::Constants::Allegiance::Enemy) {
                 continue;
             }
             if (GameData::IsBoss(living)) {
@@ -1428,7 +1510,7 @@ namespace {
             return;
         }
         const auto radius = 9.f * scale;
-        if (!MapIcons::Draw(draw_list, state.is_quest ? MapIcons::Icon::Quest : MapIcons::Icon::Marker, destination, radius * 2.8f, state.is_quest ? IM_COL32_WHITE : IM_COL32(255, 215, 90, 255))) {
+        if (!MapIcons::Draw(draw_list, state.is_quest ? MapIcons::Icon::Quest : MapIcons::Icon::CustomMarker, destination, radius * 2.8f, IM_COL32_WHITE)) {
             Badge(draw_list, destination, radius, ICON_FA_MAP_MARKER_ALT, state.is_quest ? IM_COL32(255, 235, 120, 255) : PIN_COLOR, scale);
         }
         Hover(destination, radius, state.is_quest ? "Your quest marker" : "Your marker");
@@ -1611,6 +1693,51 @@ bool MissionMap::HasServiceAt(const float x, const float y)
     });
 }
 
+bool MissionMap::IsDefaultNpc(const GW::AgentLiving* living)
+{
+    if (!living || !living->GetIsAlive() || living->login_number != 0) {
+        return false;
+    }
+    const auto allegiance = static_cast<uint8_t>(living->allegiance);
+    return allegiance == static_cast<uint8_t>(GW::Constants::Allegiance::Ally_NonAttackable) || allegiance == static_cast<uint8_t>(GW::Constants::Allegiance::Npc_Minipet) || allegiance == 0;
+}
+
+bool MissionMap::IsTameable(const GW::AgentLiving* living)
+{
+    if (!living || !living->GetIsAlive() || living->player_number == 0 || living->level == 0) {
+        return false;
+    }
+    if (living->allegiance != GW::Constants::Allegiance::Enemy && living->allegiance != GW::Constants::Allegiance::Neutral) {
+        return false;
+    }
+    static std::map<uint32_t, bool> known;
+    static std::map<uint32_t, std::unique_ptr<EncString>> npc_names;
+    const auto key = static_cast<uint32_t>(living->player_number);
+    if (const auto found = known.find(key); found != known.end()) {
+        return found->second;
+    }
+    const auto npc = GW::Agents::GetNPCByID(key);
+    if (!npc || !npc->name_enc || !*npc->name_enc) {
+        return false;
+    }
+    auto& name = npc_names[key];
+    if (!name) {
+        name = std::make_unique<EncString>(npc->name_enc);
+    }
+    const auto decoded = name->string();
+    if (decoded.empty()) {
+        return false; // still decoding; ask again next frame
+    }
+    known[key] = IsTameableName(decoded);
+    if (known[key]) {
+        static std::set<uint32_t> told;
+        if (told.insert(key).second) {
+            Log::Log("tameable: \"%s\" npc %u flags 0x%x allegiance %d level %d", decoded.c_str(), key, npc->npc_flags, static_cast<int>(living->allegiance), living->level);
+        }
+    }
+    return known[key];
+}
+
 void MissionMap::Init()
 {
     GW::StoC::RegisterPacketCallback<GW::Packet::StoC::ManipulateMapObject>(&probe_entry, OnMoveObject, 0x8000);
@@ -1683,7 +1810,7 @@ void MissionMap::Draw(IDirect3DDevice9*)
         if (options.show_levels) {
             DrawLevels(draw_list, view);
         }
-        if (options.show_mobs) {
+        if (options.show_mobs || options.show_tameable || options.show_npcs) {
             DrawMobs(draw_list, view);
         }
         DrawPoints(draw_list, view);
@@ -1887,6 +2014,7 @@ void MissionMap::DrawPage()
     Toggle("Elite skill bosses", &options.show_bosses);
     Toggle("Chests and shrines you've seen", &options.show_chests_and_shrines, "Remembered between visits within this session, faint until seen again.");
     Toggle("Enemies in range", &options.show_mobs);
+    Toggle("Tameable animals", &options.show_tameable, "Charmable animals get the paw icon instead of an enemy skull.");
     Toggle("NPCs you've seen", &options.show_npcs, "Only NPCs that stand still are remembered.");
     Toggle("All quest markers", &options.show_all_quests, "Show a marker for every quest in your log that is on this map, not only the active one.");
     Toggle("Toolbox custom markers", &options.show_toolbox_markers, "Draw the markers, lines and polygons from your toolbox Markers.json.");

@@ -27,6 +27,7 @@ public:
         bool show_group_2 = true;
         bool show_group_3 = true;
         bool show_pets = true;
+        bool show_allies = true;
         bool hide_in_outpost = false;
         bool highlight_target = true;
         bool smooth_health = true;

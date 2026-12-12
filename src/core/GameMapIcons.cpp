@@ -65,6 +65,32 @@ namespace {
         }
     }
 
+    // The game also marks ordinary friendly NPCs on its map with an icon of its own. There is no name on that record,
+    // so find the agent standing under it and use our friendly NPC picture instead of the game's coloured dot.
+    const GW::AgentLiving* FriendlyNpcNear(const float x, const float y, const float distance)
+    {
+        const auto agents = GW::Agents::GetAgentArray();
+        if (!agents) {
+            return nullptr;
+        }
+        const GW::AgentLiving* best = nullptr;
+        auto best_distance = distance * distance;
+        for (const auto agent : *agents) {
+            const auto living = agent ? agent->GetAsAgentLiving() : nullptr;
+            if (!living || !MissionMap::IsDefaultNpc(living)) {
+                continue;
+            }
+            const auto dx = living->pos.x - x;
+            const auto dy = living->pos.y - y;
+            const auto squared = dx * dx + dy * dy;
+            if (squared < best_distance) {
+                best_distance = squared;
+                best = living;
+            }
+        }
+        return best;
+    }
+
     // A copy of each picture we have no icon for yet, so that it can be matched to one
     void Keep(const uint32_t file_id, const uint32_t option, const std::vector<uint32_t>& pixels, const int width, const int height)
     {
@@ -135,6 +161,14 @@ void GameMapIcons::Draw(ImDrawList* draw_list, const ToScreen& to_screen, const 
                 continue;
             }
             if (MapIcons::Draw(draw_list, ours, at, size)) {
+                continue;
+            }
+        }
+        // The game's purple map dot for a friendly NPC: use the same green picture the minimap gives NPCs.
+        if (icon.option == 5) {
+            const auto npc = FriendlyNpcNear(icon.X, icon.Y, 220.f);
+            const auto npc_at = npc ? to_screen(npc->pos.x, npc->pos.y) : at;
+            if (MapIcons::Draw(draw_list, MapIcons::Icon::FriendlyNpc, npc_at, size * 0.6f)) {
                 continue;
             }
         }

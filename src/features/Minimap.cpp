@@ -507,8 +507,10 @@ void Minimap::DrawParty(ImDrawList* draw_list, const std::function<ImVec2(float,
                     continue;
                 }
             }
-            draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
-            draw_list->AddCircleFilled(at, radius, AgentColor(living, living->agent_id == target_id));
+            if (!MissionMap::IsDefaultNpc(living) || !MapIcons::Draw(draw_list, MapIcons::Icon::FriendlyNpc, at, 18.f * GwUi::Scale())) {
+                draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
+                draw_list->AddCircleFilled(at, radius, AgentColor(living, living->agent_id == target_id));
+            }
         }
     }
     DrawHeroFlags(draw_list, to_screen, min, max);
@@ -700,7 +702,7 @@ void Minimap::Draw(IDirect3DDevice9*)
             }
             if (!navigation.on_other_map) {
                 const auto pin = view.ToScreen(navigation.destination.x, navigation.destination.y);
-                if (!MapIcons::Draw(draw_list, navigation.is_quest ? MapIcons::Icon::Quest : MapIcons::Icon::Marker, pin, 22.f * scale, navigation.is_quest ? IM_COL32_WHITE : IM_COL32(255, 215, 90, 255))) {
+                if (!MapIcons::Draw(draw_list, navigation.is_quest ? MapIcons::Icon::Quest : MapIcons::Icon::CustomMarker, pin, 22.f * scale, IM_COL32_WHITE)) {
                     draw_list->AddCircleFilled(pin, 7.f, IM_COL32(0, 0, 0, 200));
                     draw_list->AddCircleFilled(pin, 5.5f, GwUi::kGold);
                     draw_list->AddCircleFilled(pin, 2.2f, IM_COL32(60, 40, 8, 255));
@@ -722,10 +724,15 @@ void Minimap::Draw(IDirect3DDevice9*)
             bool targeted;
         };
         std::vector<DeferredBoss> deferred_bosses;
-        if (options.show_agents) {
+        if (options.show_agents || options.show_tameable) {
             if (const auto agents = GW::Agents::GetAgentArray()) {
                 for (const auto agent : *agents) {
                     if (!agent || agent->agent_id == player->agent_id) {
+                        continue;
+                    }
+                    const auto living = agent->GetIsLivingType() ? static_cast<const GW::AgentLiving*>(agent) : nullptr;
+                    const bool tameable = living && options.show_tameable && MissionMap::IsTameable(living);
+                    if (!options.show_agents && !tameable) {
                         continue;
                     }
                     const auto at = view.ToScreen(agent->pos.x, agent->pos.y);
@@ -744,25 +751,36 @@ void Minimap::Draw(IDirect3DDevice9*)
                         }
                         continue;
                     }
-                    const auto living = static_cast<const GW::AgentLiving*>(agent);
                     const auto color = AgentColor(living, living->agent_id == target_id);
                     const auto radius = options.agent_size * (living->agent_id == target_id ? 1.35f : 1.f);
                     // someone with a service gets their icon instead of a dot
                     const bool has_icon = options.show_townspeople && living->login_number == 0 && living->allegiance != GW::Constants::Allegiance::Enemy && MissionMap::HasServiceAt(living->pos.x, living->pos.y);
+                    const bool friendly_npc = !has_icon && MissionMap::IsDefaultNpc(living);
                     const bool boss = living->GetIsAlive() && GameData::IsBoss(living);
                     if (boss) {
                         deferred_bosses.push_back({at, living->agent_id == target_id});
+                    }
+                    else if (tameable) {
+                        const auto paw_size = 20.f * scale;
+                        if (!MapIcons::Draw(draw_list, MapIcons::Icon::Tameable, at, paw_size)) {
+                            const auto font = ImGui::GetFont();
+                            const auto glyph_size = paw_size * 0.75f;
+                            const auto extent = font->CalcTextSizeA(glyph_size, FLT_MAX, 0.f, ICON_FA_PAW);
+                            draw_list->AddText(font, glyph_size, {at.x - extent.x / 2.f, at.y - extent.y / 2.f}, IM_COL32(255, 220, 130, 255), ICON_FA_PAW);
+                        }
                     }
                     else {
                         const bool fallen_hero = living->GetIsDead() && IsPartyHero(living) && MapIcons::Draw(draw_list, MapIcons::Icon::DeadHero, at, 20.f * scale);
                         // an enemy is a skull about as big as the dot it replaces
                         const bool skull = living->allegiance == GW::Constants::Allegiance::Enemy && living->GetIsAlive() && MapIcons::Draw(draw_list, MapIcons::Icon::Skull, at, (radius + 1.2f) * 2.6f);
                         if (!has_icon && !fallen_hero && !skull) {
-                            draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
-                            draw_list->AddCircleFilled(at, radius, color);
+                            if (!friendly_npc || !MapIcons::Draw(draw_list, MapIcons::Icon::FriendlyNpc, at, 18.f * scale)) {
+                                draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
+                                draw_list->AddCircleFilled(at, radius, color);
+                            }
                         }
                         if (living->agent_id == target_id) {
-                            draw_list->AddCircle(at, has_icon ? 11.f * scale : radius + 3.f, IM_COL32(255, 235, 120, 220), 0, 1.6f);
+                            draw_list->AddCircle(at, has_icon || tameable || friendly_npc ? 11.f * scale : radius + 3.f, IM_COL32(255, 235, 120, 220), 0, 1.6f);
                         }
                     }
                     if (hovered) {
@@ -796,6 +814,10 @@ void Minimap::Draw(IDirect3DDevice9*)
         else if (hovered && nearest_to_mouse && nearest_to_mouse->GetIsDead() && IsPartyHero(nearest_to_mouse)) {
             const auto name = AgentNameOf(nearest_to_mouse);
             GwTooltip::Map(name.empty() ? "A fallen hero" : name + " (fallen)", to_screen(nearest_to_mouse->pos.x, nearest_to_mouse->pos.y), to_screen);
+        }
+        else if (hovered && nearest_to_mouse && options.show_tameable && MissionMap::IsTameable(nearest_to_mouse)) {
+            const auto name = AgentNameOf(nearest_to_mouse);
+            GwTooltip::Map(name.empty() ? "A tameable animal" : name + " (tameable)", to_screen(nearest_to_mouse->pos.x, nearest_to_mouse->pos.y), to_screen);
         }
         if (options.show_game_icons) {
             GameMapIcons::Draw(draw_list, to_screen, origin, max, 22.f * scale);
@@ -937,6 +959,7 @@ void Minimap::DrawPage()
         SliderFloat("Outside: brightness", &options.outside_brightness, 0.1f, 1.f, "%.2f");
     }
     Toggle("Everyone around you", &options.show_agents);
+    Toggle("Tameable animals", &options.show_tameable, "Charmable animals get the paw icon instead of an enemy skull.");
     Toggle("Exits and dungeon entrances", &options.show_exits, "Point at one to see where it leads.");
     Toggle("Chests and shrines you've seen", &options.show_chests_and_shrines);
     Toggle("Merchants and other services", &options.show_townspeople, "An icon in place of their dot.");

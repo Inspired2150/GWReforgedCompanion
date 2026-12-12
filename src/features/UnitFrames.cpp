@@ -210,9 +210,11 @@ namespace {
         uint32_t hero_id = 0;
         int group = 0; // 0 based group of four; PET_GROUP for pets
         bool is_pet = false;
+        bool is_ally = false;
     };
 
     constexpr int PET_GROUP = 100;
+    constexpr int ALLY_GROUP = 200;
 
     struct Aura {
         GW::Constants::SkillID skill_id;
@@ -351,6 +353,36 @@ namespace {
                     member.group = PET_GROUP;
                     members.push_back(member);
                 }
+            }
+        }
+
+        // Allied spirits, minions and NPC allies: one more group of four, after the pets.
+        if (settings.show_allies) {
+            std::set<uint32_t> shown;
+            for (const auto& member : members) {
+                shown.insert(member.agent_id);
+            }
+            if (const auto world = GW::GetWorldContext()) {
+                for (const auto& pet : world->pets) {
+                    shown.insert(pet.agent_id);
+                }
+            }
+            int added = 0;
+            for (const auto agent_id : party->others) {
+                if (agent_id == 0 || added >= 4 || shown.contains(agent_id)) {
+                    continue;
+                }
+                const auto living = static_cast<GW::AgentLiving*>(GW::Agents::GetAgentByID(agent_id));
+                if (!living || !living->GetIsLivingType() || !living->GetIsAlive() || living->allegiance == GW::Constants::Allegiance::Enemy) {
+                    continue;
+                }
+                Member member;
+                member.agent_id = agent_id;
+                member.is_ally = true;
+                member.group = ALLY_GROUP;
+                members.push_back(member);
+                shown.insert(agent_id);
+                added++;
             }
         }
         return members;
@@ -1018,8 +1050,8 @@ void UnitFrames::Draw(IDirect3DDevice9*)
         while (last < members.size() && members[last].group == group) {
             last++;
         }
-        const auto ordinal = group == PET_GROUP ? 3 : group;
-        const std::string window_name = group == 0 ? std::string("Unit Frames") : group == PET_GROUP ? std::string("Unit Frames Pets") : std::format("Unit Frames {}", group + 1);
+        const auto ordinal = group == PET_GROUP ? 3 : group == ALLY_GROUP ? 4 : group;
+        const std::string window_name = group == 0 ? std::string("Unit Frames") : group == PET_GROUP ? std::string("Unit Frames Pets") : group == ALLY_GROUP ? std::string("Unit Frames Allies") : std::format("Unit Frames {}", group + 1);
         ImGui::SetNextWindowPos({40.f, 240.f + static_cast<float>(ordinal) * (4.f * row_height + 14.f) * scale}, ImGuiCond_FirstUseEver);
         if (ImGui::Begin(window_name.c_str(), nullptr, WindowFlags(ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing))) {
             for (size_t i = first; i < last; i++) {
@@ -1050,6 +1082,7 @@ void UnitFrames::DrawPage()
     Toggle("Group 2: the next four", &settings.show_group_2, "Your remaining heroes, then the other players in your party and their heroes.");
     Toggle("Group 3: the four after that", &settings.show_group_3, "Only filled in larger parties.");
     Toggle("Pets", &settings.show_pets, "Your pet and any other pets in the party.");
+    Toggle("Allies", &settings.show_allies, "Allied spirits, minions and NPC allies, in a separate group.");
     SliderFloat("Spacing", &settings.spacing, 0.f, 40.f, "%.0f px");
     Toggle("Hide in outposts", &settings.hide_in_outpost);
     Toggle("Lock position", &settings.lock_move, "Left-click a frame to target. Drag a frame to move its group, unless this is on. Every group moves on its own.");

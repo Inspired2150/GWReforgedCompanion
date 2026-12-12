@@ -40,6 +40,9 @@ namespace MapIcons {
         Bank,           // bank.png 733323, storage
         Note,           // note.png 563464, a lost note or a dungeon map
         DungeonChest,   // dungeon_chest.png 156623, the chest at the end of a dungeon
+        Tameable,       // tameable.png 993677, the paw print for a charmable animal
+        FriendlyNpc,    // friendly_npc.png 157336, a friendly NPC with no service of its own
+        CustomMarker,   // custom_marker.png 102427, a navigation marker placed by hand
         Count
     };
 
