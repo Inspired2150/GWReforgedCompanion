@@ -305,30 +305,38 @@ namespace {
         return TIP_WHITE;
     }
 
-    // Splits the game's text into lines of coloured runs; `gap` goes above the first of them
-    void AddGameText(std::vector<GwTooltip::Line>& lines, const std::string& raw, float gap)
+    // One line of the game's text: its coloured runs, its words alone, and the colour tag it starts with
+    struct GameLine {
+        std::vector<GwTooltip::Span> spans;
+        std::string plain;
+        std::string tag;
+    };
+
+    std::vector<GameLine> GameLines(const std::string& raw)
     {
-        GwTooltip::Line line;
-        std::vector<ImU32> colours;
+        std::vector<GameLine> lines;
+        GameLine line;
+        std::vector<std::string> tags;
         std::string run;
-        const auto colour = [&colours] { return colours.empty() ? TIP_WHITE : colours.back(); };
         const auto end_run = [&] {
             if (!run.empty()) {
-                line.spans.push_back({run, colour()});
+                if (line.spans.empty()) {
+                    line.tag = tags.empty() ? std::string() : tags.back();
+                }
+                line.plain += run;
+                line.spans.push_back({run, tags.empty() ? TIP_WHITE : TagColor(tags.back())});
                 run.clear();
             }
         };
         const auto end_line = [&] {
             end_run();
-            if (std::ranges::any_of(line.spans, [](const GwTooltip::Span& span) { return span.text.find_first_not_of(' ') != std::string::npos; })) {
-                line.gap = gap;
-                gap = 0.f;
+            if (line.plain.find_first_not_of(' ') != std::string::npos) {
                 lines.push_back(std::move(line));
             }
             line = {};
         };
         for (size_t i = 0; i < raw.size(); i++) {
-            if (raw[i] == '\n') {
+            if (raw[i] == '\n' || raw[i] == '\r') {
                 end_line();
                 continue;
             }
@@ -344,15 +352,32 @@ namespace {
             }
             else if (tag.starts_with("c=")) {
                 end_run();
-                colours.push_back(TagColor(tag.substr(2)));
+                tags.push_back(tag.substr(2));
             }
-            else if (tag == "/c" && !colours.empty()) {
+            else if (tag == "/c" && !tags.empty()) {
                 end_run();
-                colours.pop_back();
+                tags.pop_back();
             }
         }
         end_line();
+        return lines;
     }
+
+    // Adds the game's text as it stands; `gap` goes above the first line of it
+    void AddGameText(std::vector<GwTooltip::Line>& lines, const std::string& raw, float gap)
+    {
+        for (auto& line : GameLines(raw)) {
+            lines.push_back({std::move(line.spans), gap});
+            gap = 0.f;
+        }
+    }
+
+    // The item's own text, with what each upgrade put there set apart under the upgrade's name. Defined with the upgrades.
+    struct ItemText {
+        bool two_handed = false;
+        std::vector<GwTooltip::Line> notes; // the grey lines that go under the item's kind
+    };
+    ItemText AddItemText(std::vector<GwTooltip::Line>& lines, const GW::Item* item, const std::string& raw);
 
     const char* TypeName(const GW::Constants::ItemType type)
     {
@@ -458,14 +483,7 @@ namespace {
 
         const auto info = item->info_string ? std::wstring(item->info_string) : std::wstring();
         const auto& text = DecodedRaw(info);
-        {
-            // kept for checking which colours the game uses
-            static std::set<uint32_t> logged;
-            if (!text.empty() && logged.size() < 12 && logged.insert(item->model_id).second) {
-                Log::Log("item text: model %u type %u: %s", item->model_id, static_cast<unsigned>(item->type), text.c_str());
-            }
-        }
-        AddGameText(panel.lines, text, 5.f);
+        auto read = AddItemText(panel.lines, item, text);
 
         // what kind of thing it is
         float gap = 10.f;
@@ -487,8 +505,13 @@ namespace {
             say(rarity, quality);
         }
         say(TypeName(item->type), TIP_WHITE);
-        if (gear && IsTwoHanded(item)) {
+        if (read.two_handed) {
             say("(Two-Handed)", TIP_GREY);
+        }
+        for (auto& line : read.notes) {
+            line.gap = gap;
+            gap = 0.f;
+            panel.lines.push_back(std::move(line));
         }
         if (item->customized && *item->customized && text.find("Customized") == std::string::npos) {
             say("Customized for " + Text::Utf8(item->customized), TIP_WHITE);
@@ -506,7 +529,7 @@ namespace {
             }
         }
         AddGameText(panel.lines, DecodedRaw(extras), 10.f);
-        if (item->value && text.find("Value:") == std::string::npos) {
+        if (item->value) {
             panel.lines.push_back(PriceLine(static_cast<uint32_t>(item->value) * std::max<uint32_t>(1, item->quantity), 8.f));
         }
         if (note) {
@@ -1208,6 +1231,314 @@ namespace {
         result.rune = trimmed(full.substr(at + base.size()));
         if (result.rune.rfind("of ", 0) == 0) {
             result.rune.erase(0, 3);
+        }
+        return result;
+    }
+
+    // ---- the tooltip's text: what is the item's own and what each upgrade added ----
+
+    // The number that follows `lead` at the start of a line, or -1
+    int NumberAfter(const std::string& line, const char* lead)
+    {
+        return line.starts_with(lead) ? std::atoi(line.c_str() + std::strlen(lead)) : -1;
+    }
+
+    // Whether a line of armour's text is one the rune adds; `rune` is its name from the item's ("Superior Beast Mastery")
+    bool FromRune(const std::string& line, std::string rune)
+    {
+        if (rune.empty()) {
+            return false;
+        }
+        bool graded = false;
+        for (const char* grade : {"Minor ", "Major ", "Superior "}) {
+            if (rune.starts_with(grade)) {
+                rune.erase(0, std::strlen(grade));
+                graded = true;
+            }
+        }
+        const bool non_stacking = line.find("(Non-stacking)") != std::string::npos;
+        if (rune == "Vigor") {
+            return line.starts_with("Health +") && non_stacking;
+        }
+        if (rune == "Vitae") {
+            return NumberAfter(line, "Health +") == 10;
+        }
+        if (rune == "Attunement") {
+            return NumberAfter(line, "Energy +") == 2;
+        }
+        if (rune == "Absorption") {
+            return line.starts_with("Received physical damage -");
+        }
+        if (rune == "Recovery" || rune == "Restoration" || rune == "Clarity" || rune == "Purity") {
+            return line.starts_with("Reduces ");
+        }
+        // an attribute's rune: its points, and the health the greater ones cost
+        return (line.starts_with(rune + " +") && non_stacking) || (graded && line.starts_with("Health -"));
+    }
+
+    // Whether a line of armour's text is the insignia's: what is neither the rune's nor what the armour gives by itself
+    bool FromInsignia(const std::string& line, const std::string& insignia)
+    {
+        if (insignia.empty()) {
+            return false;
+        }
+        if (line.starts_with("Energy recovery") || line.find("(Stacking)") != std::string::npos) {
+            return false;
+        }
+        if (line.starts_with("Energy +")) {
+            return insignia.starts_with("Radiant") && NumberAfter(line, "Energy +") <= 3;
+        }
+        if (line.starts_with("Health +")) {
+            return NumberAfter(line, "Health +") < 20;
+        }
+        // a profession's own armour: a large bonus against one of the two great kinds of damage
+        const bool inherent = line.find("(vs. elemental damage)") != std::string::npos || line.find("(vs. physical damage)") != std::string::npos;
+        return !(inherent && NumberAfter(line, "Armor +") >= 15);
+    }
+
+    bool Has(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
+
+    // Whether a line is what the weapon's suffix ("Fortitude") or prefix ("Vampiric") adds
+    bool FromSuffix(const std::string& line, const std::string& suffix)
+    {
+        if (suffix == "Fortitude" || suffix == "Endurance" || suffix == "Devotion" || suffix == "Vigor") {
+            return line.starts_with("Health +");
+        }
+        if (suffix == "Defense") {
+            return line.starts_with("Armor +") && !Has(line, "vs.");
+        }
+        if (suffix == "Warding") {
+            return Has(line, "(vs. elemental");
+        }
+        if (suffix == "Shelter") {
+            return Has(line, "(vs. physical");
+        }
+        if (suffix == "Enchanting") {
+            return line.starts_with("Enchantments last");
+        }
+        if (suffix == "Aptitude" || suffix == "Swiftness") {
+            return Has(line, "casting time");
+        }
+        if (suffix == "Quickening" || suffix == "Memory") {
+            return Has(line, "recharge");
+        }
+        // mastery of an attribute, or of a profession
+        return Has(line, "(") && Has(line, "chance") && Has(line, " +1");
+    }
+
+    bool FromPrefix(const std::string& line, const std::string& prefix)
+    {
+        if (prefix == "Vampiric") {
+            return Has(line, "Life Draining") || Has(line, "Health regeneration");
+        }
+        if (prefix == "Zealous") {
+            return Has(line, "Energy gain on hit") || Has(line, "Energy regeneration");
+        }
+        if (prefix == "Sundering") {
+            return Has(line, "Armor penetration");
+        }
+        if (prefix == "Barbed") {
+            return Has(line, "Bleeding");
+        }
+        if (prefix == "Crippling") {
+            return Has(line, "Crippled");
+        }
+        if (prefix == "Cruel") {
+            return Has(line, "Deep Wound");
+        }
+        if (prefix == "Poisonous") {
+            return Has(line, "Poison");
+        }
+        if (prefix == "Silencing") {
+            return Has(line, "Dazed");
+        }
+        if (prefix == "Heavy") {
+            return Has(line, "Weakness");
+        }
+        if (prefix == "Furious") {
+            return Has(line, "adrenaline");
+        }
+        if (prefix == "Adept" || prefix == "Swift") {
+            return Has(line, "casting time");
+        }
+        if (prefix == "Hale") {
+            return line.starts_with("Health +");
+        }
+        if (prefix == "Insightful") {
+            return line.starts_with("Energy +");
+        }
+        if (prefix == "Defensive") {
+            return line.starts_with("Armor +");
+        }
+        return false;
+    }
+
+    // What the game calls the two parts a weapon of each kind takes
+    std::string WeaponPart(const GW::Constants::ItemType type, const bool suffix)
+    {
+        using GW::Constants::ItemType;
+        switch (type) {
+            case ItemType::Sword: return suffix ? "Sword Pommel" : "Sword Hilt";
+            case ItemType::Axe: return suffix ? "Axe Grip" : "Axe Haft";
+            case ItemType::Hammer: return suffix ? "Hammer Grip" : "Hammer Haft";
+            case ItemType::Bow: return suffix ? "Bow Grip" : "Bowstring";
+            case ItemType::Staff: return suffix ? "Staff Wrapping" : "Staff Head";
+            case ItemType::Wand: return "Wand Wrapping";
+            case ItemType::Daggers: return suffix ? "Dagger Handle" : "Dagger Tang";
+            case ItemType::Scythe: return suffix ? "Scythe Grip" : "Snathe";
+            case ItemType::Spear: return suffix ? "Spear Grip" : "Spearhead";
+            case ItemType::Shield: return "Shield Handle";
+            case ItemType::Offhand: return "Focus Core";
+            default: return "Upgrade";
+        }
+    }
+
+    // The picture of an upgrade: that of one like it among your things, or else of an ordinary one of its sort
+    IDirect3DTexture9* UpgradeIcon(const std::string& key, const uint32_t ordinary_file)
+    {
+        if (const auto items = GW::Items::GetItemArray()) {
+            for (const auto item : *items) {
+                if (item && item->type == GW::Constants::ItemType::Rune_Mod && Has(Decoded(item->complete_name_enc), key.c_str())) {
+                    if (const auto icon = ItemIcon(item); icon && *icon) {
+                        return *icon;
+                    }
+                }
+            }
+        }
+        const auto ordinary = GameDat::Texture(ordinary_file, 1);
+        return ordinary ? *ordinary : nullptr;
+    }
+
+    ItemText AddItemText(std::vector<GwTooltip::Line>& lines, const GW::Item* item, const std::string& raw)
+    {
+        constexpr ImU32 BLUE = IM_COL32(85, 155, 255, 255);
+        constexpr uint32_t INSIGNIA_FILE = 265847, RUNE_FILE = 151852, INSCRIPTION_FILE = 205889, WEAPON_PART_FILE = 91653;
+
+        struct Block {
+            std::string name;
+            IDirect3DTexture9* icon = nullptr;
+            std::vector<GwTooltip::Line> lines;
+        };
+        ItemText result;
+        std::vector<GwTooltip::Line> own;
+        Block insignia, rune, prefix, suffix, inscription;
+
+        const bool armour = IsArmourPiece(item);
+        const bool weapon = IsWeaponOrOffhand(item);
+        // a unique (green) item's lines are its own, whatever its name looks like
+        const bool unique = ItemTools::RarityColor(item) == IM_COL32(96, 235, 96, 255);
+        Upgrades upgrades;
+        if ((armour || weapon) && !unique) {
+            upgrades = UpgradesOf(item);
+        }
+        const auto painted = [](std::vector<GwTooltip::Span> spans, const ImU32 colour) {
+            for (auto& span : spans) {
+                if (span.color != TIP_GREY) { // conditions and chances stay grey
+                    span.color = colour;
+                }
+            }
+            return spans;
+        };
+
+        bool in_inscription = false;
+        for (auto& line : GameLines(raw)) {
+            const auto& plain = line.plain;
+            if (plain.starts_with("Inscription: ")) {
+                if (plain == "Inscription: None") {
+                    inscription.name = "Unused Inscription Slot";
+                }
+                else {
+                    inscription.name = plain;
+                    inscription.icon = UpgradeIcon(plain, INSCRIPTION_FILE);
+                    in_inscription = true;
+                }
+                continue;
+            }
+            if (line.tag == "@ItemDull") {
+                in_inscription = false;
+                if (plain == "Two-handed" || plain == "Both hands") {
+                    result.two_handed = true;
+                }
+                else if (!(plain.starts_with("Value:") && item->value)) {
+                    result.notes.push_back({line.spans});
+                }
+                continue;
+            }
+            if (line.tag == "@ItemBasic" || line.tag.empty()) {
+                in_inscription = false;
+                // "Armor: 70", "Slashing Dmg: 8-35": the figure in green, as Guild Wars 2 gives Defense
+                const auto colon = plain.find(": ");
+                if (colon != std::string::npos && !line.spans.empty() && line.spans.front().text.size() > colon + 2 && (Has(plain, "Armor:") || Has(plain, "Dmg:"))) {
+                    auto spans = line.spans;
+                    const auto figure = spans.front().text.substr(colon + 2);
+                    spans.front().text.resize(colon + 2);
+                    spans.insert(spans.begin() + 1, {figure, TIP_GREEN});
+                    own.push_back({std::move(spans)});
+                }
+                else if (plain == "Upgrade component") {
+                    own.push_back({line.spans});
+                }
+                else {
+                    own.push_back({painted(line.spans, TIP_GREEN)});
+                }
+                continue;
+            }
+            // a bonus line: an upgrade's, or the item's own
+            if (in_inscription) {
+                inscription.lines.push_back({painted(line.spans, BLUE)});
+            }
+            else if (armour && FromRune(plain, upgrades.rune)) {
+                rune.lines.push_back({painted(line.spans, BLUE)});
+            }
+            else if (armour && FromInsignia(plain, upgrades.insignia)) {
+                insignia.lines.push_back({painted(line.spans, BLUE)});
+            }
+            else if (weapon && !upgrades.rune.empty() && FromSuffix(plain, upgrades.rune)) {
+                suffix.lines.push_back({painted(line.spans, BLUE)});
+            }
+            else if (weapon && !upgrades.insignia.empty() && FromPrefix(plain, upgrades.insignia)) {
+                prefix.lines.push_back({painted(line.spans, BLUE)});
+            }
+            else {
+                // an upgrade component's own lines are what it gives, in blue like a fitted one's
+                own.push_back({painted(line.spans, item->type == GW::Constants::ItemType::Rune_Mod ? BLUE : TIP_GREEN)});
+            }
+        }
+
+        if (!insignia.lines.empty()) {
+            insignia.name = upgrades.insignia + " Insignia";
+            insignia.icon = UpgradeIcon(upgrades.insignia + " Insignia", INSIGNIA_FILE);
+        }
+        if (!rune.lines.empty()) {
+            rune.name = "Rune of " + upgrades.rune;
+            rune.icon = UpgradeIcon(rune.name, RUNE_FILE);
+        }
+        if (!prefix.lines.empty()) {
+            prefix.name = upgrades.insignia + " " + WeaponPart(item->type, false);
+            prefix.icon = UpgradeIcon(prefix.name, WEAPON_PART_FILE);
+        }
+        if (!suffix.lines.empty()) {
+            suffix.name = WeaponPart(item->type, true) + " of " + upgrades.rune;
+            suffix.icon = UpgradeIcon(suffix.name, WEAPON_PART_FILE);
+        }
+
+        float gap = 5.f;
+        for (auto& line : own) {
+            line.gap = gap;
+            gap = 0.f;
+            lines.push_back(std::move(line));
+        }
+        for (auto* block : {&insignia, &rune, &prefix, &suffix, &inscription}) {
+            if (block->name.empty()) {
+                continue;
+            }
+            const auto colour = block->name == "Unused Inscription Slot" ? TIP_WHITE : BLUE;
+            GwTooltip::Line title{{{block->name, colour}}, 11.f};
+            title.lead = block->icon;
+            lines.push_back(std::move(title));
+            for (auto& line : block->lines) {
+                lines.push_back(std::move(line));
+            }
         }
         return result;
     }
@@ -3000,73 +3331,6 @@ namespace {
         }
     }
 
-    // ---- diagnostic: the text and modifiers of the gear there is, once per load ----
-    // To show runes and insignias as Guild Wars 2 shows runes and sigils, the lines of an item's text that belong to each
-    // upgrade have to be told apart; this writes what the game gives to the log. Remove once that is done.
-    void LogGearOnce()
-    {
-        struct Sample {
-            std::unique_ptr<EncString> name;
-            std::unique_ptr<EncString> info;
-            std::string facts;
-        };
-        static std::vector<Sample> samples;
-        static ULONGLONG due = 0;
-        static bool done = false;
-        if (done || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
-            return;
-        }
-        const auto now = GetTickCount64();
-        if (!due) {
-            due = now + 8000;
-        }
-        if (now < due) {
-            return;
-        }
-        if (samples.empty()) {
-            const auto items = GW::Items::GetItemArray();
-            if (!items) {
-                return;
-            }
-            std::set<std::wstring> seen;
-            for (const auto item : *items) {
-                if (!item || !item->bag || !item->mod_struct || !item->info_string || samples.size() >= 90) {
-                    continue;
-                }
-                if (!IsArmourPiece(item) && !IsWeaponOrOffhand(item) && item->type != GW::Constants::ItemType::Rune_Mod) {
-                    continue;
-                }
-                if (!seen.insert(item->info_string).second) {
-                    continue;
-                }
-                std::string mods;
-                for (uint32_t i = 0; i < item->mod_struct_size && i < 24; i++) {
-                    char one[12];
-                    snprintf(one, sizeof(one), " %08X", item->mod_struct[i].mod);
-                    mods += one;
-                }
-                char facts[512];
-                snprintf(facts, sizeof(facts), "type %u model %u file %u interaction %08X bag %u |%s", static_cast<unsigned>(item->type), item->model_id, item->model_file_id, item->interaction,
-                         static_cast<unsigned>(item->bag->bag_type), mods.c_str());
-                Sample sample{std::make_unique<EncString>(item->complete_name_enc, false), std::make_unique<EncString>(item->info_string, false), facts};
-                sample.name->string();
-                sample.info->string();
-                samples.push_back(std::move(sample));
-            }
-            due = now + 6000; // for the text to be decoded
-            if (samples.empty()) {
-                done = true;
-            }
-            return;
-        }
-        for (const auto& sample : samples) {
-            Log::Log("gear: %s | name %s | info %s", sample.facts.c_str(), sample.name->string().c_str(), sample.info->string().c_str());
-        }
-        Log::Log("gear: %zu pieces written", samples.size());
-        samples.clear();
-        done = true;
-    }
-
 } // namespace
 
 void InventoryWindow::Init()
@@ -3081,7 +3345,6 @@ void InventoryWindow::Init()
 void InventoryWindow::Update(float)
 {
     StepSort();
-    LogGearOnce();
     {
         // what the game keeps of the item on the cursor, written to the log whenever it changes: for working out how it takes a dye
         static uint32_t last[4] = {};

@@ -33,6 +33,13 @@ namespace {
                 y += size;
             }
         };
+        if (line.lead) {
+            const auto picture_size = 16.f * k;
+            if (draw_list) {
+                draw_list->AddImage(line.lead, {origin.x, origin.y + k}, {origin.x + picture_size, origin.y + k + picture_size});
+            }
+            x = picture_size + 5.f * k;
+        }
         for (const auto& span : line.spans) {
             size_t from = 0;
             while (from < span.text.size()) {

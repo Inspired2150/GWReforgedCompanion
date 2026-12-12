@@ -20,6 +20,7 @@ namespace GwTooltip {
         std::vector<Span> spans;
         float gap = 0.f; // space above, to set a block apart
         bool italic = false;
+        IDirect3DTexture9* lead = nullptr; // a small picture before the text (an upgrade's)
     };
 
     // An item's tooltip: its picture and name, then what there is to say about it
