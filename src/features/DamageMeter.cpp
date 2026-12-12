@@ -1,5 +1,4 @@
 #include "../core/Common.h"
-#include "../core/Pvp.h"
 #include "../core/GwTooltip.h"
 
 #include <cwctype>
@@ -513,9 +512,6 @@ namespace {
 
     void OnGenericModifier(GW::HookStatus*, const GW::Packet::StoC::GenericModifier* packet)
     {
-        if (Pvp::Active()) {
-            return;
-        }
         if (packet->type != ValueID::damage && packet->type != ValueID::critical && packet->type != ValueID::armorignoring) {
             return;
         }
@@ -643,9 +639,6 @@ namespace {
 
     void OnGenericValue(GW::HookStatus*, const GW::Packet::StoC::GenericValue* packet)
     {
-        if (Pvp::Active()) {
-            return;
-        }
         switch (packet->value_id) {
             case ValueID::skill_damage:
                 AddCue(CueType::SkillDamage, 0, packet->agent_id, packet->value);
@@ -689,9 +682,6 @@ namespace {
 
     void OnGenericFloat(GW::HookStatus*, const GW::Packet::StoC::GenericFloat* packet)
     {
-        if (Pvp::Active()) {
-            return;
-        }
         if (packet->type != ValueID::knocked_down) {
             return;
         }
@@ -705,9 +695,6 @@ namespace {
 
     void OnAgentState(GW::HookStatus*, const GW::Packet::StoC::AgentState* packet)
     {
-        if (Pvp::Active()) {
-            return;
-        }
         if ((packet->state & 16) == 0) {
             dead_agents.erase(packet->agent_id);
             return;
@@ -731,9 +718,6 @@ namespace {
 
     void OnMapLoaded(GW::HookStatus*, const GW::Packet::StoC::MapLoaded*)
     {
-        if (Pvp::Active()) {
-            return;
-        }
         FlushHits();
         cues.clear();
         casters.clear();

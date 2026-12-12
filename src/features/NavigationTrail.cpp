@@ -666,11 +666,6 @@ void NavigationTrail::Shutdown()
     }
 }
 
-void NavigationTrail::Suspend()
-{
-    GameWorldCompositor::SetActive(compositor_token, false);
-}
-
 void NavigationTrail::Update(float)
 {
     const auto state = Navigation::Snapshot();

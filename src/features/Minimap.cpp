@@ -1,5 +1,4 @@
 #include "../core/Common.h"
-#include "../core/Pvp.h"
 
 #include <deque>
 
@@ -91,9 +90,6 @@ namespace {
 
     void OnCompassMessage(GW::HookStatus*, const GW::UI::UIMessage message, void* wparam, void*)
     {
-        if (Pvp::Active()) {
-            return;
-        }
         if (sending_compass) {
             return;
         }
@@ -556,11 +552,6 @@ namespace {
         }
     }
 } // namespace
-
-void Minimap::Suspend()
-{
-    SetGameMinimapHidden(false);
-}
 
 void Minimap::Update(float)
 {

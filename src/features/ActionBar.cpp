@@ -449,11 +449,6 @@ void ActionBar::Update(float)
     energy_frame.SetHidden(options.hide_energy_bar && showing);
 }
 
-void ActionBar::Suspend()
-{
-    Shutdown(); // which only puts the game's own bars back
-}
-
 void ActionBar::Shutdown()
 {
     SetGameBarsHidden(false);

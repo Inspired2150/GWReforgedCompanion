@@ -1,5 +1,4 @@
 #include "Common.h"
-#include "Pvp.h"
 
 #include <delayimp.h>
 
@@ -31,6 +30,7 @@
 #include "Input.h"
 #include "MarkerLibrary.h"
 #include "Paths.h"
+#include "Pvp.h"
 #include "Settings.h"
 #include "Textures.h"
 #include "TooltipFade.h"
@@ -78,9 +78,6 @@ namespace {
 
     LRESULT CALLBACK WndProc(const HWND window, const UINT message, const WPARAM wparam, const LPARAM lparam)
     {
-        if (Pvp::Active()) {
-            return CallWindowProcW(previous_wndproc, window, message, wparam, lparam);
-        }
         static bool right_mouse_down = false;
         static bool moved_while_right_down = false;
         static LPARAM right_press_lparam = 0;
@@ -259,16 +256,6 @@ namespace {
         if (state != State::Running) {
             return;
         }
-        Pvp::Update();
-        if (Pvp::Active()) {
-            // off: only putting back, again and again since the game makes its frames anew
-            for (const auto feature : Features::All()) {
-                feature->Suspend();
-            }
-            GameTooltip::BlockOverMap(false);
-            GameTooltip::BlockOverMarker(false);
-            return;
-        }
         GameDat::Update();
         GameData::Update();
         QuestGuard::Update();
@@ -321,26 +308,6 @@ namespace {
         if (!CanRender()) {
             return;
         }
-        static ULONGLONG off_since = 0;
-        if (Pvp::Active()) {
-            off_since = off_since ? off_since : GetTickCount64();
-            if (GetTickCount64() - off_since < 6000) {
-                ImGui_ImplDX9_NewFrame();
-                ImGui_ImplWin32_NewFrame();
-                ImGui::NewFrame();
-                const char* word = "GW Companion is switched off during PvP matches";
-                const auto size = ImGui::CalcTextSize(word);
-                const ImVec2 at{(ImGui::GetIO().DisplaySize.x - size.x) / 2.f, 90.f};
-                const auto draw_list = ImGui::GetForegroundDrawList();
-                draw_list->AddRectFilled({at.x - 12.f, at.y - 6.f}, {at.x + size.x + 12.f, at.y + size.y + 6.f}, IM_COL32(16, 14, 12, 220), 4.f);
-                draw_list->AddText(at, IM_COL32(240, 236, 226, 255), word);
-                ImGui::EndFrame();
-                ImGui::Render();
-                ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
-            }
-            return;
-        }
-        off_since = 0;
 
         ImGui::GetStyle().FontScaleMain = Fonts::UiScale();
         Fonts::ApplyHudFont();
@@ -429,6 +396,13 @@ void Host::Run(const HMODULE module)
     }
 
     GW::Initialize();
+    if (Pvp::InMatch()) {
+        Log::Log("a PvP match is under way: not starting");
+        GW::Terminate();
+        Log::Stop();
+        FreeLibrary(gwca_module);
+        FreeLibraryAndExitThread(module, 0);
+    }
     GW::EnableHooks();
     GW::GameThread::EnableHooks();
     GW::GameThread::RegisterGameThreadCallback(&game_loop_entry, OnUpdate);

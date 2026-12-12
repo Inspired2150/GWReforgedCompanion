@@ -394,11 +394,6 @@ bool TargetFrame::UsedAnElite(const uint32_t agent_id)
     return seen_elites.contains(agent_id);
 }
 
-void TargetFrame::Suspend()
-{
-    game_display.SetHidden(false);
-}
-
 void TargetFrame::Update(float)
 {
     static GW::Constants::MapID map{};

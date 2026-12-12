@@ -4,25 +4,22 @@
 #include <GWCA/GameEntities/Map.h>
 #include <GWCA/Managers/ChatMgr.h>
 #include <GWCA/Managers/MapMgr.h>
+#include <GWCA/Managers/StoCMgr.h>
+#include <GWCA/Packets/StoC.h>
 
+#include "Host.h"
 #include "Pvp.h"
 
 namespace {
-    std::atomic<bool> in_match = false;
-    constexpr ULONGLONG TEST_LENGTH = 30000;
-    ULONGLONG pretend_until = 0; // game thread
-    GW::HookEntry command_entry;
+    GW::HookEntry hook_entry;
 
-    void __cdecl OnTestCommand(GW::HookStatus*, const wchar_t*, int, const LPWSTR*)
+    bool IsMatchArea(const GW::AreaInfo* area)
     {
-        const auto now = GetTickCount64();
-        pretend_until = now < pretend_until ? 0 : now + TEST_LENGTH;
-    }
-
-    bool IsMatchArea(const GW::AreaInfo& area)
-    {
+        if (!area) {
+            return false;
+        }
         using GW::RegionType;
-        switch (area.type) {
+        switch (area->type) {
             case RegionType::AllianceBattle:
             case RegionType::Arena:
             case RegionType::GuildBattleArea:
@@ -32,38 +29,40 @@ namespace {
             case RegionType::HeroBattleArea:
                 return true;
             default:
-                return area.GetIsPvP();
+                return area->GetIsPvP();
         }
+    }
+
+    // Where the game says it is taking you, before you are there
+    void OnHeading(const uint32_t map_id, const uint32_t is_explorable)
+    {
+        const auto map = static_cast<GW::Constants::MapID>(map_id);
+        if (!is_explorable || !Host::IsRunning() || !IsMatchArea(GW::Map::GetMapInfo(map))) {
+            return;
+        }
+        Log::Log("joining a PvP match (map %u): unloading", map_id);
+        GW::Chat::WriteChat(GW::Chat::Channel::CHANNEL_WARNING, L"GW Companion has unloaded itself for this PvP match. Load it again afterwards.");
+        Host::RequestUnload();
     }
 } // namespace
 
+bool Pvp::InMatch()
+{
+    return GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable && IsMatchArea(GW::Map::GetCurrentMapInfo());
+}
+
 void Pvp::Init()
 {
-    GW::Chat::CreateCommand(&command_entry, L"pvptest", OnTestCommand);
+    // the first says which server the game is moving to, seconds ahead; the second comes with the area itself
+    GW::StoC::RegisterPacketCallback<GW::Packet::StoC::GameSrvTransfer>(&hook_entry, [](GW::HookStatus*, const GW::Packet::StoC::GameSrvTransfer* packet) {
+        OnHeading(packet->map_id, packet->is_explorable);
+    });
+    GW::StoC::RegisterPacketCallback<GW::Packet::StoC::InstanceLoadInfo>(&hook_entry, [](GW::HookStatus*, const GW::Packet::StoC::InstanceLoadInfo* packet) {
+        OnHeading(packet->map_id, packet->is_explorable);
+    });
 }
 
 void Pvp::Shutdown()
 {
-    GW::Chat::DeleteCommand(&command_entry);
-}
-
-void Pvp::Update()
-{
-    const bool pretending = GetTickCount64() < pretend_until;
-    const auto instance = GW::Map::GetInstanceType();
-    // while loading, what was so stays so: the next area says for itself once it is there
-    if (!pretending && instance == GW::Constants::InstanceType::Loading) {
-        return;
-    }
-    const auto area = GW::Map::GetCurrentMapInfo();
-    const bool match = pretending || (instance == GW::Constants::InstanceType::Explorable && area && IsMatchArea(*area));
-    if (match != in_match) {
-        in_match = match;
-        Log::Log(match ? "a PvP match: GW Companion is switched off until it is over" : "out of PvP: GW Companion is on again");
-    }
-}
-
-bool Pvp::Active()
-{
-    return in_match;
+    GW::StoC::RemoveCallbacks(&hook_entry);
 }

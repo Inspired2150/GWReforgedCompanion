@@ -366,11 +366,6 @@ void LootBeams::Init()
     token = GameWorldCompositor::RegisterDraw(DrawInWorld);
 }
 
-void LootBeams::Suspend()
-{
-    GameWorldCompositor::SetActive(token, false);
-}
-
 void LootBeams::Update(float)
 {
     const bool wanted = (options.visible || options.on_maps) && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable;

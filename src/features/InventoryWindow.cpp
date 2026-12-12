@@ -2834,8 +2834,6 @@ namespace {
 
     // The game's Bags window's frame hash (it is made again each time the window opens, and gone when it closes)
     constexpr uint32_t BAGS_HASH = 291586130u;
-    bool game_bags_closed = false;    // the game's Bags window, closed while the inventory window is up
-    bool game_bags_were_open = false; // and whether it is to come back
 
     std::string Grouped(const uint32_t number)
     {
@@ -3571,29 +3569,6 @@ void InventoryWindow::Init()
     }
 }
 
-void InventoryWindow::Suspend()
-{
-    WorldSnapshot::Want(false);
-    window_open.store(false);
-    bank_open.store(false);
-    bags_shown.store(false);
-    drag = {};
-    // the game's Bags window, kept out of sight while ours stood in for it
-    if (bags_open.exchange(false)) {
-        for (uint32_t id = 1; id < 4096; id++) {
-            const auto frame = GW::UI::GetFrameById(id);
-            if (frame && frame->IsCreated() && !frame->IsBeingDestroyed() && frame->relation.frame_hash_id == BAGS_HASH && !frame->IsVisible()) {
-                GW::UI::SetFrameVisible(frame, true);
-                break;
-            }
-        }
-    }
-    if (game_bags_closed && game_bags_were_open) {
-        GW::UI::SetWindowVisible(GW::UI::WindowID_InventoryBags, true);
-    }
-    game_bags_closed = game_bags_were_open = false;
-}
-
 void InventoryWindow::Update(float)
 {
     {
@@ -3650,6 +3625,8 @@ void InventoryWindow::Update(float)
     }
     // the game's Bags window (B) opens beside the inventory and would show around ours: keep it closed while ours is up,
     // and give it back afterwards if it was open
+    static bool bags_hidden = false;
+    static bool bags_were_open = false;
     const auto bags = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);
     if (options.bags_window) {
         // Our window takes the place of the game's: it is up while the game's window exists (its key, B, makes and unmakes it), and the
@@ -3668,19 +3645,19 @@ void InventoryWindow::Update(float)
     }
     else if (window_open.load() && options.hide_bags) {
         if (bags && bags->visible()) {
-            if (!game_bags_closed) {
-                game_bags_were_open = true;
+            if (!bags_hidden) {
+                bags_were_open = true;
             }
             GW::UI::SetWindowVisible(GW::UI::WindowID_InventoryBags, false);
         }
-        game_bags_closed = true;
+        bags_hidden = true;
     }
-    else if (game_bags_closed) {
-        game_bags_closed = false;
-        if (game_bags_were_open) {
+    else if (bags_hidden) {
+        bags_hidden = false;
+        if (bags_were_open) {
             GW::UI::SetWindowVisible(GW::UI::WindowID_InventoryBags, true);
         }
-        game_bags_were_open = false;
+        bags_were_open = false;
     }
     // asking the game which hero's inventory is shown has to happen on the game's thread
     if (!window_open.load() && !bank_open.load() && !bags_shown.load()) {
