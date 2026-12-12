@@ -534,7 +534,8 @@ namespace {
             }
         }
         AddGameText(panel.lines, DecodedRaw(extras), 10.f);
-        if (item->value) {
+        // gold is not sold: its name already says how much there is
+        if (item->value && item->type != GW::Constants::ItemType::Gold_Coin) {
             panel.lines.push_back(PriceLine(static_cast<uint32_t>(item->value) * std::max<uint32_t>(1, item->quantity), 8.f));
         }
         if (note) {
