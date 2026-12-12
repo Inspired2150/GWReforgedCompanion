@@ -73,11 +73,14 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
   where they go.
 
 **Inventory, bags and vault**
-- The Inventory (I) shows the character or hero you pick, with their gear, attributes and weapon details. You can put
-  a rune, insignia, inscription or staff wrapping onto a character's or hero's gear from the window.
+- The Inventory (I) is rebuilt after Guild Wars 2's Hero window: your character or hero large in the middle (drag to turn
+  them), armour and weapon sets beside them, attributes, and on the left everything you carry, with a filter and a
+  search. The faces along the top switch between your party. Drag things onto the slots or double-click them to equip,
+  and double-click a rune, insignia, inscription or staff wrapping to choose the piece to give it to. Move the window
+  by the dotted strip in its title bar.
 - The Bags window (B) is laid out like Guild Wars 2's: all your bags as one grid, with a search box that leaves only what matches,
   a sort, a size you can drag both ways, a row for your kits and keys, your equipment pack as a section of its own, and your gold and faction points along the bottom.
-  Double-click an identification or salvage kit, and then click the item to use it on. Drag an item out of the bags onto
+  A button identifies everything at once. Double-click an identification or salvage kit, and then click the item to use it on. Drag an item out of the bags onto
   the world to drop it, or, in a town where it cannot be dropped, to destroy it after a prompt.
 - The vault is one resizable window for all your storage panes. You can search it, drag items between it and your bags,
   deposit and withdraw gold, drag materials out, and sort everything by kind.
@@ -104,6 +107,13 @@ Apart from the game's own connection, GW Companion makes two requests of its own
 ## Screenshots
 
 ![The interface in game](docs/screenshots/overview.jpg)
+
+**The inventory window, after Guild Wars 2's Hero window**
+
+| | |
+|---|---|
+| **Your character** | **A hero** |
+| ![The inventory window](docs/screenshots/hero-window-character.jpg) | ![A hero's page](docs/screenshots/hero-window.jpg) |
 
 | | |
 |---|---|
