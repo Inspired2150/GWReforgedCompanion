@@ -1,6 +1,7 @@
 #include "core/Common.h"
 
 #include "core/Feature.h"
+#include "features/BuildWindow.h"
 #include "features/ActionBar.h"
 #include "features/DamageMeter.h"
 #include "features/ExperienceBar.h"
@@ -42,6 +43,7 @@ namespace {
             Features::Add(&DamageMeter::Instance());
             Features::Add(&Minimap::Instance());
             Features::Add(&InventoryWindow::Instance());
+            Features::Add(&BuildWindow::Instance());
             Features::Add(&ItemTools::Instance());
             Features::Add(&TravelWheel::Instance());
             Features::Add(&CompanionWindow::Instance());

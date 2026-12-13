@@ -13,5 +13,8 @@ namespace SkillTooltip {
     // For a skill on your own bar: with your rank and what it costs.
     void ShowOnBar(GW::Constants::SkillID skill_id);
 
+    // The description alone, numbers as ranges, for searching; empty until the game has put it into words
+    std::string DescriptionOf(GW::Constants::SkillID skill_id);
+
     void Shutdown();
 } // namespace SkillTooltip

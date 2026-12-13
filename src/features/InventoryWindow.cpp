@@ -29,11 +29,14 @@
 #include "../core/GwTooltip.h"
 #include "../core/ItemSearch.h"
 #include "../core/Log.h"
+#include "../core/PartyMembers.h"
 #include "../core/Settings.h"
 #include "../core/Text.h"
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
+#include "BuildWindow.h"
+#include "HeroFrame.h"
 #include "InventoryWindow.h"
 #include "UnitFrames.h"
 #include "ItemTools.h"
@@ -837,56 +840,10 @@ namespace {
 
     // ---- who is shown ----
 
-    struct Member {
-        uint32_t agent_id = 0;
-        GW::Constants::HeroID hero_id = GW::Constants::HeroID::NoHero;
-        uint32_t profession = 0;
-    };
-
-    std::vector<Member> Members()
-    {
-        std::vector<Member> members;
-        const auto self = GW::Agents::GetControlledCharacter();
-        const auto party = GW::PartyMgr::GetPartyInfo();
-        if (!self) {
-            return members;
-        }
-        members.push_back({self->agent_id, GW::Constants::HeroID::NoHero, static_cast<uint32_t>(self->primary)});
-        if (party) {
-            const auto player = GW::PlayerMgr::GetPlayerByID(self->login_number);
-            for (const auto& hero : party->heroes) {
-                if (player && hero.owner_player_id == self->login_number && members.size() < 8) {
-                    const auto agent = GW::Agents::GetAgentByID(hero.agent_id);
-                    const auto living = agent ? agent->GetAsAgentLiving() : nullptr;
-                    members.push_back({hero.agent_id, hero.hero_id, living ? static_cast<uint32_t>(living->primary) : 0u});
-                }
-            }
-        }
-        return members;
-    }
-
-    // A hero's name. They never change, so they are listed by the game's numbering of heroes; only a mercenary's is the
-    // one you gave it, which the game keeps with the hero (for the others that space holds left-overs).
-    std::string HeroName(const GW::Constants::HeroID id, const GW::HeroInfo* info)
-    {
-        static constexpr const char* names[] = {"", "Norgu", "Goren", "Tahlkora", "Master of Whispers", "Acolyte Jin", "Koss", "Dunkoro", "Acolyte Sousuke", "Melonni", "Zhed Shadowhoof",
-                                                "General Morgahn", "Margrid the Sly", "Zenmai", "Olias", "Razah", "M.O.X.", "Keiran Thackeray", "Jora", "Pyre Fierceshot", "Anton", "Livia", "Hayda", "Kahmu",
-                                                "Gwen", "Xandra", "Vekk", "Ogden Stonehealer", "", "", "", "", "", "", "", "", "Miku", "Zei Ri", "Devona", "Ghost of Althea"};
-        const auto number = static_cast<size_t>(id);
-        if (number < std::size(names) && *names[number]) {
-            return names[number];
-        }
-        if (info) {
-            const auto length = wcsnlen(info->name, std::size(info->name));
-            const bool plain = length && std::all_of(info->name, info->name + length, [](const wchar_t c) { return c >= 32 && c < 0x250; });
-            if (plain) {
-                char text[64] = {};
-                WideCharToMultiByte(CP_UTF8, 0, info->name, static_cast<int>(length), text, sizeof(text) - 1, nullptr, nullptr);
-                return text;
-            }
-        }
-        return "Mercenary";
-    }
+    using Party::HeroName;
+    using Party::Member;
+    using Party::Members;
+    using Party::PortraitOf;
 
     // The heroes you have that are not with you
     std::vector<const GW::HeroInfo*> HeroesAtHome(const std::vector<Member>& members)
@@ -920,15 +877,6 @@ namespace {
             }
         }
         return GW::Items::GetInventory();
-    }
-
-    IDirect3DTexture9** PortraitOf(const Member& member)
-    {
-        const bool hero_portrait = (static_cast<uint32_t>(member.hero_id) >= 1 && static_cast<uint32_t>(member.hero_id) <= 27) || (static_cast<uint32_t>(member.hero_id) >= 36 && static_cast<uint32_t>(member.hero_id) <= 39);
-        if (member.hero_id != GW::Constants::HeroID::NoHero) {
-            return hero_portrait ? Textures::FromAsset(std::format("gw1/hero_portraits/{:02}.png", static_cast<uint32_t>(member.hero_id))) : nullptr;
-        }
-        return member.profession ? Textures::FromAsset(std::format("gw1/profession_portraits/{:02}.png", member.profession)) : nullptr;
     }
 
     // ---- the game's own controls, pressed on our behalf ----
@@ -4127,31 +4075,12 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     }
 
     // ---- the window: the painted body, the black rail down its left, the title bar and the emblem over its corner ----
+    const HeroFrame::Place place{draw_list, origin, k};
     {
-        // Guild Wars 2's Hero window paint: warm at the top left, slate to the right, its edges ragged and thinning out
-        // to the right and below. Its left edge is straight, where the rail stands beside it.
-        if (const auto paint = Art("hero_window.png")) {
-            draw_list->PushClipRect(P(147.f, 86.f), P(right_x + 40.f, bottom_y + 20.f), true);
-            draw_list->AddImage(paint, P(121.f, 84.f), P(right_x + 37.f, bottom_y + 11.f));
-            draw_list->PopClipRect();
-        }
-        // the rail: black, a little see-through, sharp at its left and fading away toward the bottom
-        constexpr ImU32 ink = IM_COL32(5, 4, 4, 246);
-        constexpr ImU32 gone = IM_COL32(5, 4, 4, 0);
-        draw_list->AddRectFilled(P(105.f, 95.f), P(147.f, 560.f), ink);
-        draw_list->AddRectFilledMultiColor(P(105.f, 560.f), P(147.f, bottom_y), ink, ink, gone, gone);
-        Stroke(draw_list, "title_bar.png", P(140.f, 52.f), P(right_x, 98.f), 0.f, 0.f, 886.f / 1024.f, 54.f / 64.f);
-        Stroke(draw_list, "title_end.png", P(right_x - 88.f, 52.f), P(right_x + 2.f, 98.f), 13.f / 128.f, 2.f / 64.f, 112.f / 128.f, 55.f / 64.f);
-        HeaderIcon(draw_list, view, "header_inventory.png", 122.f - LEFT, 70.f - TOP, 64.f, 64.f, 124.f);
-        text(179.f, 57.f, 30.f, IM_COL32(253, 236, 190, 255), "Hero");
-        const float after = 179.f + text_width(30.f, "Hero") + 17.f;
-        text(after, 66.f, 14.f, IM_COL32(235, 228, 210, 255), "Equipment");
-        text(after + text_width(14.f, "Equipment") + 16.f, 66.f, 14.f, IM_COL32(235, 228, 210, 255), "[I]");
-
-        const bool close_hover = Over(P(right_x - 35.f, 66.f), P(right_x - 15.f, 86.f));
-        if (const auto picture = Art(close_hover ? "close_hover.png" : "close.png")) {
-            draw_list->AddImage(picture, P(right_x - 41.f, 60.f), P(right_x - 9.f, 92.f));
-        }
+        ImVec2 close_min, close_max;
+        HeroFrame::CloseBox(place, close_min, close_max);
+        const bool close_hover = Over(close_min, close_max);
+        HeroFrame::Paint(place, "Equipment", "[I]", close_hover);
         if (close_hover && clicked()) {
             press(GW::UI::ControlAction_ToggleInventoryWindow);
         }
@@ -4175,46 +4104,28 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
 
     // ---- the rail: this page, and the game's other windows ----
     {
-        struct Entry {
-            const char* picture;
-            const char* glyph;
-            const char* name;
-            GW::UI::ControlAction action;
-        };
-        const Entry entries[8] = {
-            {"rail_equipment.png", ICON_FA_HARD_HAT, "Equipment", GW::UI::ControlAction_None},
-            {"rail_bags.png", ICON_FA_BOX_OPEN, "Bags", GW::UI::ControlAction_ToggleAllBags},
-            {"rail_hero.png", ICON_FA_USER, "Hero", GW::UI::ControlAction_OpenHero},
-            {"rail_skills.png", ICON_FA_BOOK, "Skills and Attributes", GW::UI::ControlAction_OpenSkillsAndAttributes},
-            {"rail_quests.png", ICON_FA_STAR, "Quest Log", GW::UI::ControlAction_OpenQuestLog},
-            {"rail_options.png", ICON_FA_COG, "Options", GW::UI::ControlAction_OpenOptions},
-            {"rail_guild.png", ICON_FA_USERS, "Guild", GW::UI::ControlAction_OpenGuild},
-            {"rail_map.png", ICON_FA_GLOBE, "World Map", GW::UI::ControlAction_OpenWorldMap},
-        };
-        for (int i = 0; i < 8; i++) {
-            const float y = 145.f + 44.f * static_cast<float>(i);
-            const bool chosen = i == 0;
-            const bool over = Over(P(108.f, y - 20.f), P(146.f, y + 20.f));
-            if (chosen) {
-                const auto a = P(88.f, y - 23.f);
-                const auto b = P(148.f, y + 22.f);
-                draw_list->AddRectFilledMultiColor(a, b, IM_COL32(120, 92, 56, 0), IM_COL32(120, 92, 56, 235), IM_COL32(96, 72, 44, 235), IM_COL32(96, 72, 44, 0));
+        constexpr GW::UI::ControlAction actions[HeroFrame::RailCount] = {GW::UI::ControlAction_None,       GW::UI::ControlAction_ToggleAllBags, GW::UI::ControlAction_OpenSkillsAndAttributes,
+                                                                         GW::UI::ControlAction_OpenHero,   GW::UI::ControlAction_OpenQuestLog,  GW::UI::ControlAction_OpenOptions,
+                                                                         GW::UI::ControlAction_OpenGuild, GW::UI::ControlAction_OpenWorldMap};
+        int hovered = -1;
+        for (int i = 0; i < HeroFrame::RailCount; i++) {
+            ImVec2 entry_min, entry_max;
+            HeroFrame::RailBox(place, i, entry_min, entry_max);
+            if (Over(entry_min, entry_max)) {
+                hovered = i;
             }
-            const auto colour = chosen || over ? IM_COL32(255, 255, 255, 255) : IM_COL32(232, 226, 210, 255);
-            if (const auto picture = Art(entries[i].picture)) {
-                draw_list->AddImage(picture, P(110.f, y - 16.f), P(142.f, y + 16.f), {0.f, 0.f}, {1.f, 1.f}, colour);
-            }
-            else {
-                const auto glyph_font = Fonts::Main();
-                const auto size = 19.f * k;
-                const auto extent = glyph_font->CalcTextSizeA(size, FLT_MAX, 0.f, entries[i].glyph);
-                const auto centre = P(126.f, y);
-                draw_list->AddText(glyph_font, size, {std::round(centre.x - extent.x / 2.f), std::round(centre.y - extent.y / 2.f)}, colour, entries[i].glyph);
-            }
-            if (over && !drag.active) {
-                Tooltip([name = entries[i].name] { ImGui::TextUnformatted(name); });
-                if (!chosen && clicked()) {
-                    press(entries[i].action);
+        }
+        HeroFrame::DrawRail(place, HeroFrame::Equipment, hovered);
+        if (hovered >= 0 && !drag.active) {
+            Tooltip([hovered] { ImGui::TextUnformatted(HeroFrame::RailName(hovered)); });
+            if (hovered != HeroFrame::Equipment && clicked()) {
+                // our own Build page takes this window's place; everything else is the game's
+                if (hovered == HeroFrame::Build && BuildWindow::Instance().Enabled()) {
+                    BuildWindow::Instance().Open(origin);
+                    press(GW::UI::ControlAction_ToggleInventoryWindow);
+                }
+                else {
+                    press(actions[hovered]);
                 }
             }
         }

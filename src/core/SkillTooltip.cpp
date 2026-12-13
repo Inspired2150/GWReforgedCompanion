@@ -332,6 +332,12 @@ void SkillTooltip::ShowOnBar(const GW::Constants::SkillID skill_id)
     Draw(skill_id, *skill, std::min(rank.level, 21), rank.attribute, 0.f, nullptr, Costs(*skill));
 }
 
+std::string SkillTooltip::DescriptionOf(const GW::Constants::SkillID skill_id)
+{
+    const auto skill = GW::SkillbarMgr::GetSkillConstantData(skill_id);
+    return skill ? Description(skill_id, *skill, -1) : std::string();
+}
+
 void SkillTooltip::Shutdown()
 {
     descriptions.clear();
