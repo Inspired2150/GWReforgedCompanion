@@ -1243,6 +1243,8 @@ void BuildPage::Init()
     CompanionWindow::RegisterPage("Build Page", ICON_FA_BOOK, "Skills, attributes and builds, in the Hero window", [this] { DrawSettings(); }, 17.5f);
 }
 
+const WindowLook& BuildPage::Look() const { return options.look; }
+
 bool BuildPage::Enabled() const { return options.replace; }
 
 void BuildPage::Opened()
@@ -1353,4 +1355,5 @@ void BuildPage::DrawSettings()
     Toggle("Open the Build page with the Skills and Attributes key (K)", &options.replace,
            "The Hero window's Build page: your saved builds, the bar, attributes and every skill of your two professions, for you and your heroes. Changes apply in towns and outposts. Turn off to get the game's window back.");
     EndCard();
+    WindowLooks::Card("Build page: look", options.look, &InventoryWindow::WindowSize(), 0.7f, 1.6f, "The Hero window's size, shared by all its pages so that it stays put when you turn them.");
 }

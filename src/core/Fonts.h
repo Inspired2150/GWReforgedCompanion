@@ -26,6 +26,9 @@ namespace Fonts {
     const char* HudFontName(int index);
     int& HudFont();
     float& HudScale();
+    // The font of the window being drawn, while it has one of its own (numbered as TooltipFont); see WindowLook
+    int& PanelFont();
+
     // The lettering of the tooltips: 0 is that of the panels, otherwise one more than the number of a font above
     int& TooltipFont();
     ImFont* Tooltip();

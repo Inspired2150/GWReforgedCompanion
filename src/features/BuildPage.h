@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../core/Feature.h"
+#include "../core/WindowLook.h"
 #include "HeroFrame.h"
 
 // The Hero window's Build page, in place of the game's Skills and Attributes window (K): your saved builds, the bar,
@@ -20,11 +21,13 @@ public:
 
     struct Options {
         bool replace = true; // the game's Skills and Attributes key (K) opens this page instead
+        WindowLook look;
     };
 
     void Init() override;
 
     [[nodiscard]] bool Enabled() const;
+    [[nodiscard]] const WindowLook& Look() const;
     // The page has just come up: the saved builds are read again, and what was held for a look before is forgotten
     void Opened();
     // Render thread. `who` is the chosen one's name; `covered` while the Hero window has a list open over the page

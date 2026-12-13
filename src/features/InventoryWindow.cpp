@@ -2608,9 +2608,11 @@ namespace {
             game_max = {bottom_right.x, bottom_right.y};
         }
         // sized as the inventory window is: from the game's own window, which is 279 units wide whatever the scale of its interface
-        view.u = std::max(0.5f, (game_max.x - game_min.x) / 279.f);
+        const WindowLooks::Use use(options.vault_look);
+        const float game_scale = std::max(0.5f, (game_max.x - game_min.x) / 279.f);
+        options.ui_scale = game_scale;
+        view.u = game_scale * std::clamp(options.vault_size, 1.f, 1.5f); // never smaller: it has to hide the game's window
         const auto u = view.u;
-        options.ui_scale = u;
         // the size can be changed, a little: never smaller than the game's window under it and a tenth more, and not past the screen
         const float min_width = 24.f + (game_max.x - game_min.x) / u * 1.1f;
         const float min_height = 22.f + (game_max.y - game_min.y) / u * 1.1f;
@@ -2630,7 +2632,7 @@ namespace {
         const auto mouse = ImGui::GetMousePos();
         const bool in_window = mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y;
         // the strip where the game's title bar is stays the game's, so that its window can still be dragged (ours follows it)
-        const float band_height = 35.f * u;
+        const float band_height = 35.f * game_scale;
         const bool in_band = game_max.x > game_min.x && options.drag_band && mouse.x >= game_min.x && mouse.x < game_max.x && mouse.y >= game_min.y && mouse.y < game_min.y + band_height;
         if (in_window && !in_band) {
             ImGui::SetNextFrameWantCaptureMouse(true);
@@ -2643,10 +2645,11 @@ namespace {
                 paint = Textures::FromAsset("gw2/completion/backdrop.png");
             }
             const auto ring = std::round(14.f * u);
-            draw_list->AddRectFilled({min.x + ring, min.y + ring}, {max.x - ring, max.y - ring}, IM_COL32(20, 23, 27, 255));
+            const auto dim = static_cast<int>(1.f + 19.f * (1.f - std::clamp(options.vault_look.shade, 0.f, 1.f)));
+            draw_list->AddRectFilled({min.x + ring, min.y + ring}, {max.x - ring, max.y - ring}, IM_COL32(dim, dim + 3, dim + 7, 255));
             if (paint && *paint) {
                 const auto bleed = std::round(8.f * u);
-                NineSlice(draw_list, *paint, {min.x - bleed, min.y - bleed}, {max.x + bleed, max.y + bleed}, 0.09f, 0.12f, std::round(44.f * u), IM_COL32(255, 255, 255, 250));
+                NineSlice(draw_list, *paint, {min.x - bleed, min.y - bleed}, {max.x + bleed, max.y + bleed}, 0.09f, 0.12f, std::round(44.f * u), WindowLooks::Tint(250));
             }
         }
         const auto font = Fonts::Quest();
@@ -3119,8 +3122,9 @@ namespace {
         constexpr float SHORTEST = 53.f + 5.f * 40.f + 6.f + BAR; // the rail of bags always shows
 
         const auto display = ImGui::GetIO().DisplaySize;
+        const WindowLooks::Use use(options.bags_look);
         View view;
-        view.u = std::clamp(options.ui_scale, 0.6f, 3.f);
+        view.u = std::clamp(options.ui_scale, 0.6f, 3.f) * std::clamp(options.bags_size, 0.7f, 1.5f);
         const auto u = view.u;
         const auto mouse = ImGui::GetMousePos();
         if (resizing) {
@@ -3274,7 +3278,7 @@ namespace {
         // the body: Guild Wars 2's inventory paint, red-brown above and thinning out to see-through below, with the black
         // rail down its left
         if (const auto body = Art("window.png")) {
-            draw_list->AddImage(body, view.At(37.f, 30.f), view.At(WIDTH + 4.f, HEIGHT + 4.f));
+            draw_list->AddImage(body, view.At(37.f, 30.f), view.At(WIDTH + 4.f, HEIGHT + 4.f), {0.f, 0.f}, {1.f, 1.f}, WindowLooks::Tint());
         }
         else {
             draw_list->AddRectFilled(view.At(40.f, 40.f), max, IM_COL32(40, 30, 26, 220));
@@ -3972,6 +3976,11 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     }
     window_open.store(true);
     WorldSnapshot::Want(true);
+    // each page of the window is lettered and shaded as its own settings say
+    const WindowLooks::Use use(page == HeroPage::Build      ? BuildPage::Instance().Look()
+                               : page == HeroPage::Quests   ? QuestPage::Instance().Look()
+                               : page == HeroPage::Training ? TrainingPage::Instance().Look()
+                                                            : options.equipment_look);
 
     const auto game_min = window->position.GetTopLeftOnScreen(window);
     const auto game_max = window->position.GetBottomRightOnScreen(window);
@@ -4958,7 +4967,6 @@ void InventoryWindow::DrawPage()
     Toggle("Replace the game's Bags window (B) with one window", &options.bags_window, "One window of all the bags, in the manner of Guild Wars 2's Inventory, with a search, a sort, and the bags down its left side: click one to show only that bag. Move it by its header. The game's own key (B) shows and hides it.");
     Toggle("Replace the game's Vault Box with one window", &options.bank_window, "All the panes of the vault in one scrolling window, with a search box: names, stats, kinds (trophy, sword), rarity (gold, purple) and salvage materials. Double-click an item to send it to the bags; drag items between the vault and the bags. The game's Vault Box stays open underneath.");
     Toggle("Drag it by its title bar", &options.drag_band, "The dotted strip in the title bar moves the window: it is the game's own title bar, lying under ours.");
-    SliderFloat("Window size", &options.window_size, 0.7f, 1.6f, "%.2f", "1 is the size of the Guild Wars 2 window it copies, on a 1440p screen.");
     Toggle("Double-click an upgrade: choose the piece in this window", &options.try_upgrades, "Double-click a rune, insignia or inscription in the bags, then click the armour piece or weapon to give it to. The game then asks you to confirm in its own window, as it does when you do this in the game's bags.");
     Toggle("Keep the game's Bags window closed", &options.hide_bags, "The game opens its bags in a window of their own (B), which would show around this one. Closing it while this window is up leaves the bags in the grid here; it comes back afterwards if it was open.");
     {
@@ -4966,4 +4974,12 @@ void InventoryWindow::DrawPage()
         ImGui::TextDisabled("Game's Bags window: %s (state 0x%x)", !bags ? "not found" : bags->visible() ? "open" : "closed", bags ? static_cast<unsigned>(bags->state) : 0u);
     }
     EndCard();
+    WindowLooks::Card("Hero window: Equipment", options.equipment_look, &options.window_size, 0.7f, 1.6f, "1 is the size of the Guild Wars 2 window it copies, on a 1440p screen. Shared by all pages of the Hero window.");
+    WindowLooks::Card("Bags window", options.bags_look, &options.bags_size, 0.7f, 1.5f, "On top of the size of the game's interface. Drag its corner to change how many places it shows.");
+    WindowLooks::Card("Vault window", options.vault_look, &options.vault_size, 1.f, 1.5f, "On top of the size of the game's interface. Drag its corner to make it wider or taller.");
+}
+
+float& InventoryWindow::WindowSize()
+{
+    return options.window_size;
 }

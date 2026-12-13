@@ -30,6 +30,8 @@ namespace {
     int hud_font = 0;
     float hud_scale = 1.f;
     int tooltip_font = 0;
+    int panel_font = 0;
+    bool wanted[family_count] = {}; // asked for while drawing: loaded before the next frame
     ImFont* tooltip_regular = nullptr;
     ImFont* tooltip_italic = nullptr;
 
@@ -114,6 +116,11 @@ void Fonts::ApplyHudFont()
     quest_font = hud.regular;
     quest_italic_font = hud.italic;
     quest_bold_font = hud.bold;
+    for (int index = 0; index < family_count; index++) {
+        if (wanted[index]) {
+            load(index);
+        }
+    }
     const auto& tips = load(tooltip_font > 0 ? std::min(tooltip_font, family_count) - 1 : panels);
     tooltip_regular = tips.regular;
     tooltip_italic = tips.italic;
@@ -129,6 +136,11 @@ ImFont* Fonts::TooltipItalic()
     return tooltip_italic ? tooltip_italic : Tooltip();
 }
 
+int& Fonts::PanelFont()
+{
+    return panel_font;
+}
+
 float& Fonts::UiScale()
 {
     static float scale = 1.15f;
@@ -140,17 +152,38 @@ ImFont* Fonts::Main()
     return main_font;
 }
 
+namespace {
+    // the window's own family, once it has been loaded
+    const Loaded* Own()
+    {
+        if (panel_font <= 0 || panel_font > family_count) {
+            return nullptr;
+        }
+        wanted[panel_font - 1] = true;
+        return loaded[panel_font - 1].done ? &loaded[panel_font - 1] : nullptr;
+    }
+}
+
 ImFont* Fonts::Quest()
 {
+    if (const auto own = Own()) {
+        return own->regular ? own->regular : main_font;
+    }
     return quest_font ? quest_font : main_font;
 }
 
 ImFont* Fonts::QuestBold()
 {
+    if (const auto own = Own()) {
+        return own->bold ? own->bold : Quest();
+    }
     return quest_bold_font ? quest_bold_font : Quest();
 }
 
 ImFont* Fonts::QuestItalic()
 {
+    if (const auto own = Own()) {
+        return own->italic ? own->italic : Quest();
+    }
     return quest_italic_font ? quest_italic_font : Quest();
 }

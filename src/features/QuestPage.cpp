@@ -23,6 +23,7 @@
 #include "../ui/GwUi.h"
 #include "HeroWidgets.h"
 #include "QuestPage.h"
+#include "InventoryWindow.h"
 #include "QuestTracker.h"
 
 namespace {
@@ -554,6 +555,8 @@ void QuestPage::Init()
     CompanionWindow::RegisterPage("Quest Page", ICON_FA_SCROLL, "Your quest log, in the Hero window", [this] { DrawSettings(); }, 17.6f);
 }
 
+const WindowLook& QuestPage::Look() const { return options.look; }
+
 bool QuestPage::Enabled() const { return options.replace; }
 
 void QuestPage::Opened() { fresh.store(true); }
@@ -673,4 +676,5 @@ void QuestPage::DrawSettings()
     Toggle("Open the Hero window's Quest Log with the quest log's key (J)", &options.replace,
            "Your quests by group, with the chosen one's objectives, story and rewards. Clicking a quest makes it the active one, as in the game's log. Turn off to get the game's window back.");
     EndCard();
+    WindowLooks::Card("Quest page: look", options.look, &InventoryWindow::WindowSize(), 0.7f, 1.6f, "The Hero window's size, shared by all its pages so that it stays put when you turn them.");
 }

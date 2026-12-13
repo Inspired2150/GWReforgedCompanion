@@ -1,5 +1,9 @@
 #pragma once
 
+#include <vector>
+
+#include <string>
+
 #include "../core/Common.h"
 
 // Small widget kit for the GW Companion window: a dark, gold-trimmed look in the spirit of the Guild Wars 2 interface.
@@ -62,6 +66,20 @@ namespace GwUi {
         static CardState state;
         return state;
     }
+
+    // ---- finding a setting: the rows say who they are as they are drawn ----
+    struct Setting {
+        std::string page;
+        std::string card;
+        std::string label;
+        std::string help;
+    };
+    inline std::vector<Setting>* Index = nullptr; // while there is one, rows are noted down in it
+    inline std::string IndexPage;                 // the page being drawn for it
+    inline std::string CardTitle;                 // the card being drawn
+    inline Setting Sought;                        // the row a search led to: brought into view and lit for a while
+    inline double SoughtUntil = 0.0;
+    inline bool SoughtScroll = false;
 
     // The left share of a row taken by its label
     constexpr float kLabelShare = 0.42f;
@@ -170,6 +188,7 @@ namespace GwUi {
         auto& card = Card();
         const auto draw_list = ImGui::GetWindowDrawList();
         constexpr float padding = 14.f;
+        CardTitle = title;
         card.min = ImGui::GetCursorScreenPos();
         card.width = ImGui::GetContentRegionAvail().x;
         card.inner_left = card.min.x + padding;
@@ -234,6 +253,21 @@ namespace GwUi {
         }
     }
 
+    inline void Row(const char* label, const char* help)
+    {
+        if (Index) {
+            Index->push_back({IndexPage, CardTitle, label, help ? help : ""});
+        }
+        else if (ImGui::GetTime() < SoughtUntil && Sought.label == label && Sought.card == CardTitle) {
+            if (SoughtScroll) {
+                ImGui::SetScrollHereY(0.3f);
+                SoughtScroll = false;
+            }
+            const auto at = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->AddRectFilled({Card().inner_left - 6.f, at.y - 2.f}, {Card().inner_right + 6.f, at.y + ImGui::GetFrameHeight() + 2.f}, IM_COL32(214, 178, 96, 70), 4.f);
+        }
+    }
+
     // Draws the label of a row and moves the cursor to the control column of the same row
     inline float BeginRow(const char* label)
     {
@@ -247,6 +281,7 @@ namespace GwUi {
 
     inline bool Toggle(const char* label, bool* value, const char* help = nullptr)
     {
+        Row(label, help);
         const auto draw_list = ImGui::GetWindowDrawList();
         const auto start = ImGui::GetCursorScreenPos();
         const auto row_height = ImGui::GetFrameHeight();
@@ -279,6 +314,7 @@ namespace GwUi {
 
     inline bool SliderFloat(const char* label, float* value, const float low, const float high, const char* format = "%.2f", const char* help = nullptr)
     {
+        Row(label, help);
         ImGui::PushID(label);
         const auto width = BeginRow(label);
         ImGui::SetNextItemWidth(width);
@@ -290,6 +326,7 @@ namespace GwUi {
 
     inline bool SliderInt(const char* label, int* value, const int low, const int high, const char* format = "%d", const char* help = nullptr)
     {
+        Row(label, help);
         ImGui::PushID(label);
         const auto width = BeginRow(label);
         ImGui::SetNextItemWidth(width);
@@ -302,6 +339,7 @@ namespace GwUi {
     // Segmented control for a few options, a drop-down for many
     inline bool Choice(const char* label, int* value, const char* const* names, const int count, const char* help = nullptr)
     {
+        Row(label, help);
         ImGui::PushID(label);
         const auto start = ImGui::GetCursorScreenPos();
         const auto width = BeginRow(label);
@@ -356,6 +394,7 @@ namespace GwUi {
 
     inline bool ColorRow(const char* label, ImU32* color, const char* help = nullptr)
     {
+        Row(label, help);
         ImGui::PushID(label);
         BeginRow(label);
         auto value = ImGui::ColorConvertU32ToFloat4(*color);
@@ -374,6 +413,7 @@ namespace GwUi {
 
     inline bool Button(const char* label, const float width = 0.f)
     {
+        Row(label, nullptr);
         ImGui::SetCursorScreenPos({Card().inner_left, ImGui::GetCursorScreenPos().y});
         return ImGui::Button(label, {width, 0.f});
     }

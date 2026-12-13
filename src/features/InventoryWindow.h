@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../core/Feature.h"
+#include "../core/WindowLook.h"
 
 // The inventory window in the manner of Guild Wars 2's Hero: Equipment window, drawn over the game's own. The game's
 // window stays open underneath, because it is what draws the live 3D character; ours covers it and leaves a hole where
@@ -33,12 +34,20 @@ public:
         float ui_scale = 1.f;    // the size of the game's interface, as last seen from its windows
         bool bank_window = true; // the vault box is covered by one window with all its panes and a search
         bool hide_bags = true; // the game's separate Bags window would show around ours, so it is kept closed meanwhile
+        WindowLook equipment_look;
+        WindowLook bags_look;
+        float bags_size = 1.f;
+        WindowLook vault_look;
+        float vault_size = 1.f;
     };
 
     void Init() override;
     void Update(float delta) override;
     void Shutdown() override;
     void Draw(IDirect3DDevice9*) override;
+
+    // The Hero window's size, which all its pages share
+    static float& WindowSize();
 
     // Puts the Hero window away and brings up the game's own (H), for what only it holds
     void ShowGameHeroWindow();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../core/Feature.h"
+#include "../core/WindowLook.h"
 #include "HeroFrame.h"
 
 // The Hero window's Training page, after Guild Wars 2's Training panel and in place of the game's Hero window (H).
@@ -19,12 +20,14 @@ public:
 
     struct Options {
         bool replace = true; // the Hero window's key (H) opens this page instead
+        WindowLook look;
     };
 
     void Init() override;
     void Update(float delta) override;
 
     [[nodiscard]] bool Enabled() const;
+    [[nodiscard]] const WindowLook& Look() const;
     // Render thread
     void DrawContent(const HeroFrame::Place& place);
 

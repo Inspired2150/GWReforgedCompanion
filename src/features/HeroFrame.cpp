@@ -2,6 +2,7 @@
 
 #include "../core/Fonts.h"
 #include "../core/Textures.h"
+#include "../core/WindowLook.h"
 #include "HeroFrame.h"
 
 namespace {
@@ -66,7 +67,7 @@ void HeroFrame::Paint(const Place& place, const char* page, const char* key, con
     // right and below. Its left edge is straight, where the rail stands beside it.
     if (const auto paint = Art("hero_window.png")) {
         draw_list->PushClipRect(place.At(147.f, 86.f), place.At(right + 40.f, bottom + 20.f), true);
-        draw_list->AddImage(paint, place.At(121.f, 84.f), place.At(right + 37.f, bottom + 11.f));
+        draw_list->AddImage(paint, place.At(121.f, 84.f), place.At(right + 37.f, bottom + 11.f), {0.f, 0.f}, {1.f, 1.f}, WindowLooks::Tint());
         draw_list->PopClipRect();
     }
     // the rail: black, a little see-through, sharp at its left and fading away toward the bottom

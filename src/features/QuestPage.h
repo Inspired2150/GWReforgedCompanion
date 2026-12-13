@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../core/Feature.h"
+#include "../core/WindowLook.h"
 #include "HeroFrame.h"
 
 // The Hero window's Quest Log page, in the manner of Guild Wars 2's Story Journal and in place of the game's Quest Log
@@ -19,12 +20,14 @@ public:
 
     struct Options {
         bool replace = true; // the quest log's key (J) opens this page instead
+        WindowLook look;
     };
 
     void Init() override;
     void Update(float delta) override;
 
     [[nodiscard]] bool Enabled() const;
+    [[nodiscard]] const WindowLook& Look() const;
     // The page has just come up: the active quest is the one shown
     void Opened();
     // Render thread

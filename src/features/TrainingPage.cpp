@@ -674,6 +674,8 @@ void TrainingPage::Init()
     CompanionWindow::RegisterPage("Training Page", ICON_FA_GEM, "Factions and titles, in the Hero window", [this] { DrawSettings(); }, 17.7f);
 }
 
+const WindowLook& TrainingPage::Look() const { return options.look; }
+
 bool TrainingPage::Enabled() const { return options.replace; }
 
 void TrainingPage::Update(float)
@@ -744,4 +746,5 @@ void TrainingPage::DrawSettings()
     Toggle("Open the Hero window's Training page with the Hero window's key (H)", &options.replace,
            "Level, skill points and experience, with your factions, titles and what the account has unlocked. A title's tick box shows it under your name. Turn off to get the game's window back.");
     EndCard();
+    WindowLooks::Card("Training page: look", options.look, &InventoryWindow::WindowSize(), 0.7f, 1.6f, "The Hero window's size, shared by all its pages so that it stays put when you turn them.");
 }

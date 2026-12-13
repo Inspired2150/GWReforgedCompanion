@@ -3,6 +3,7 @@
 #include "../core/Fonts.h"
 #include "../core/GwTooltip.h"
 #include "../core/Host.h"
+#include "../core/ItemSearch.h"
 #include "../core/Paths.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
@@ -33,6 +34,115 @@ namespace {
     int selected_page = 0;
     constexpr float SIDEBAR_WIDTH = 214.f;
     constexpr float NAV_ITEM_HEIGHT = 30.f; // the list of pages grows with the features, so its rows are kept close
+    constexpr float NAV_TOP = 130.f;        // under the brand and the search box
+
+    // ---- the search over every page's settings ----
+    char search[64] = "";
+    std::vector<GwUi::Setting> found; // every setting there is, noted when the words change
+    std::string found_for;
+
+    // Draws every page where it cannot be seen or touched, for its rows to say what they are
+    void ReadSettings()
+    {
+        found.clear();
+        ImGui::SetNextWindowPos({-20000.f, -20000.f});
+        ImGui::SetNextWindowSize({760.f, 4000.f});
+        if (ImGui::Begin("##settings_index", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                                                      ImGuiWindowFlags_NoNav)) {
+            GwUi::Index = &found;
+            for (const auto& page : Pages()) {
+                // the page itself is found by its name
+                found.push_back({page.name, "", "", page.subtitle});
+                GwUi::IndexPage = page.name;
+                GwUi::CardTitle.clear();
+                ImGui::PushID(page.name.c_str());
+                page.draw();
+                ImGui::PopID();
+            }
+            GwUi::Index = nullptr;
+        }
+        ImGui::End();
+    }
+
+    // Those the words are in: by name first, then those only their help speaks of
+    std::vector<const GwUi::Setting*> Matching()
+    {
+        const auto wanted = ItemSearch::Parse(search);
+        std::vector<const GwUi::Setting*> named;
+        std::vector<const GwUi::Setting*> described;
+        for (const auto& setting : found) {
+            ItemSearch::Text text;
+            text.words = ItemSearch::Lower(setting.page + '\n' + setting.card + '\n' + setting.label);
+            if (ItemSearch::Matches(wanted, text)) {
+                named.push_back(&setting);
+                continue;
+            }
+            text.words += '\n' + ItemSearch::Lower(setting.help);
+            if (ItemSearch::Matches(wanted, text)) {
+                described.push_back(&setting);
+            }
+        }
+        named.insert(named.end(), described.begin(), described.end());
+        if (named.size() > 60) {
+            named.resize(60);
+        }
+        return named;
+    }
+
+    // Goes to a setting's page and shows where it is on it
+    void GoTo(const GwUi::Setting& setting)
+    {
+        const auto& pages = Pages();
+        for (size_t i = 0; i < pages.size(); i++) {
+            if (pages[i].name == setting.page) {
+                selected_page = static_cast<int>(i);
+            }
+        }
+        GwUi::Sought = setting;
+        GwUi::SoughtUntil = ImGui::GetTime() + 4.0;
+        GwUi::SoughtScroll = !setting.label.empty();
+        search[0] = '\0';
+    }
+
+    // a button's words without the picture before them
+    const char* Words(const std::string& label)
+    {
+        const char* at = label.c_str();
+        while (*at && (static_cast<unsigned char>(*at) >= 0x80 || *at == ' ')) {
+            at++;
+        }
+        return at;
+    }
+
+    void DrawResults()
+    {
+        const auto matches = Matching();
+        GwUi::PageHeader(ICON_FA_SEARCH, "Search", matches.empty() ? "No setting matches. Try fewer or other words." : "Click a setting to go to it.");
+        const auto draw_list = ImGui::GetWindowDrawList();
+        const auto line = ImGui::GetTextLineHeight();
+        const GwUi::Setting* chosen = nullptr;
+        int number = 0;
+        for (const auto* setting : matches) {
+            const auto start = ImGui::GetCursorScreenPos();
+            const ImVec2 size{ImGui::GetContentRegionAvail().x, line * 2.f + 10.f};
+            ImGui::PushID(number++);
+            if (ImGui::InvisibleButton("##result", size)) {
+                chosen = setting;
+            }
+            const bool hovered = ImGui::IsItemHovered();
+            ImGui::PopID();
+            if (hovered) {
+                draw_list->AddRectFilled(start, {start.x + size.x, start.y + size.y}, IM_COL32(255, 235, 190, 18), 4.f);
+            }
+            const bool page_itself = setting->label.empty();
+            draw_list->AddText({start.x + 8.f, start.y + 4.f}, hovered ? GwUi::kGold : GwUi::kCream, page_itself ? setting->page.c_str() : Words(setting->label));
+            const auto where = page_itself ? setting->help : setting->card.empty() ? setting->page : setting->page + "  >  " + setting->card;
+            draw_list->AddText({start.x + 8.f, start.y + 6.f + line}, GwUi::kMuted, where.c_str());
+        }
+        if (chosen) {
+            GoTo(*chosen);
+        }
+    }
 
     void DrawBrand(ImDrawList* draw_list, const ImVec2& origin)
     {
@@ -49,15 +159,19 @@ namespace {
     void DrawNavigation(ImDrawList* draw_list, const ImVec2& origin)
     {
         auto& pages = Pages();
-        auto y = origin.y + 98.f;
+        auto y = origin.y + NAV_TOP;
+        // closer together when the window is too short for them all
+        const auto step = std::min(NAV_ITEM_HEIGHT + 2.f, (ImGui::GetWindowSize().y - NAV_TOP - 8.f) / static_cast<float>(std::max<size_t>(1, pages.size())));
+        const auto height = step - 2.f;
         for (int i = 0; i < static_cast<int>(pages.size()); i++) {
             const auto& page = pages[static_cast<size_t>(i)];
             const ImVec2 min{origin.x + 10.f, y};
-            const ImVec2 max{origin.x + SIDEBAR_WIDTH - 10.f, y + NAV_ITEM_HEIGHT};
+            const ImVec2 max{origin.x + SIDEBAR_WIDTH - 10.f, y + height};
             ImGui::SetCursorScreenPos(min);
             ImGui::PushID(i);
-            if (ImGui::InvisibleButton("##nav", {max.x - min.x, NAV_ITEM_HEIGHT})) {
+            if (ImGui::InvisibleButton("##nav", {max.x - min.x, height})) {
                 selected_page = i;
+                search[0] = '\0';
             }
             const bool hovered = ImGui::IsItemHovered();
             ImGui::PopID();
@@ -70,12 +184,12 @@ namespace {
                 draw_list->AddRectFilled(min, max, IM_COL32(255, 235, 190, 14), 4.f);
             }
             const auto text_height = ImGui::GetTextLineHeight();
-            const auto text_y = min.y + (NAV_ITEM_HEIGHT - text_height) / 2.f;
+            const auto text_y = min.y + (height - text_height) / 2.f;
             if (page.icon) {
                 draw_list->AddText({min.x + 14.f, text_y}, selected ? GwUi::kGold : GwUi::kMuted, page.icon);
             }
             draw_list->AddText({min.x + 42.f, text_y}, selected ? GwUi::kCream : (hovered ? GwUi::kGold : GwUi::kMuted), page.name.c_str());
-            y += NAV_ITEM_HEIGHT + 2.f;
+            y += step;
         }
     }
 
@@ -330,6 +444,14 @@ void CompanionWindow::DrawWindow()
     if (pages.empty()) {
         return;
     }
+    // the settings are read again whenever the words change (what a page offers can change with its own switches)
+    if (search[0] && found_for != search) {
+        ReadSettings();
+        found_for = search;
+    }
+    else if (!search[0]) {
+        found_for.clear();
+    }
     selected_page = std::clamp(selected_page, 0, static_cast<int>(pages.size()) - 1);
 
     const auto display = ImGui::GetIO().DisplaySize;
@@ -349,6 +471,9 @@ void CompanionWindow::DrawWindow()
         draw_list->AddRectFilled({origin.x, origin.y}, {origin.x + SIDEBAR_WIDTH, origin.y + size.y}, GwUi::kSidebar, 7.f, ImDrawFlags_RoundCornersLeft);
         draw_list->AddLine({origin.x + SIDEBAR_WIDTH, origin.y + 10.f}, {origin.x + SIDEBAR_WIDTH, origin.y + size.y - 10.f}, GwUi::kEdgeSoft);
         DrawBrand(draw_list, origin);
+        ImGui::SetCursorScreenPos({origin.x + 10.f, origin.y + 94.f});
+        ImGui::SetNextItemWidth(SIDEBAR_WIDTH - 20.f);
+        const bool entered = ImGui::InputTextWithHint("##settings_search", ICON_FA_SEARCH "  Search settings", search, sizeof(search), ImGuiInputTextFlags_EnterReturnsTrue);
         DrawNavigation(draw_list, origin);
 
         // Drag handle across the top, and the close button
@@ -372,8 +497,19 @@ void CompanionWindow::DrawWindow()
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
         // the page ends left of the close button, so that its scrollbar is not under it
         if (ImGui::BeginChild("##page", {size.x - SIDEBAR_WIDTH - 24.f - 42.f, size.y - 18.f - 16.f}, ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
-            GwUi::PageHeader(page.icon, page.name.c_str(), page.subtitle.c_str());
-            page.draw();
+            if (search[0]) {
+                // Enter goes to the first of them
+                if (const auto matches = Matching(); entered && !matches.empty()) {
+                    GoTo(*matches.front());
+                }
+                else {
+                    DrawResults();
+                }
+            }
+            else {
+                GwUi::PageHeader(page.icon, page.name.c_str(), page.subtitle.c_str());
+                page.draw();
+            }
             ImGui::Dummy({1.f, 8.f});
         }
         ImGui::EndChild();
