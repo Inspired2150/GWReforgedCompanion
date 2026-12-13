@@ -215,6 +215,8 @@ namespace {
     std::vector<Marker> markers;
     std::vector<LevelQuad> upper_level;
     std::vector<Stair> stairs;
+    // the portals that stand in a dungeon's floor, for the floors no connection data is known of
+    std::vector<GW::Vec2f> floor_portals;
     std::vector<Point> points;
     std::map<uint32_t, std::vector<MissionMapPointRecord>> remembered;
 
@@ -548,6 +550,66 @@ namespace {
         }
     }
 
+    // The models of the travel portals, as GWToolbox++ knows them
+    bool IsPortalModel(const GW::MapProp* prop)
+    {
+        const auto name = prop && prop->model_info ? prop->model_info->model_file_name : nullptr;
+        if (!name || name[0] <= 0xff || name[1] <= 0xff || !(name[2] == 0 || (name[2] > 0xff && name[3] == 0))) {
+            return false;
+        }
+        switch ((name[0] - 0xff00ff) + static_cast<uint32_t>(name[1]) * 0xff00) {
+            case 0x4e6b2:
+            case 0x3c5ac:
+            case 0xa825:
+            case 0xe723:
+            case 0x858b:
+            case 0x28da0:
+            case 0x1c533:
+            case 0x5e77a: return true;
+            default: return false;
+        }
+    }
+
+    void BuildFloorPortals(const GW::MapContext* context)
+    {
+        floor_portals.clear();
+        if (!IsDungeon(cached_map) || !context || !context->props) {
+            return;
+        }
+        for (const auto prop : context->props->propArray) {
+            if (!IsPortalModel(prop)) {
+                continue;
+            }
+            const GW::Vec2f where{prop->position.x, prop->position.y};
+            // one portal is made of several pieces of scenery
+            if (std::ranges::none_of(floor_portals, [&where](const GW::Vec2f& kept) { return std::hypot(kept.x - where.x, kept.y - where.y) < 600.f; })) {
+                floor_portals.push_back(where);
+                Log::Log("mission map: a portal on dungeon floor %u at %.0f,%.0f", static_cast<unsigned>(cached_map), where.x, where.y);
+            }
+        }
+        if (floor_portals.empty()) {
+            Log::Log("mission map: no portal of a known model on dungeon floor %u (%u pieces of scenery)", static_cast<unsigned>(cached_map), static_cast<unsigned>(context->props->propArray.size()));
+        }
+    }
+
+    // Those to mark: none where the connections already say where the floor leads, and not the way out that was learned
+    std::vector<GW::Vec2f> FloorPortalsToMark()
+    {
+        std::vector<GW::Vec2f> marked;
+        if (!markers.empty()) {
+            return marked;
+        }
+        GW::Vec2f way_out{};
+        GW::Constants::MapID leads_to{};
+        const bool known = DungeonExits::Find(cached_map, way_out, leads_to);
+        for (const auto& portal : floor_portals) {
+            if (!known || std::hypot(portal.x - way_out.x, portal.y - way_out.y) > 1500.f) {
+                marked.push_back(portal);
+            }
+        }
+        return marked;
+    }
+
     void BuildLevels(const GW::MapContext* context)
     {
         upper_level.clear();
@@ -626,6 +688,7 @@ namespace {
         cached_map = GW::Map::GetMapID();
         BuildMarkers(cached_map);
         BuildLevels(GW::GetMapContext());
+        BuildFloorPortals(GW::GetMapContext());
         RestorePoints(cached_map);
         map_cached_at = clock();
     }
@@ -1118,6 +1181,16 @@ namespace {
             }
             Label(draw_list, {pos.x, pos.y + radius}, name, color);
             Hover(pos, radius, std::format("{}{}{}{}", name, marker.via_npc ? "\nTravel by talking to an NPC" : "", marker.dungeon ? "\nDungeon entrance" : "", marker.approximate ? " (about here)" : ""));
+        }
+        for (const auto& portal : options.show_entrances ? FloorPortalsToMark() : std::vector<GW::Vec2f>{}) {
+            const auto pos = view.GameToScreen(portal);
+            if (!view.Contains(pos)) {
+                continue;
+            }
+            if (!MapIcons::Draw(draw_list, MapIcons::Icon::Dungeon, pos, radius * 2.5f)) {
+                Badge(draw_list, pos, radius, ICON_FA_DUNGEON, DUNGEON_COLOR, scale);
+            }
+            Hover(pos, radius, "Portal to another floor");
         }
         // the way out of a dungeon, where it was found to be the last time you came in
         GW::Vec2f way_out{};
@@ -1663,6 +1736,16 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
             hover(at, GameData::MapName(marker.destination)->string());
         }
     }
+    for (const auto& portal : exits ? FloorPortalsToMark() : std::vector<GW::Vec2f>{}) {
+        const auto at = to_screen(portal.x, portal.y);
+        if (!inside(at)) {
+            continue;
+        }
+        if (!MapIcons::Draw(draw_list, MapIcons::Icon::Dungeon, at, radius * 2.5f)) {
+            Badge(draw_list, at, radius, ICON_FA_DUNGEON, DUNGEON_COLOR, scale);
+        }
+        hover(at, "Portal to another floor");
+    }
     if (GW::Vec2f way_out{}; exits && DungeonExits::Find(GW::Map::GetMapID(), way_out, way_out_leads_to)) {
         const auto at = to_screen(way_out.x, way_out.y);
         if (inside(at)) {
@@ -1979,6 +2062,7 @@ void MissionMap::Shutdown()
     markers.clear();
     upper_level.clear();
     stairs.clear();
+    floor_portals.clear();
     terrain = {};
     terrain_map = GW::Constants::MapID::None;
     cached_map = GW::Constants::MapID::None;
