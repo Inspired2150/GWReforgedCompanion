@@ -27,6 +27,7 @@
 #include "../core/GameDat.h"
 #include "../core/GameTooltip.h"
 #include "../core/GwTooltip.h"
+#include "../core/ItemSearch.h"
 #include "../core/Log.h"
 #include "../core/Settings.h"
 #include "../core/Text.h"
@@ -431,6 +432,17 @@ namespace {
         return item->type == ItemType::Headpiece || item->type == ItemType::Chestpiece || item->type == ItemType::Gloves || item->type == ItemType::Leggings || item->type == ItemType::Boots;
     }
 
+    // The rarity by its name, as the wiki has it; an upgrade, a material and the like only say it when they are more than common
+    const char* RarityName(const ImU32 quality, const bool gear)
+    {
+        return quality == IM_COL32(255, 204, 92, 255)    ? "Rare"
+               : quality == IM_COL32(190, 120, 255, 255) ? "Uncommon"
+               : quality == IM_COL32(153, 191, 255, 255) ? "Magical"
+               : quality == IM_COL32(96, 235, 96, 255)   ? "Unique"
+               : gear                                    ? "Common"
+                                                         : nullptr;
+    }
+
     // What the Companion adds (salvage materials, trader price, quest) is worked out on the game's thread, for the item
     // the mouse is on
     std::mutex extras_mutex;
@@ -499,14 +511,7 @@ namespace {
             }
         };
         const bool gear = IsWeaponOrOffhand(item) || IsArmourPiece(item);
-        // the rarity by its name, as the wiki has it; an upgrade, a material and the like only say it when they are more than common
-        const char* rarity = quality == IM_COL32(255, 204, 92, 255)    ? "Rare"
-                             : quality == IM_COL32(190, 120, 255, 255) ? "Uncommon"
-                             : quality == IM_COL32(153, 191, 255, 255) ? "Magical"
-                             : quality == IM_COL32(96, 235, 96, 255)   ? "Unique"
-                             : gear                                    ? "Common"
-                                                                       : nullptr;
-        if (rarity) {
+        if (const auto rarity = RarityName(quality, gear)) {
             say(rarity, quality);
         }
         say(TypeName(item->type), TIP_WHITE);
@@ -2226,11 +2231,117 @@ namespace {
         int slot;
     };
 
-    // Whether an item's name or text holds what is searched for (lower case)
-    bool ItemMatches(const GW::Item* item, const std::string& needle)
+    // The words an item's kind is searched by: what the tooltip calls it, and what else players call it
+    const char* KindWords(const GW::Constants::ItemType type)
     {
-        return needle.empty() || (item && (Lower(Decoded(item->complete_name_enc)).find(needle) != std::string::npos || Lower(Decoded(item->info_string)).find(needle) != std::string::npos));
+        using GW::Constants::ItemType;
+        switch (type) {
+            case ItemType::Salvage:
+            case ItemType::CC_Shards: return "salvage item";
+            case ItemType::Axe: return "axe weapon martial";
+            case ItemType::Bag: return "bag";
+            case ItemType::Boots: return "foot armor armour boots feet";
+            case ItemType::Bow: return "bow weapon martial";
+            case ItemType::Bundle: return "bundle";
+            case ItemType::Chestpiece: return "chest armor armour";
+            case ItemType::Rune_Mod: return "upgrade component mod";
+            case ItemType::Usable: return "consumable usable";
+            case ItemType::Dye: return "dye";
+            case ItemType::Materials_Zcoins: return "crafting material";
+            case ItemType::Offhand: return "focus offhand off-hand weapon caster";
+            case ItemType::Gloves: return "hand armor armour gloves";
+            case ItemType::Hammer: return "hammer weapon martial two-handed";
+            case ItemType::Headpiece: return "head armor armour headgear";
+            case ItemType::Key: return "key";
+            case ItemType::Leggings: return "leg armor armour leggings";
+            case ItemType::Gold_Coin: return "gold coins money";
+            case ItemType::Quest_Item: return "quest item";
+            case ItemType::Wand: return "wand weapon caster";
+            case ItemType::Shield: return "shield offhand off-hand weapon";
+            case ItemType::Staff: return "staff weapon caster two-handed";
+            case ItemType::Sword: return "sword weapon martial";
+            case ItemType::Kit: return "kit tool";
+            case ItemType::Trophy: return "trophy";
+            case ItemType::Scroll: return "scroll";
+            case ItemType::Daggers: return "daggers weapon martial";
+            case ItemType::Present: return "present gift";
+            case ItemType::Minipet: return "miniature minipet";
+            case ItemType::Scythe: return "scythe weapon martial two-handed";
+            case ItemType::Spear: return "spear weapon martial";
+            case ItemType::Storybook: return "book";
+            case ItemType::Costume: return "costume";
+            case ItemType::Costume_Headpiece: return "costume headpiece";
+            default: return "";
+        }
     }
+
+    // What an item salvages into, asked for on the game's thread the first time a search looks at the item
+    struct SalvageWords {
+        std::wstring of;   // the item it was asked for, by name: an item's number is used again
+        std::wstring text; // the game's encoded text
+    };
+    std::mutex salvage_mutex;
+    std::map<uint32_t, SalvageWords> salvage_known;
+
+    std::wstring SalvageOf(const GW::Item* item)
+    {
+        if (!item->name_enc) {
+            return {};
+        }
+        const auto item_id = item->item_id;
+        {
+            std::scoped_lock lock(salvage_mutex);
+            const auto [known, added] = salvage_known.try_emplace(item_id);
+            if (!added && known->second.of == item->name_enc) {
+                return known->second.text;
+            }
+            known->second = {item->name_enc, {}};
+        }
+        GW::GameThread::Enqueue([item_id] {
+            const auto wanted = GW::Items::GetItemById(item_id);
+            auto text = wanted ? ItemTools::SalvageText(wanted) : std::wstring();
+            std::scoped_lock lock(salvage_mutex);
+            salvage_known[item_id].text = std::move(text);
+        });
+        return {};
+    }
+
+    // Everything an item can be found by
+    ItemSearch::Text SearchText(const GW::Item* item)
+    {
+        ItemSearch::Text found;
+        for (const auto encoded : {item->complete_name_enc, item->name_enc, item->single_item_name, item->info_string}) {
+            found.words += Decoded(encoded);
+            found.words += '\n';
+        }
+        found.tags = KindWords(item->type);
+        const bool gear = IsWeaponOrOffhand(item) || IsArmourPiece(item);
+        // the rarity by its name and by its colour, as players say it
+        if (const auto rarity = RarityName(ItemTools::RarityColor(item), gear)) {
+            const std::string name = rarity;
+            found.tags += " " + name + " " + (name == "Rare" ? "gold" : name == "Uncommon" ? "purple" : name == "Magical" ? "blue" : name == "Unique" ? "green" : "white");
+        }
+        if (gear && ItemTools::CanBeIdentified(item)) {
+            found.tags += " unidentified";
+        }
+        if (item->customized && *item->customized) {
+            found.tags += " customized " + Text::Utf8(item->customized);
+        }
+        // the materials by name, without the "Common Materials:" before them, which would answer to "common"
+        if (const auto salvage = SalvageOf(item); !salvage.empty()) {
+            found.tags += " salvage salvageable";
+            for (const auto& line : GameLines(DecodedRaw(salvage))) {
+                const auto colon = line.plain.find(": ");
+                found.words += colon == std::string::npos ? line.plain : line.plain.substr(colon + 2);
+                found.words += '\n';
+            }
+        }
+        found.words = ItemSearch::Lower(std::move(found.words));
+        found.tags = ItemSearch::Lower(std::move(found.tags));
+        return found;
+    }
+
+    bool ItemMatches(const GW::Item* item, const ItemSearch::Query& wanted) { return item && ItemSearch::Matches(wanted, SearchText(item)); }
 
     // A box to type a search in: a real text box in a window of its own, so that typing, pasting and deleting work as usual
     void SearchBox(const char* id, const View& view, const float dx, const float dy, const float width, const float height, char* buffer, const size_t size, const char* hint, const bool bare = false)
@@ -2690,7 +2801,7 @@ namespace {
             ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(96, 82, 54, 255));
             if (ImGui::Begin("##bank_search", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar)) {
                 ImGui::SetNextItemWidth(box_max.x - box_min.x);
-                ImGui::InputTextWithHint("##query", "Search the vault: a name, a stat, a rune...", query, sizeof(query));
+                ImGui::InputTextWithHint("##query", "Search the vault: trophy, gold sword, q9, iron...", query, sizeof(query));
             }
             ImGui::End();
             ImGui::PopStyleColor(3);
@@ -2719,17 +2830,10 @@ namespace {
         }
 
         // what is to be shown: every pane as it is, or only what matches
-        const std::string needle = Lower(query);
-        const bool searching = !needle.empty();
+        const auto wanted = ItemSearch::Parse(query);
+        const bool searching = !wanted.empty();
         std::vector<VaultItem> matches;
         const auto material_bag = inventory->material_storage;
-        const auto matches_search = [&](const GW::Item* item) {
-            const auto& name = Decoded(item->complete_name_enc);
-            if (Lower(name).find(needle) != std::string::npos) {
-                return true;
-            }
-            return Lower(Decoded(item->info_string)).find(needle) != std::string::npos;
-        };
         if (searching) {
             for (int pane = 0; pane < 14; pane++) {
                 const auto bag = StorageByPane(inventory, pane);
@@ -2737,14 +2841,14 @@ namespace {
                     continue;
                 }
                 for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
-                    if (const auto item = bag->items[slot]; item && matches_search(item)) {
+                    if (const auto item = bag->items[slot]; item && ItemMatches(item, wanted)) {
                         matches.push_back({item, pane, static_cast<int>(slot)});
                     }
                 }
             }
             if (material_bag && material_bag->items.valid()) {
                 for (uint32_t slot = 0; slot < material_bag->items.size(); slot++) {
-                    if (const auto item = material_bag->items[slot]; item && matches_search(item)) {
+                    if (const auto item = material_bag->items[slot]; item && ItemMatches(item, wanted)) {
                         matches.push_back({item, -1, static_cast<int>(slot)});
                     }
                 }
@@ -3166,7 +3270,8 @@ namespace {
         // while something is searched for, only what matches is shown, drawn together: no empty places, nothing dimmed
         static char query[64] = "";
         const std::string needle = Lower(query);
-        const bool searching = !needle.empty();
+        const auto wanted = ItemSearch::Parse(query);
+        const bool searching = !wanted.empty();
         struct Place {
             int bag;
             uint32_t slot;
@@ -3177,7 +3282,7 @@ namespace {
             for (const auto& entry : group) {
                 for (uint32_t slot = 0; slot < entry.bag->items.size(); slot++) {
                     const auto item = entry.bag->items[slot];
-                    if (!searching || (item && ItemMatches(item, needle))) {
+                    if (!searching || (item && ItemMatches(item, wanted))) {
                         shown.push_back({entry.index, slot, item});
                     }
                 }
@@ -3188,7 +3293,7 @@ namespace {
         const auto pack_shown = shown_in(pack_group);
         auto tools = ToolsIn(inventory);
         if (searching) {
-            std::erase_if(tools, [&](const Tool& tool) { return !ItemMatches(tool.item, needle); });
+            std::erase_if(tools, [&](const Tool& tool) { return !ItemMatches(tool.item, wanted); });
         }
         const auto rows_of = [cols](const size_t count) { return static_cast<int>((count + static_cast<size_t>(cols) - 1) / static_cast<size_t>(cols)); };
         constexpr float CATEGORY = 26.f; // the bar with the pack's name
@@ -3212,9 +3317,9 @@ namespace {
         fitted += 4.f + BAR;
         const float tallest = std::max(SHORTEST, display.y / u - 4.f);
         if (resizing) {
-            const float wanted = (mouse.y - corner_grab.y - options.bags_y * display.y) / u;
+            const float dragged = (mouse.y - corner_grab.y - options.bags_y * display.y) / u;
             // close to what just fits, it goes back to fitting
-            options.bags_height = std::abs(wanted - fitted) < 14.f ? 0.f : std::clamp(wanted, SHORTEST, tallest);
+            options.bags_height = std::abs(dragged - fitted) < 14.f ? 0.f : std::clamp(dragged, SHORTEST, tallest);
         }
         const float HEIGHT = std::clamp(options.bags_height > 0.f ? options.bags_height : fitted, SHORTEST, tallest);
 
@@ -4291,6 +4396,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         }
         SearchBox("##hero_search", view, 164.f - LEFT, 202.f - TOP, 246.f, 22.f, query, sizeof(query), "Search...", true);
         const std::string needle = Lower(query);
+        const auto wanted = ItemSearch::Parse(query);
 
         struct Listed {
             int bag;
@@ -4305,7 +4411,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             }
             for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
                 const auto item = bag->items[slot];
-                if (item && (kind == 0 || kind_of(item) == kind) && (needle.empty() || ItemMatches(item, needle))) {
+                if (item && (kind == 0 || kind_of(item) == kind) && (wanted.empty() || ItemMatches(item, wanted))) {
                     listed.push_back({bag_index, slot, item});
                 }
             }
@@ -4888,7 +4994,7 @@ void InventoryWindow::DrawPage()
     BeginCard("Inventory window", ICON_FA_BOX_OPEN);
     Toggle("Replace the game's inventory window", &options.visible, "Draws a window of its own over the game's, in the manner of Guild Wars 2's Hero window. The game's window stays open underneath, which is where the character is drawn.");
     Toggle("Replace the game's Bags window (B) with one window", &options.bags_window, "One window of all the bags, in the manner of Guild Wars 2's Inventory, with a search, a sort, and the bags down its left side: click one to show only that bag. Move it by its header. The game's own key (B) shows and hides it.");
-    Toggle("Replace the game's Vault Box with one window", &options.bank_window, "All the panes of the vault in one scrolling window, with a search box for names and stats. Double-click an item to send it to the bags; drag items between the vault and the bags. The game's Vault Box stays open underneath.");
+    Toggle("Replace the game's Vault Box with one window", &options.bank_window, "All the panes of the vault in one scrolling window, with a search box: names, stats, kinds (trophy, sword), rarity (gold, purple) and salvage materials. Double-click an item to send it to the bags; drag items between the vault and the bags. The game's Vault Box stays open underneath.");
     Toggle("Drag it by its title bar", &options.drag_band, "The dotted strip in the title bar moves the window: it is the game's own title bar, lying under ours.");
     SliderFloat("Window size", &options.window_size, 0.7f, 1.6f, "%.2f", "1 is the size of the Guild Wars 2 window it copies, on a 1440p screen.");
     Toggle("Double-click an upgrade: choose the piece in this window", &options.try_upgrades, "Double-click a rune, insignia or inscription in the bags, then click the armour piece or weapon to give it to. The game then asks you to confirm in its own window, as it does when you do this in the game's bags.");

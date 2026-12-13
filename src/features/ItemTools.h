@@ -56,6 +56,8 @@ public:
     // What the Companion adds to an item's tooltip (salvage materials, trader price, quest), as the game encodes text.
     // Game thread only.
     static std::wstring TooltipExtras(const GW::Item* item);
+    // The "Common Materials: ..." lines alone, whether or not tooltips show them (for the search); game thread
+    static std::wstring SalvageText(const GW::Item* item);
 
     // Sends every material in the bags to the vault, a few at a time; false when the vault is not in reach
     static bool DepositMaterials();

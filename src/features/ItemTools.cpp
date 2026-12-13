@@ -1726,6 +1726,13 @@ std::wstring ItemTools::TooltipExtras(const GW::Item* item)
     return description.empty() || !GW::UI::IsValidEncStr(description.data()) ? std::wstring() : description;
 }
 
+std::wstring ItemTools::SalvageText(const GW::Item* item)
+{
+    std::wstring description;
+    AppendSalvageInfo(item, description);
+    return description.empty() || !GW::UI::IsValidEncStr(description.data()) ? std::wstring() : description;
+}
+
 ImU32 ItemTools::RarityColor(const GW::Item* item)
 {
     return ::RarityColor(item);

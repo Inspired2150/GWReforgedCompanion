@@ -95,6 +95,9 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
 - A small grid of dots beside the minimap shows how full your bags are.
 - The vault is one resizable window for all your storage panes. You can search it, drag items between it and your bags,
   deposit and withdraw gold, drag materials out, and sort everything by kind.
+- Searching your bags, vault or hero's item list finds more than names: kind (`trophy`, `sword`, `armor`), rarity or its colour
+  (`gold`, `purple`), anything the item's text says, what it salvages into (`iron`), and `q9` for "Requires 9". Every word has to match;
+  `-word` leaves items out and `"quoted words"` are matched as one piece. The kind and rarity words are English.
 - A right-click menu on any item: deposit or withdraw it and everything like it, open its wiki page, destroy it, or
   identify or salvage everything of a quality with a kit.
 
