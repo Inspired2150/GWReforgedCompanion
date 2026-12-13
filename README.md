@@ -103,7 +103,8 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
   any hero picked in the tabs. Loading a build says which of its skills you do not have. Builds change in towns and outposts,
   as in the game. It can be switched off to get the game's window back.
 - A **Quest Log** page in the Hero window takes the place of the game's Quest Log (J), laid out like Guild Wars 2's Story
-  Journal: quests in their groups, and the chosen one's objectives, story and rewards, with abandoning and travel. It can be
+  Journal: quests in their groups, and the chosen one's objectives, story and rewards, with abandoning and travel. In a
+  mission its objectives lead the list. It can be
   switched off to get the game's window back.
 - A right-click menu on any item: deposit or withdraw it and everything like it, open its wiki page, destroy it, or
   identify or salvage everything of a quality with a kit.

@@ -1,12 +1,14 @@
 #include "../core/Common.h"
 
 #include <GWCA/Constants/Constants.h>
+#include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameContainers/Array.h>
 #include <GWCA/GameEntities/Map.h>
 #include <GWCA/GameEntities/Quest.h>
 #include <GWCA/Managers/GameThreadMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/QuestMgr.h>
+#include <GWCA/Managers/UIMgr.h>
 
 #include "../core/EncString.h"
 #include "../core/Fonts.h"
@@ -34,6 +36,11 @@ namespace {
 
     // ---- the quest log, as the game's thread last saw it ----
 
+    // the current mission is no quest of the log: it is listed over them under a number of its own
+    constexpr auto MISSION = static_cast<QuestID>(0xFFFFFFFF);
+    constexpr uint32_t OBJECTIVE_FLAG_BULLET = 0x1;
+    constexpr uint32_t OBJECTIVE_FLAG_COMPLETED = 0x2;
+
     struct Entry {
         QuestID id{};
         uint32_t state = 0;
@@ -41,11 +48,13 @@ namespace {
         std::wstring name;
         std::wstring description; // the story and the rewards
         std::wstring objectives;
+        std::vector<GameText::Objective> steps; // a mission's objectives, which come one by one
         GW::Constants::MapID to{};
+        [[nodiscard]] bool Mission() const { return id == MISSION; }
         [[nodiscard]] bool Completed() const { return (state & 0x2) != 0; }
         [[nodiscard]] bool Primary() const { return (state & 0x20) != 0; }
         // the order of the game's log: the main story first, then the current mission, then the regions' main quests
-        [[nodiscard]] int Rank() const { return Primary() ? 0 : (state & 0x10) ? 1 : (state & 0x40) ? 2 : 3; }
+        [[nodiscard]] int Rank() const { return Mission() ? -1 : Primary() ? 0 : (state & 0x10) ? 1 : (state & 0x40) ? 2 : 3; }
     };
 
     std::mutex log_mutex;
@@ -122,6 +131,9 @@ namespace {
     // The band a group's name lies on, its colour by the campaign or the sort of quest, as the Story Journal colours its seasons
     ImU32 GroupColour(const Entry& entry)
     {
+        if (entry.Mission()) {
+            return IM_COL32(150, 86, 14, 235);
+        }
         if (entry.Primary()) {
             return IM_COL32(128, 30, 72, 235);
         }
@@ -160,10 +172,21 @@ namespace {
     constexpr float BODY_LEFT = 474.f;
     constexpr float BODY_RIGHT = 1085.f;
 
+    std::string GroupName(const Entry& entry)
+    {
+        if (entry.Mission()) {
+            return "Current Mission";
+        }
+        return entry.group.empty() ? std::string("Quests") : Decoded(entry.group);
+    }
+
     void Choose(const QuestID id)
     {
         chosen = id;
         follow_active = false;
+        if (id == MISSION) {
+            return;
+        }
         // as the game's log: the one looked at becomes the active one
         GW::GameThread::Enqueue([id] { GW::QuestMgr::SetActiveQuestId(id); });
     }
@@ -171,7 +194,8 @@ namespace {
     void DrawList(const Place& place, const std::vector<Entry>& list, const QuestID now_active)
     {
         // what is followed now, as the Story Journal says it at the top
-        const auto current = std::ranges::find(list, now_active, &Entry::id);
+        const bool on_mission = !list.empty() && list.front().Mission();
+        const auto current = on_mission ? list.begin() : std::ranges::find(list, now_active, &Entry::id);
         Image(place, "gw2/journal/star_active.png", LIST_LEFT + 2.f, 108.f, 48.f);
         Write(place, LIST_LEFT + 60.f, 112.f, 16.f, WHITE, "Currently:");
         place.draw_list->PushClipRect(place.At(LIST_LEFT + 60.f, 130.f), place.At(LIST_RIGHT, 156.f), true);
@@ -201,7 +225,7 @@ namespace {
                     const bool clicked = Hit(inner, "##group", LIST_LEFT, y, right, y + 30.f);
                     Band(inner, LIST_LEFT, y, right, y + 30.f, GroupColour(entry));
                     Triangle(inner, LIST_LEFT + 10.f, y + 15.f, open);
-                    Write(inner, LIST_LEFT + 22.f, y + 7.f, 15.f, ImGui::IsItemHovered() ? IM_COL32_WHITE : CREAM, entry.group.empty() ? std::string("Quests") : Decoded(entry.group));
+                    Write(inner, LIST_LEFT + 22.f, y + 7.f, 15.f, ImGui::IsItemHovered() ? IM_COL32_WHITE : CREAM, GroupName(entry));
                     if (clicked) {
                         if (open) {
                             folded.insert(entry.group);
@@ -213,7 +237,7 @@ namespace {
                     y += 31.f;
                 }
                 if (open) {
-                    const bool is_active = entry.id == now_active;
+                    const bool is_active = entry.id == now_active || entry.Mission();
                     const bool is_chosen = entry.id == chosen;
                     const bool clicked = Hit(inner, "##quest", LIST_LEFT, y, right, y + 28.f);
                     const bool hovered = ImGui::IsItemHovered();
@@ -322,7 +346,7 @@ namespace {
         const auto colour = GroupColour(entry) | (static_cast<ImU32>(255) << IM_COL32_A_SHIFT);
         place.draw_list->AddRectFilledMultiColor(place.At(BODY_LEFT + 1.f, 105.f), place.At(BODY_LEFT + 380.f, 185.f), (colour & 0x00FFFFFFu) | (static_cast<ImU32>(130) << IM_COL32_A_SHIFT), colour & 0x00FFFFFFu,
                                                  colour & 0x00FFFFFFu, (colour & 0x00FFFFFFu) | (static_cast<ImU32>(130) << IM_COL32_A_SHIFT));
-        Write(place, BODY_LEFT + 14.f, 122.f, 14.f, IM_COL32(236, 160, 190, 255), Decoded(entry.group));
+        Write(place, BODY_LEFT + 14.f, 122.f, 14.f, IM_COL32(236, 160, 190, 255), GroupName(entry));
         std::string where;
         if (entry.to != GW::Constants::MapID{} && GW::Map::GetMapInfo(entry.to)) {
             where = GameData::MapName(entry.to)->string();
@@ -333,8 +357,8 @@ namespace {
         Write(place, BODY_LEFT + 14.f, 142.f, 30.f, WHITE, Decoded(entry.name));
         place.draw_list->PopClipRect();
 
-        // what can be done with it
-        if (AbandonButton(place, BODY_LEFT + 6.f, 196.f, !entry.Primary())) {
+        // what can be done with it (a mission is neither given up nor travelled to: you are there)
+        if (!entry.Mission() && AbandonButton(place, BODY_LEFT + 6.f, 196.f, !entry.Primary())) {
             abandoning = entry.id;
             ImGui::OpenPopup("##abandon_quest");
         }
@@ -349,7 +373,7 @@ namespace {
 
         const bool paid = !rewards.empty();
         const float text_right = paid ? 872.f : BODY_RIGHT;
-        constexpr float TOP = 240.f;
+        const float TOP = entry.Mission() ? 200.f : 240.f;
         constexpr float BOTTOM = 782.f;
         const auto from = place.At(BODY_LEFT, TOP);
         const auto to = place.At(text_right, BOTTOM);
@@ -371,7 +395,7 @@ namespace {
                 Write(inner, BODY_LEFT + 30.f, y + 1.f, 17.f, GREEN, "Done: go and claim the reward");
                 y += 30.f;
             }
-            for (const auto& objective : GameText::Objectives(entry.objectives.empty() ? nullptr : entry.objectives.c_str())) {
+            for (const auto& objective : entry.Mission() ? entry.steps : GameText::Objectives(entry.objectives.empty() ? nullptr : entry.objectives.c_str())) {
                 const auto words = Decoded(objective.encoded);
                 if (words.empty()) {
                     continue;
@@ -383,6 +407,12 @@ namespace {
                     inner.draw_list->AddLine(inner.At(BODY_LEFT + 28.f, y + 9.f), inner.At(BODY_LEFT + 28.f + struck, y + 9.f), MUTED, std::max(1.f, inner.k));
                 }
                 y += height + 6.f;
+            }
+            if (entry.Mission()) {
+                ImGui::SetCursorScreenPos(start);
+                ImGui::Dummy({1.f, (y - TOP) * place.k});
+                ImGui::EndChild();
+                return;
             }
             y += 4.f;
             inner.draw_list->AddLine(inner.At(BODY_LEFT + 4.f, y), inner.At(BODY_LEFT + width, y), IM_COL32(200, 190, 170, 90));
@@ -470,6 +500,22 @@ void QuestPage::Update(float)
     }
     read_at = now;
     std::vector<Entry> found;
+    if (const auto world = GW::GetWorldContext(); world && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable) {
+        Entry mission;
+        mission.id = MISSION;
+        for (const auto& objective : world->mission_objectives) {
+            if (objective.enc_str && (objective.type & OBJECTIVE_FLAG_BULLET)) {
+                mission.steps.push_back({objective.enc_str, (objective.type & OBJECTIVE_FLAG_COMPLETED) != 0});
+            }
+        }
+        if (!mission.steps.empty()) {
+            wchar_t name[16] = {};
+            if (const auto area = GW::Map::GetCurrentMapInfo(); area && area->name_id && GW::UI::UInt32ToEncStr(area->name_id, name, std::size(name))) {
+                mission.name = name;
+            }
+            found.push_back(std::move(mission));
+        }
+    }
     if (const auto log = GW::QuestMgr::GetQuestLog()) {
         for (const auto& quest : *log) {
             Entry entry;
@@ -521,7 +567,9 @@ void QuestPage::DrawContent(const HeroFrame::Place& place)
         return Decoded(a.name) < Decoded(b.name);
     });
     if (follow_active || std::ranges::find(list, chosen, &Entry::id) == list.end()) {
-        chosen = std::ranges::find(list, now_active, &Entry::id) != list.end() ? now_active : list.empty() ? QuestID{} : list.front().id;
+        // in a mission, that is what is at hand
+        const bool on_mission = !list.empty() && list.front().Mission();
+        chosen = on_mission ? MISSION : std::ranges::find(list, now_active, &Entry::id) != list.end() ? now_active : list.empty() ? QuestID{} : list.front().id;
     }
     wanted_details.store(chosen);
 
