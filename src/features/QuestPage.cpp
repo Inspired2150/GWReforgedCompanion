@@ -14,6 +14,7 @@
 #include "../core/Fonts.h"
 #include "../core/GameData.h"
 #include "../core/GameText.h"
+#include "../core/ItemSearch.h"
 #include "../core/Log.h"
 #include "../core/QuestGuard.h"
 #include "../core/Settings.h"
@@ -71,6 +72,7 @@ namespace {
     std::set<std::wstring> folded;
     std::atomic<bool> fresh = true;
     QuestID abandoning{};
+    char query[64] = ""; // what is typed in the search box
 
     std::string Decoded(const std::wstring& encoded, const bool raw = false)
     {
@@ -195,6 +197,52 @@ namespace {
         GW::GameThread::Enqueue([id] { GW::QuestMgr::SetActiveQuestId(id); });
     }
 
+    // Found by its name, group and destination, and by its objectives and story where the game has told them; the words
+    // are read as the bags' search reads them
+    bool Found(const ItemSearch::Query& wanted, const Entry& entry)
+    {
+        if (wanted.empty()) {
+            return true;
+        }
+        std::string words = TitleOf(entry) + '\n' + GroupName(entry) + '\n';
+        std::string tags = entry.Primary() ? "primary " : "";
+        if (entry.Completed()) {
+            tags += "done completed ";
+        }
+        if (entry.to != GW::Constants::MapID{} && GW::Map::GetMapInfo(entry.to)) {
+            words += GameData::MapName(entry.to)->string() + '\n';
+        }
+        for (const auto& objective : entry.Mission() ? entry.steps : GameText::Objectives(entry.objectives.empty() ? nullptr : entry.objectives.c_str())) {
+            words += Decoded(objective.encoded) + '\n';
+        }
+        for (const auto& line : GameText::Lines(Decoded(entry.description, true), NAMED)) {
+            words += line.plain + '\n';
+        }
+        ItemSearch::Text text;
+        text.words = ItemSearch::Lower(std::move(words));
+        text.tags = std::move(tags);
+        return ItemSearch::Matches(wanted, text);
+    }
+
+    // The same box as the inventory's: dark, with a stroke of ink under its left end
+    void SearchBar(const Place& place, const float y)
+    {
+        const float right = LIST_RIGHT - 12.f;
+        Fill(place, LIST_LEFT, y, right, y + 24.f, IM_COL32(10, 7, 5, 120));
+        Rim(place, LIST_LEFT, y, right, y + 24.f, IM_COL32(12, 9, 6, 235));
+        if (const auto stroke = Art("gw2/inventory/brush_blob.png")) {
+            place.draw_list->AddImage(stroke, place.At(LIST_LEFT - 7.f, y + 22.f), place.At(LIST_LEFT + 168.f, y + 31.f));
+        }
+        const auto from = place.At(LIST_LEFT + 2.f, y + 1.f);
+        ImGui::SetCursorScreenPos(from);
+        ImGui::SetNextItemWidth(place.At(right - 2.f, y).x - from.x);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {6.f * place.k, 4.f * place.k});
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
+        ImGui::InputTextWithHint("##search", "Search...", query, sizeof(query));
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+    }
+
     void DrawList(const Place& place, const std::vector<Entry>& list, const QuestID now_active)
     {
         // what is followed now, as the Story Journal says it at the top
@@ -206,7 +254,11 @@ namespace {
         Write(place, LIST_LEFT + 60.f, 134.f, 14.f, GREEN, current == list.end() ? std::string("No quest") : on_mission ? GroupName(*current) : Decoded(current->name));
         place.draw_list->PopClipRect();
 
-        constexpr float TOP = 170.f;
+        SearchBar(place, 164.f);
+        const auto wanted = ItemSearch::Parse(query);
+        const bool searching = !wanted.empty();
+
+        constexpr float TOP = 200.f;
         constexpr float BOTTOM = 782.f;
         const auto from = place.At(LIST_LEFT, TOP);
         const auto to = place.At(LIST_RIGHT, BOTTOM);
@@ -221,16 +273,23 @@ namespace {
             const std::wstring* group = nullptr;
             bool open = true;
             int number = 0;
+            bool any = false;
             for (const auto& entry : list) {
                 ImGui::PushID(number++);
+                if (!Found(wanted, entry)) {
+                    ImGui::PopID();
+                    continue;
+                }
+                any = true;
                 if (!group || *group != entry.group) {
                     group = &entry.group;
-                    open = !folded.contains(entry.group);
+                    // a search looks into folded groups too
+                    open = searching || !folded.contains(entry.group);
                     const bool clicked = Hit(inner, "##group", LIST_LEFT, y, right, y + 30.f);
                     Band(inner, LIST_LEFT, y, right, y + 30.f, GroupColour(entry));
                     Triangle(inner, LIST_LEFT + 10.f, y + 15.f, open);
                     Write(inner, LIST_LEFT + 22.f, y + 7.f, 15.f, ImGui::IsItemHovered() ? IM_COL32_WHITE : CREAM, GroupName(entry));
-                    if (clicked) {
+                    if (clicked && !searching) {
                         if (open) {
                             folded.insert(entry.group);
                         }
@@ -270,8 +329,8 @@ namespace {
                 }
                 ImGui::PopID();
             }
-            if (list.empty()) {
-                Write(inner, LIST_LEFT + 10.f, y + 8.f, 14.f, MUTED, "Your quest log is empty.");
+            if (!any) {
+                Write(inner, LIST_LEFT + 10.f, y + 8.f, 14.f, MUTED, list.empty() ? "Your quest log is empty." : "Nothing in your log matches.");
             }
             ImGui::SetCursorScreenPos(start);
             ImGui::Dummy({1.f, (y - TOP) * place.k});
