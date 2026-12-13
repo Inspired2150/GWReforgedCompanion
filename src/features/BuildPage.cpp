@@ -64,7 +64,7 @@ namespace {
         static std::map<std::string, IDirect3DTexture9**> cache;
         auto& entry = cache[name];
         if (!entry) {
-            entry = Textures::FromAsset("gw2/build/" + name);
+            entry = Textures::FromAsset("gw2/buildpage/" + name);
         }
         return entry ? *entry : nullptr;
     }
