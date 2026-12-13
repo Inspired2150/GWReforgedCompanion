@@ -9,4 +9,6 @@ namespace TooltipFade {
     void Shutdown();
     // Seconds a tooltip waits before it starts to show
     float& Delay();
+    // Seconds it takes to fade in, and out again; 0 for none
+    float& Fade();
 } // namespace TooltipFade

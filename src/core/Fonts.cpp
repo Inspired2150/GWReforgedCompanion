@@ -29,7 +29,18 @@ namespace {
     constexpr int family_count = static_cast<int>(std::size(families));
     int hud_font = 0;
     float hud_scale = 1.f;
-    int loaded_font = -1;
+    int tooltip_font = 0;
+    ImFont* tooltip_regular = nullptr;
+    ImFont* tooltip_italic = nullptr;
+
+    // each family is loaded once, when it is first chosen
+    struct Loaded {
+        bool done = false;
+        ImFont* regular = nullptr;
+        ImFont* italic = nullptr;
+        ImFont* bold = nullptr;
+    };
+    Loaded loaded[family_count];
 
     // A font that comes with Windows, or nothing
     ImFont* SystemFont(const wchar_t* file, const float size)
@@ -56,7 +67,7 @@ void Fonts::Build()
     icons.GlyphMinAdvanceX = Px(Size::text);
     io.Fonts->AddFontFromMemoryCompressedTTF(fontawesome5_compressed_data, static_cast<int>(fontawesome5_compressed_size), Px(Size::text) - 1.f, &icons, icon_ranges);
     io.FontDefault = main_font;
-    loaded_font = -1;
+    std::ranges::fill(loaded, Loaded{});
     ApplyHudFont();
 }
 
@@ -80,17 +91,42 @@ float& Fonts::HudScale()
     return hud_scale;
 }
 
+int& Fonts::TooltipFont()
+{
+    return tooltip_font;
+}
+
 void Fonts::ApplyHudFont()
 {
-    const auto choice = std::clamp(hud_font, 0, family_count - 1);
-    if (choice == loaded_font) {
-        return;
-    }
-    loaded_font = choice;
-    const auto& family = families[choice];
-    quest_font = family.regular ? SystemFont(family.regular, Px(Size::text)) : nullptr;
-    quest_italic_font = family.italic ? SystemFont(family.italic, Px(Size::text)) : nullptr;
-    quest_bold_font = family.bold ? SystemFont(family.bold, Px(Size::text)) : nullptr;
+    const auto load = [](const int index) -> const Loaded& {
+        auto& entry = loaded[index];
+        if (!entry.done) {
+            const auto& family = families[index];
+            entry.done = true;
+            entry.regular = family.regular ? SystemFont(family.regular, Px(Size::text)) : nullptr;
+            entry.italic = family.italic ? SystemFont(family.italic, Px(Size::text)) : nullptr;
+            entry.bold = family.bold ? SystemFont(family.bold, Px(Size::text)) : nullptr;
+        }
+        return entry;
+    };
+    const auto panels = std::clamp(hud_font, 0, family_count - 1);
+    const auto& hud = load(panels);
+    quest_font = hud.regular;
+    quest_italic_font = hud.italic;
+    quest_bold_font = hud.bold;
+    const auto& tips = load(tooltip_font > 0 ? std::min(tooltip_font, family_count) - 1 : panels);
+    tooltip_regular = tips.regular;
+    tooltip_italic = tips.italic;
+}
+
+ImFont* Fonts::Tooltip()
+{
+    return tooltip_regular ? tooltip_regular : main_font;
+}
+
+ImFont* Fonts::TooltipItalic()
+{
+    return tooltip_italic ? tooltip_italic : Tooltip();
 }
 
 float& Fonts::UiScale()

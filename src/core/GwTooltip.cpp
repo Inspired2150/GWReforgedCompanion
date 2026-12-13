@@ -28,7 +28,7 @@ namespace {
     ImVec2 Flow(ImDrawList* draw_list, const GwTooltip::Line& line, const ImVec2& origin, const float width)
     {
         const auto k = GwTooltip::Scale();
-        const auto font = line.italic ? Fonts::QuestItalic() : Fonts::Quest();
+        const auto font = line.italic ? Fonts::TooltipItalic() : Fonts::Tooltip();
         const auto size = BODY * k;
         const auto picture = 15.f * k;
         float x = 0.f, y = 0.f, widest = 0.f;
@@ -87,11 +87,11 @@ namespace {
     Laid Lay(const GwTooltip::Panel& panel)
     {
         const auto k = GwTooltip::Scale();
-        const auto font = Fonts::Quest();
+        const auto font = Fonts::Tooltip();
         const auto name_left = panel.icon ? (ICON + 8.f) * k : 0.f;
         auto width = std::min(WIDEST * k, name_left + Measure(font, NAME * k, panel.name).x);
         if (!panel.header.empty()) {
-            width = std::max(width, Measure(Fonts::QuestItalic(), BODY * k, panel.header).x);
+            width = std::max(width, Measure(Fonts::TooltipItalic(), BODY * k, panel.header).x);
         }
         for (const auto& line : panel.lines) {
             width = std::max(width, Flow(nullptr, line, {}, WIDEST * k).x);
@@ -108,11 +108,11 @@ namespace {
     void Paint(ImDrawList* draw_list, const GwTooltip::Panel& panel, const Laid& laid, const ImVec2& min)
     {
         const auto k = GwTooltip::Scale();
-        const auto font = Fonts::Quest();
+        const auto font = Fonts::Tooltip();
         GwTooltip::Box(draw_list, min, {min.x + laid.size.x, min.y + laid.size.y});
         ImVec2 at{min.x + PAD * k, min.y + PAD * k};
         if (!panel.header.empty()) {
-            GwTooltip::Text(draw_list, Fonts::QuestItalic(), BODY * k, at, IM_COL32(170, 170, 170, 255), panel.header);
+            GwTooltip::Text(draw_list, Fonts::TooltipItalic(), BODY * k, at, IM_COL32(170, 170, 170, 255), panel.header);
             at.y += (BODY + 4.f) * k;
         }
         const auto name_left = panel.icon ? (ICON + 8.f) * k : 0.f;
@@ -136,18 +136,30 @@ void GwTooltip::Place(const ImVec2& size)
 {
     const auto display = ImGui::GetIO().DisplaySize;
     const auto mouse = ImGui::GetMousePos();
-    const auto gap = 30.f * Scale();
+    // the distance is of the screen, not of the tooltip's size
+    const auto gap = Look().distance * display.y / 1440.f;
     const auto x = std::clamp(mouse.x, 0.f, std::max(0.f, display.x - size.x));
-    auto y = mouse.y - gap - size.y;
-    if (y < 0.f) {
-        y = std::min(mouse.y + gap, std::max(0.f, display.y - size.y));
+    const auto above = mouse.y - gap - size.y;
+    const auto below = mouse.y + gap;
+    auto y = above;
+    if (Look().below) {
+        y = below + size.y <= display.y || above < 0.f ? std::min(below, std::max(0.f, display.y - size.y)) : above;
+    }
+    else if (above < 0.f) {
+        y = std::min(below, std::max(0.f, display.y - size.y));
     }
     ImGui::SetNextWindowPos({x, y}, ImGuiCond_Always);
 }
 
+GwTooltip::Style& GwTooltip::Look()
+{
+    static Style style;
+    return style;
+}
+
 float GwTooltip::Scale()
 {
-    return ImGui::GetIO().DisplaySize.y / 1440.f;
+    return ImGui::GetIO().DisplaySize.y / 1440.f * std::clamp(Look().size, 0.7f, 2.2f);
 }
 
 void GwTooltip::Box(ImDrawList* draw_list, const ImVec2& min, const ImVec2& max)
@@ -162,6 +174,9 @@ void GwTooltip::Box(ImDrawList* draw_list, const ImVec2& min, const ImVec2& max)
     }
     else {
         draw_list->AddRectFilled(min, max, IM_COL32(26, 24, 21, 250));
+    }
+    if (const auto shade = std::clamp(Look().shade, 0.f, 1.f); shade > 0.f) {
+        draw_list->AddRectFilled(min, max, IM_COL32(9, 8, 7, static_cast<int>(shade * 255.f)));
     }
     const auto edge = std::max(1.f, std::floor(2.f * k));
     draw_list->AddRect({min.x + edge / 2.f, min.y + edge / 2.f}, {max.x - edge / 2.f, max.y - edge / 2.f}, IM_COL32(4, 4, 4, 235), 0.f, 0, edge);
@@ -282,7 +297,7 @@ void GwTooltip::Begin()
     ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
     // the size the other tooltips use, whatever the interface's own text size is set to
-    ImGui::PushFont(Fonts::Quest(), BODY * k / std::max(0.1f, ImGui::GetStyle().FontScaleMain));
+    ImGui::PushFont(Fonts::Tooltip(), BODY * k / std::max(0.1f, ImGui::GetStyle().FontScaleMain));
     ImGui::BeginTooltip();
     // the panel goes underneath, once it is known how much it has to hold
     const auto draw_list = ImGui::GetWindowDrawList();

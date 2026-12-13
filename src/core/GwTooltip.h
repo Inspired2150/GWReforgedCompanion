@@ -3,6 +3,15 @@
 // Tooltips painted like Guild Wars 2's: its window art, a thin black edge, Trebuchet with a shadow. Sizes are those of a
 // screen 1440 high and are scaled to the one in use. Render thread, inside an ImGui frame.
 namespace GwTooltip {
+    // What the user has chosen on the Tooltips page
+    struct Style {
+        float size = 1.f;       // text and panel together
+        float shade = 0.f;      // 0 the art as it is, 1 a solid dark back
+        bool below = false;     // under the cursor, where there is room, and not above it
+        float distance = 30.f;  // clear of the cursor, in the units of a screen 1440 high
+    };
+    Style& Look();
+
     float Scale();
     // Puts the next tooltip, of this size, above the cursor: its left edge over the cursor, a little clear of it. Below
     // only when there is no room above.

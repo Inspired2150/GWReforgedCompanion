@@ -3,12 +3,11 @@
 #include "TooltipFade.h"
 
 namespace {
-    constexpr float FADE_IN = 0.15f;
-    constexpr float FADE_OUT = 0.15f;
     // how briefly the mouse may be between two things for the next tooltip to follow on without waiting again
     constexpr float BETWEEN = 0.1f;
 
     float delay = 0.3f;
+    float fade = 0.15f;
     float held = 0.f;  // how long a tooltip has been asked for
     float gone = 1.f;  // how long there has been none
     float alpha = 0.f;
@@ -72,7 +71,7 @@ void TooltipFade::Apply(ImDrawData* data, const float delta_seconds)
         gone = 0.f;
         held += step;
         if (held >= delay || alpha > 0.f) {
-            alpha = std::min(1.f, alpha + step / FADE_IN);
+            alpha = fade > 0.f ? std::min(1.f, alpha + step / fade) : 1.f;
         }
         Free(ghosts);
         for (const auto list : tooltips) {
@@ -89,7 +88,7 @@ void TooltipFade::Apply(ImDrawData* data, const float delta_seconds)
         Free(ghosts);
         return;
     }
-    alpha = std::max(0.f, alpha - step / FADE_OUT);
+    alpha = fade > 0.f ? std::max(0.f, alpha - step / fade) : 0.f;
     for (const auto ghost : ghosts) {
         const auto copy = Copy(ghost);
         Dim(copy, alpha);
@@ -107,4 +106,9 @@ void TooltipFade::Shutdown()
 float& TooltipFade::Delay()
 {
     return delay;
+}
+
+float& TooltipFade::Fade()
+{
+    return fade;
 }

@@ -79,6 +79,63 @@ namespace {
         }
     }
 
+    // How every tooltip of GW Companion looks and behaves; the game's own are the game's
+    void DrawTooltipsPage()
+    {
+        using namespace GwUi;
+        BeginCard("Lettering", ICON_FA_FONT);
+        {
+            const char* names[17] = {"Same as the game panels"};
+            const auto count = std::min(Fonts::HudFontCount(), 16);
+            for (int i = 0; i < count; i++) {
+                names[i + 1] = Fonts::HudFontName(i);
+            }
+            Choice("Font", &settings.tooltip_font, names, count + 1, "The lettering of tooltips. The fonts come with Windows.");
+        }
+        SliderFloat("Size", &settings.tooltip_size, 0.7f, 2.f, "%.2f", "How big a tooltip is drawn, text and panel together.");
+        SliderFloat("Darker background", &settings.tooltip_shade, 0.f, 1.f, "%.2f", "0 is the painted panel as it is, a little see-through. Turn it up if the words are hard to read.");
+        EndCard();
+
+        BeginCard("Behaviour", ICON_FA_MOUSE_POINTER);
+        SliderFloat("Delay", &settings.tooltip_delay, 0.f, 2.f, "%.2f s", "How long the mouse rests on something before its tooltip appears.");
+        SliderFloat("Fading", &settings.tooltip_fade, 0.f, 0.6f, "%.2f s", "How long it takes to fade in and out. 0 shows and hides it at once.");
+        {
+            const char* places[] = {"Above the cursor", "Below the cursor"};
+            int place = settings.tooltip_below ? 1 : 0;
+            if (Choice("Where", &place, places, 2, "Which side of the cursor, where there is room for it.")) {
+                settings.tooltip_below = place == 1;
+            }
+        }
+        SliderFloat("Distance", &settings.tooltip_distance, 8.f, 80.f, "%.0f", "How far it stays clear of the cursor.");
+        EndCard();
+
+        BeginCard("Preview", ICON_FA_EYE);
+        Button("Rest the mouse here");
+        if (ImGui::IsItemHovered()) {
+            GwTooltip::Panel sample;
+            sample.name = "Fiery Long Sword of Fortitude";
+            sample.name_color = IM_COL32(255, 204, 85, 255);
+            sample.lines = {
+                {{{"Fire Damage: 15-22 (Requires 9 Swordsmanship)", IM_COL32(255, 255, 255, 255)}}, 6.f},
+                {{{"Health +30", IM_COL32(143, 187, 255, 255)}}},
+                {{{"A sample to judge the look by.", IM_COL32(170, 170, 170, 255)}}, 8.f, true},
+            };
+            GwTooltip::Show({sample});
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_UNDO "  Back to the defaults")) {
+            const CompanionWindow::Options fresh;
+            settings.tooltip_delay = fresh.tooltip_delay;
+            settings.tooltip_fade = fresh.tooltip_fade;
+            settings.tooltip_font = fresh.tooltip_font;
+            settings.tooltip_size = fresh.tooltip_size;
+            settings.tooltip_shade = fresh.tooltip_shade;
+            settings.tooltip_below = fresh.tooltip_below;
+            settings.tooltip_distance = fresh.tooltip_distance;
+        }
+        EndCard();
+    }
+
     void DrawAboutPage()
     {
         using namespace GwUi;
@@ -86,7 +143,6 @@ namespace {
         Stat("Version", GW_COMPANION_VERSION);
         Stat("Settings folder", "Documents\\GWReforgedCompanion");
         SliderFloat("Interface size", &settings.ui_scale, 0.8f, 1.8f, "%.2f", "How big text and panels are drawn, for the whole of GW Companion.");
-        SliderFloat("Tooltip delay", &settings.tooltip_delay, 0.f, 1.f, "%.2f s", "How long the mouse rests on something before its tooltip fades in.");
         {
             const char* names[16];
             const auto count = std::min(Fonts::HudFontCount(), 16);
@@ -128,6 +184,7 @@ void CompanionWindow::Init()
 {
     Settings::Register("GW Companion", &settings);
     GwUi::HelpTip = [](const char* help) { GwTooltip::Tip("%s", help); };
+    RegisterPage("Tooltips", ICON_FA_COMMENT_ALT, "The boxes that come up under the mouse: lettering, size and behaviour", DrawTooltipsPage, 900.f);
     RegisterPage("About", ICON_FA_INFO_CIRCLE, "What is loaded, and how to take it out again", DrawAboutPage, 1000.f);
 }
 
@@ -174,7 +231,10 @@ void CompanionWindow::Draw(IDirect3DDevice9*)
         Settings::Save();
     }
     Fonts::UiScale() = std::clamp(settings.ui_scale, 0.7f, 2.2f);
-    TooltipFade::Delay() = std::clamp(settings.tooltip_delay, 0.f, 1.f);
+    TooltipFade::Delay() = std::clamp(settings.tooltip_delay, 0.f, 2.f);
+    TooltipFade::Fade() = std::clamp(settings.tooltip_fade, 0.f, 0.6f);
+    Fonts::TooltipFont() = settings.tooltip_font;
+    GwTooltip::Look() = {settings.tooltip_size, settings.tooltip_shade, settings.tooltip_below, std::clamp(settings.tooltip_distance, 8.f, 80.f)};
     Fonts::HudScale() = std::clamp(settings.hud_scale, 0.7f, 2.2f);
     Fonts::HudFont() = settings.hud_font;
     if (settings.show_button) {

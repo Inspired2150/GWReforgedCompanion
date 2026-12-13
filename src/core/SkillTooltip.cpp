@@ -217,8 +217,8 @@ namespace {
     void Draw(const GW::Constants::SkillID skill_id, const GW::Skill& skill, const int rank, const std::string& attribute, const float remaining, const char* extra, const std::vector<Cost>& costs)
     {
         const auto k = GwTooltip::Scale();
-        const auto regular = Fonts::Quest();
-        const auto italic = Fonts::QuestItalic();
+        const auto regular = Fonts::Tooltip();
+        const auto italic = Fonts::TooltipItalic();
         const auto title_size = 17.f * k;
         const auto body_size = 16.f * k;
         const auto cost_size = 15.f * k;

@@ -26,7 +26,11 @@ namespace Fonts {
     const char* HudFontName(int index);
     int& HudFont();
     float& HudScale();
-    // Loads the chosen font if it is not yet; call before the frame starts.
+    // The lettering of the tooltips: 0 is that of the panels, otherwise one more than the number of a font above
+    int& TooltipFont();
+    ImFont* Tooltip();
+    ImFont* TooltipItalic();
+    // Loads the chosen fonts if they are not yet; call before the frame starts.
     void ApplyHudFont();
 
     // How big the whole interface is drawn, relative to the base text size. Saved with the Companion window settings.
