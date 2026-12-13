@@ -52,26 +52,6 @@ namespace {
         {"Imperial", "gw2/inventory/faction_imperial.png"},
     };
 
-    // the titles the whole account shares; the rest are the character's own
-    bool AccountWide(const TitleID id)
-    {
-        switch (id) {
-            case TitleID::Kurzick:
-            case TitleID::Luxon:
-            case TitleID::Champion:
-            case TitleID::Gladiator:
-            case TitleID::Hero:
-            case TitleID::Codex:
-            case TitleID::Zaishen:
-            case TitleID::Gamer:
-            case TitleID::Lucky:
-            case TitleID::Unlucky:
-            case TitleID::TreasureHunter:
-            case TitleID::Wisdom: return true;
-            default: return false;
-        }
-    }
-
     // ---- the character, as the game's thread last saw it ----
 
     struct Track {
@@ -84,6 +64,7 @@ namespace {
         uint32_t rank = 0;
         uint32_t ranks = 0;
         bool percentage = false; // counted in tenths of a percent
+        bool account = false;    // shared by the whole account, not this character's own
         [[nodiscard]] bool Maxed() const { return next == 0xFFFFFFFF || (ranks && rank >= ranks); }
         [[nodiscard]] float Fraction() const
         {
@@ -348,7 +329,7 @@ namespace {
     {
         std::vector<const Track*> rows;
         for (const auto& track : data.titles) {
-            if (AccountWide(track.id) == account) {
+            if (track.account == account) {
                 rows.push_back(&track);
             }
         }
@@ -642,6 +623,8 @@ namespace {
             track.next = title->points_needed_next_rank;
             track.ranks = title->max_title_rank;
             track.percentage = title->is_percentage_based();
+            // the game marks a character's own titles with the lowest bit
+            track.account = (data->title_flags & 1) == 0;
             if (title->current_title_tier_index < world.title_tiers.size()) {
                 const auto& tier = world.title_tiers[title->current_title_tier_index];
                 if (tier.tier_number && tier.tier_number <= title->max_title_rank && tier.tier_name_enc) {
