@@ -37,7 +37,6 @@ namespace {
     QuestTracker::DistanceProvider distance_provider;
     QuestTracker::HeadingProvider heading_provider;
 
-    constexpr uint32_t OBJECTIVE_FLAG_BULLET = 0x1;
     constexpr uint32_t OBJECTIVE_FLAG_COMPLETED = 0x2;
     constexpr const char* completed_names[] = {"Show", "Dim", "Hide"};
 
@@ -188,7 +187,7 @@ namespace {
         const auto world = GW::GetWorldContext();
         if (world && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable) {
             for (const auto& objective : world->mission_objectives) {
-                if (objective.enc_str && (objective.type & OBJECTIVE_FLAG_BULLET)) {
+                if (objective.enc_str && *objective.enc_str) {
                     now += (objective.type & OBJECTIVE_FLAG_COMPLETED) ? L'+' : L'-';
                     now += objective.enc_str;
                     now += L'\n';
@@ -204,7 +203,7 @@ namespace {
         mission_objectives.clear();
         if (!now.empty()) {
             for (const auto& objective : world->mission_objectives) {
-                if (objective.enc_str && (objective.type & OBJECTIVE_FLAG_BULLET)) {
+                if (objective.enc_str && *objective.enc_str) {
                     mission_objectives.push_back(std::make_unique<Objective>(objective.enc_str, (objective.type & OBJECTIVE_FLAG_COMPLETED) != 0));
                 }
             }
@@ -677,9 +676,7 @@ void QuestTracker::Update(float)
             if (!objective.enc_str) {
                 continue;
             }
-            if (objective.type & OBJECTIVE_FLAG_BULLET) {
-                objectives.push_back(std::make_unique<Objective>(objective.enc_str, (objective.type & OBJECTIVE_FLAG_COMPLETED) != 0));
-            }
+            objectives.push_back(std::make_unique<Objective>(objective.enc_str, (objective.type & OBJECTIVE_FLAG_COMPLETED) != 0));
         }
     }
     else {

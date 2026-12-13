@@ -19,6 +19,7 @@ namespace GameText {
     struct Objective {
         std::wstring encoded;
         bool done = false;
+        bool plain = false; // a mission's line without a bullet of its own
     };
     std::vector<Objective> Objectives(const wchar_t* text);
 }

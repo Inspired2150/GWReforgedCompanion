@@ -14,6 +14,7 @@
 #include "../core/Fonts.h"
 #include "../core/GameData.h"
 #include "../core/GameText.h"
+#include "../core/Log.h"
 #include "../core/QuestGuard.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
@@ -172,10 +173,13 @@ namespace {
     constexpr float BODY_LEFT = 474.f;
     constexpr float BODY_RIGHT = 1085.f;
 
+    std::string TitleOf(const Entry& entry) { return entry.Mission() ? std::string("Mission Objectives") : Decoded(entry.name); }
+
     std::string GroupName(const Entry& entry)
     {
         if (entry.Mission()) {
-            return "Current Mission";
+            const auto name = Decoded(entry.name);
+            return name.empty() ? std::string("Current Mission") : name;
         }
         return entry.group.empty() ? std::string("Quests") : Decoded(entry.group);
     }
@@ -199,7 +203,7 @@ namespace {
         Image(place, "gw2/journal/star_active.png", LIST_LEFT + 2.f, 108.f, 48.f);
         Write(place, LIST_LEFT + 60.f, 112.f, 16.f, WHITE, "Currently:");
         place.draw_list->PushClipRect(place.At(LIST_LEFT + 60.f, 130.f), place.At(LIST_RIGHT, 156.f), true);
-        Write(place, LIST_LEFT + 60.f, 134.f, 14.f, GREEN, current != list.end() ? Decoded(current->name) : std::string("No quest"));
+        Write(place, LIST_LEFT + 60.f, 134.f, 14.f, GREEN, current == list.end() ? std::string("No quest") : on_mission ? GroupName(*current) : Decoded(current->name));
         place.draw_list->PopClipRect();
 
         constexpr float TOP = 170.f;
@@ -251,7 +255,7 @@ namespace {
                         Image(inner, is_active ? "gw2/journal/star_active.png" : "gw2/journal/star.png", LIST_LEFT + 4.f, y + 4.f, 20.f);
                     }
                     inner.draw_list->PushClipRect(inner.At(LIST_LEFT + 28.f, y), inner.At(right - 4.f, y + 28.f), true);
-                    Write(inner, LIST_LEFT + 30.f, y + 7.f, 14.f, is_active ? GREEN : entry.Completed() ? CREAM : WHITE, Decoded(entry.name));
+                    Write(inner, LIST_LEFT + 30.f, y + 7.f, 14.f, is_active ? GREEN : entry.Completed() ? CREAM : WHITE, TitleOf(entry));
                     inner.draw_list->PopClipRect();
                     if (hovered && entry.Completed()) {
                         Tip("Done: go and claim the reward");
@@ -354,7 +358,7 @@ namespace {
         const auto where_width = where.empty() ? 0.f : WidthOf(place, 20.f, where);
         Write(place, BODY_RIGHT - 14.f - where_width, 150.f, 20.f, CREAM, where);
         place.draw_list->PushClipRect(place.At(BODY_LEFT, 140.f), place.At(BODY_RIGHT - 30.f - where_width, 184.f), true);
-        Write(place, BODY_LEFT + 14.f, 142.f, 30.f, WHITE, Decoded(entry.name));
+        Write(place, BODY_LEFT + 14.f, 142.f, 30.f, WHITE, TitleOf(entry));
         place.draw_list->PopClipRect();
 
         // what can be done with it (a mission is neither given up nor travelled to: you are there)
@@ -400,11 +404,15 @@ namespace {
                 if (words.empty()) {
                     continue;
                 }
-                Image(inner, objective.done ? "gw2/journal/star.png" : "gw2/journal/star_active.png", BODY_LEFT + 4.f, y - 1.f, 18.f, objective.done ? IM_COL32(150, 150, 150, 255) : IM_COL32_WHITE);
-                const auto height = Rich(inner, BODY_LEFT + 28.f, y, width - 24.f, 15.f, {{words, objective.done ? MUTED : WHITE}}, WHITE);
+                const float indent = objective.plain ? 6.f : 28.f;
+                const float room = width + 4.f - indent;
+                if (!objective.plain) {
+                    Image(inner, objective.done ? "gw2/journal/star.png" : "gw2/journal/star_active.png", BODY_LEFT + 4.f, y - 1.f, 18.f, objective.done ? IM_COL32(150, 150, 150, 255) : IM_COL32_WHITE);
+                }
+                const auto height = Rich(inner, BODY_LEFT + indent, y, room, 15.f, {{words, objective.done ? MUTED : WHITE}}, WHITE);
                 if (objective.done) {
-                    const auto struck = std::min(width - 24.f, WidthOf(inner, 15.f, words));
-                    inner.draw_list->AddLine(inner.At(BODY_LEFT + 28.f, y + 9.f), inner.At(BODY_LEFT + 28.f + struck, y + 9.f), MUTED, std::max(1.f, inner.k));
+                    const auto struck = std::min(room, WidthOf(inner, 15.f, words));
+                    inner.draw_list->AddLine(inner.At(BODY_LEFT + indent, y + 9.f), inner.At(BODY_LEFT + indent + struck, y + 9.f), MUTED, std::max(1.f, inner.k));
                 }
                 y += height + 6.f;
             }
@@ -503,10 +511,18 @@ void QuestPage::Update(float)
     if (const auto world = GW::GetWorldContext(); world && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable) {
         Entry mission;
         mission.id = MISSION;
+        // all of them, bulleted or not: some missions give their objective as a plain line, which the game's log shows too
+        std::wstring kinds;
         for (const auto& objective : world->mission_objectives) {
-            if (objective.enc_str && (objective.type & OBJECTIVE_FLAG_BULLET)) {
-                mission.steps.push_back({objective.enc_str, (objective.type & OBJECTIVE_FLAG_COMPLETED) != 0});
+            if (objective.enc_str && *objective.enc_str) {
+                mission.steps.push_back({objective.enc_str, (objective.type & OBJECTIVE_FLAG_COMPLETED) != 0, (objective.type & OBJECTIVE_FLAG_BULLET) == 0});
+                kinds += L' ' + std::to_wstring(objective.type);
             }
+        }
+        static std::wstring told;
+        if (told != kinds) {
+            told = kinds;
+            Log::Log("quest page: %zu mission objectives, of kinds%ls", mission.steps.size(), kinds.c_str());
         }
         if (!mission.steps.empty()) {
             wchar_t name[16] = {};
