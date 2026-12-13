@@ -460,6 +460,23 @@ namespace {
         }
     }
 
+    // The skill being dragged, under the cursor and over everything else; its name only while its picture is not there
+    void DragImage(const uint32_t skill_id, const float k)
+    {
+        const auto mouse = ImGui::GetMousePos();
+        const auto draw_list = ImGui::GetForegroundDrawList();
+        const float half = std::round(24.f * k);
+        const ImVec2 min{mouse.x - half, mouse.y - half};
+        const ImVec2 max{mouse.x + half, mouse.y + half};
+        if (const auto icon = GameData::SkillIcon(static_cast<GW::Constants::SkillID>(skill_id)); icon && *icon) {
+            draw_list->AddImage(*icon, min, max, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, 230));
+            draw_list->AddRect(min, max, IM_COL32(0, 0, 0, 255));
+        }
+        else {
+            draw_list->AddText(mouse, WHITE, NameOf(skill_id).c_str());
+        }
+    }
+
     void ProfessionMark(const Place& place, const uint32_t profession, const float x, const float y, const float size)
     {
         if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(profession)); icon && *icon) {
@@ -884,10 +901,10 @@ namespace {
             const bool clicked = Hit(place, "##slot", x, TOP, x + SIDE, TOP + SIDE);
             const bool hovered = ImGui::IsItemHovered();
             const bool cleared = ImGui::IsItemClicked(ImGuiMouseButton_Right);
-            if (id && page.editable && ImGui::BeginDragDropSource()) {
+            if (id && page.editable && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
                 const int from = static_cast<int>(i);
                 ImGui::SetDragDropPayload("GWC_SLOT", &from, sizeof(from));
-                ImGui::TextUnformatted(NameOf(id).c_str());
+                DragImage(id, place.k);
                 ImGui::EndDragDropSource();
             }
             if (page.editable && ImGui::BeginDragDropTarget()) {
@@ -1123,9 +1140,9 @@ namespace {
                     ImGui::PushID(static_cast<int>(skill.id));
                     const bool clicked = Hit(inner, "##skill", sx, sy, sx + CELL, sy + CELL);
                     const bool hovered = ImGui::IsItemHovered();
-                    if (!missing && page.editable && ImGui::BeginDragDropSource()) {
+                    if (!missing && page.editable && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
                         ImGui::SetDragDropPayload("GWC_SKILL", &skill.id, sizeof(skill.id));
-                        ImGui::TextUnformatted(NameOf(skill.id).c_str());
+                        DragImage(skill.id, inner.k);
                         ImGui::EndDragDropSource();
                     }
                     ImGui::PopID();
