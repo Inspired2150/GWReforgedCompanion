@@ -43,6 +43,9 @@ public:
     // Puts the Hero window away and brings up the game's own (H), for what only it holds
     void ShowGameHeroWindow();
 
+    // Game thread: runs `act`, and any key it has the game press goes to the game, not to the Hero window
+    static void WithGameKeys(const std::function<void()>& act);
+
 private:
     void DrawInventory(IDirect3DDevice9*);
     void DrawPage();

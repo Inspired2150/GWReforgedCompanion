@@ -27,6 +27,7 @@
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "BuildPage.h"
+#include "InventoryWindow.h"
 #include "HeroWidgets.h"
 #include "WorldMapConstants.h"
 
@@ -351,7 +352,9 @@ namespace {
             // Loading a template changes the secondary only when the build uses something of it, which a bare change of
             // profession does not: that has to be asked for by itself, first.
             if (Reading now; build.secondary && Read(agent_id, now) && now.build.secondary != build.secondary) {
-                const bool changed = GW::SkillbarMgr::ChangeSecondProfession(agent_id, static_cast<GW::Constants::Profession>(build.secondary));
+                // (the library does it by opening the game's skills window for a moment with the skills key, which is otherwise ours)
+                bool changed = false;
+                InventoryWindow::WithGameKeys([&] { changed = GW::SkillbarMgr::ChangeSecondProfession(agent_id, static_cast<GW::Constants::Profession>(build.secondary)); });
                 Log::Log("build page: agent %u secondary %u to %u: %s", agent_id, now.build.secondary, build.secondary, changed ? "asked" : "refused");
             }
             auto made = TemplateOf(build);

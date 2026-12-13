@@ -3716,6 +3716,13 @@ namespace {
 
 } // namespace
 
+void InventoryWindow::WithGameKeys(const std::function<void()>& act)
+{
+    pressing = true;
+    act();
+    pressing = false;
+}
+
 void InventoryWindow::ShowGameHeroWindow()
 {
     GW::GameThread::Enqueue([] {
