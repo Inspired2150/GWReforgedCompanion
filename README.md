@@ -106,6 +106,9 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
   Journal: quests in their groups, and the chosen one's objectives, story and rewards, with abandoning and travel. In a
   mission its objectives lead the list. It can be
   switched off to get the game's window back.
+- A **Training** page in the Hero window takes the place of the game's Hero window (H), after Guild Wars 2's Training
+  panel: level, skill points and experience over your factions, titles and unlocked skills, the chosen one in a large
+  ring. A title's tick box shows it under your name.
 - A right-click menu on any item: deposit or withdraw it and everything like it, open its wiki page, destroy it, or
   identify or salvage everything of a quality with a kit.
 

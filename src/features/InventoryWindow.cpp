@@ -38,6 +38,7 @@
 #include "../ui/GwUi.h"
 #include "BuildPage.h"
 #include "QuestPage.h"
+#include "TrainingPage.h"
 #include "HeroFrame.h"
 #include "InventoryWindow.h"
 #include "UnitFrames.h"
@@ -54,8 +55,8 @@ namespace {
     std::atomic<bool> window_open = false;
     std::atomic<uint32_t> inventory_agent = 0;
 
-    // the Hero window's page. Both are drawn in the place of the game's inventory window, which stays open under either.
-    enum class HeroPage { Equipment, Build, Quests };
+    // the Hero window's page. Each is drawn in the place of the game's inventory window, which stays open under them.
+    enum class HeroPage { Equipment, Build, Quests, Training };
     std::atomic<HeroPage> hero_page = HeroPage::Equipment;
     GW::HookEntry key_entry;
     bool pressing = false; // game thread: a key being pressed is one of ours, not the player's
@@ -68,8 +69,8 @@ namespace {
         pressing = false;
     }
 
-    // The skills key brings the Build page up in the game's window's stead and the quest log's key the Quest page; the same
-    // key puts the window away again. The inventory key, while another page shows, turns to Equipment.
+    // The skills key brings the Build page up in the game's window's stead, the quest log's key the Quest page and the Hero
+    // window's key the Training page; the same key puts the window away again. The inventory key, while another page shows, turns to Equipment.
     void OnGameKey(GW::HookStatus* status, const uint32_t key)
     {
         if (pressing || !InventoryWindow::Instance().visible) {
@@ -81,6 +82,9 @@ namespace {
         }
         else if (key == static_cast<uint32_t>(GW::UI::ControlAction_OpenQuestLog) && QuestPage::Instance().Enabled()) {
             page = HeroPage::Quests;
+        }
+        else if (key == static_cast<uint32_t>(GW::UI::ControlAction_OpenHero) && TrainingPage::Instance().Enabled()) {
+            page = HeroPage::Training;
         }
         const bool up = window_open.load();
         if (page != HeroPage::Equipment) {
@@ -3712,6 +3716,14 @@ namespace {
 
 } // namespace
 
+void InventoryWindow::ShowGameHeroWindow()
+{
+    GW::GameThread::Enqueue([] {
+        PressKey(GW::UI::ControlAction_ToggleInventoryWindow);
+        PressKey(GW::UI::ControlAction_OpenHero);
+    });
+}
+
 void InventoryWindow::Init()
 {
     WorldSnapshot::Init();
@@ -3937,6 +3949,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     const auto page = hero_page.load();
     const bool build_page = page == HeroPage::Build;
     const bool quest_page = page == HeroPage::Quests;
+    const bool training_page = page == HeroPage::Training;
     if (page != shown_page) {
         if (build_page) {
             BuildPage::Instance().Opened();
@@ -4061,7 +4074,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         ImVec2 close_min, close_max;
         HeroFrame::CloseBox(place, close_min, close_max);
         const bool close_hover = Over(close_min, close_max);
-        HeroFrame::Paint(place, quest_page ? "Quest Log" : build_page ? "Build" : "Equipment", quest_page ? "[J]" : build_page ? "[K]" : "[I]", close_hover);
+        HeroFrame::Paint(place, training_page ? "Training" : quest_page ? "Quest Log" : build_page ? "Build" : "Equipment", training_page ? "[H]" : quest_page ? "[J]" : build_page ? "[K]" : "[I]", close_hover);
         if (close_hover && clicked()) {
             press(GW::UI::ControlAction_ToggleInventoryWindow);
         }
@@ -4096,12 +4109,12 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 hovered = i;
             }
         }
-        const int here = quest_page ? HeroFrame::Quests : build_page ? HeroFrame::Build : HeroFrame::Equipment;
+        const int here = training_page ? HeroFrame::Training : quest_page ? HeroFrame::Quests : build_page ? HeroFrame::Build : HeroFrame::Equipment;
         HeroFrame::DrawRail(place, here, hovered);
         if (hovered >= 0 && !drag.active) {
             Tooltip([hovered] { ImGui::TextUnformatted(HeroFrame::RailName(hovered)); });
             if (hovered != here && clicked()) {
-                // Equipment and our Build page are this window's own; everything else is the game's
+                // Equipment and our pages are this window's own; everything else is the game's
                 if (hovered == HeroFrame::Equipment) {
                     hero_page.store(HeroPage::Equipment);
                 }
@@ -4110,6 +4123,9 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 }
                 else if (hovered == HeroFrame::Quests && QuestPage::Instance().Enabled()) {
                     hero_page.store(HeroPage::Quests);
+                }
+                else if (hovered == HeroFrame::Training && TrainingPage::Instance().Enabled()) {
+                    hero_page.store(HeroPage::Training);
                 }
                 else {
                     press(actions[hovered]);
@@ -4129,11 +4145,16 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         draw_list->PopClipRect();
     }
 
-    // quests are yours alone: no party tabs over them
-    if (quest_page) {
+    // quests, factions and titles are yours alone: no party tabs over them
+    if (quest_page || training_page) {
         picking = false;
         over_covered = {};
-        QuestPage::Instance().DrawContent(place);
+        if (quest_page) {
+            QuestPage::Instance().DrawContent(place);
+        }
+        else {
+            TrainingPage::Instance().DrawContent(place);
+        }
         return;
     }
 

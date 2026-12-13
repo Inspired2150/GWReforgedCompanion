@@ -40,6 +40,9 @@ public:
     void Shutdown() override;
     void Draw(IDirect3DDevice9*) override;
 
+    // Puts the Hero window away and brings up the game's own (H), for what only it holds
+    void ShowGameHeroWindow();
+
 private:
     void DrawInventory(IDirect3DDevice9*);
     void DrawPage();

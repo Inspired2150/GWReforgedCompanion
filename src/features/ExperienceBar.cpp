@@ -5,6 +5,7 @@
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/Managers/MapMgr.h>
 
+#include "../core/Experience.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
@@ -14,53 +15,7 @@
 namespace {
     ExperienceBar::Options options;
 
-    constexpr uint32_t MAX_LEVEL = 20;
-    constexpr uint32_t SKILL_POINT_CAP = 15000;
     constexpr const char* badge_names[] = {"Skill points earned in total", "Skill points available", "Skills unlocked"};
-
-    struct Progress {
-        float fraction = 0.f;
-        uint32_t into = 0;   // experience gained on the way to the next reward
-        uint32_t needed = 0; // experience that reward takes
-        bool at_max_level = false;
-        uint32_t next_level = 0;
-    };
-
-    uint32_t Threshold(const uint32_t level)
-    {
-        return std::min(SKILL_POINT_CAP, 1400u + 600u * level);
-    }
-
-    // Levelling costs 1400 + 600 * level experience, and from level 20 on the same steps keep paying out
-    // a skill point each, until the step is capped at 15,000 experience.
-    Progress CalculateProgress(const uint32_t experience)
-    {
-        Progress progress;
-        uint32_t start = 0;
-        uint32_t step_level = 1;
-        while (step_level < MAX_LEVEL) {
-            const auto threshold = Threshold(step_level);
-            if (experience < start + threshold) {
-                break;
-            }
-            start += threshold;
-            step_level++;
-        }
-        if (step_level < MAX_LEVEL) {
-            progress.next_level = step_level + 1;
-        }
-        else {
-            progress.at_max_level = true;
-            while (experience >= start + Threshold(step_level)) {
-                start += Threshold(step_level);
-                step_level++;
-            }
-        }
-        progress.needed = Threshold(step_level);
-        progress.into = experience - start;
-        progress.fraction = std::clamp(static_cast<float>(progress.into) / static_cast<float>(progress.needed), 0.f, 1.f);
-        return progress;
-    }
 
     uint32_t CountUnlockedSkills(const GW::WorldContext* world)
     {
@@ -201,7 +156,7 @@ void ExperienceBar::Draw(IDirect3DDevice9*)
     const auto draw_list = ImGui::GetBackgroundDrawList();
     const auto font = ImGui::GetFont();
     const auto text_size = 19.f * scale; // the skill point figure
-    const auto progress = CalculateProgress(world->experience);
+    const auto progress = Experience::Of(world->experience);
 
     // what goes in the tabs
     const auto badge_value = options.badge_value == 1 ? world->current_skill_points : options.badge_value == 2 ? CountUnlockedSkills(world) : world->total_earned_skill_points;
