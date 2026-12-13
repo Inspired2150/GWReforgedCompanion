@@ -46,6 +46,9 @@ public:
     // Kits and what they take, for places that draw items themselves: double-click a kit, then click the item
     static bool IsIdentificationKit(const GW::Item* item);
     static bool IsSalvageKit(const GW::Item* item);
+    // The kit with this number while it is in the bags with a use left, else null. Use nothing else to find a kit: the
+    // game keeps the record of a used-up one, and using that crashes it.
+    static GW::Item* KitInBags(uint32_t kit_id);
     static bool CanBeIdentified(const GW::Item* item);
     static bool CanBeSalvaged(const GW::Item* item);
 

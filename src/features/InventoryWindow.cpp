@@ -588,7 +588,7 @@ namespace {
         const auto max = view.At(dx + size, dy + size);
         // while a kit waits for an item, the items it can be used on are lit
         if (const auto kit_id = kit_pending.load(); kit_id && item && spot.kind == Spot::BagSlot && item->item_id != kit_id) {
-            if (const auto kit = GW::Items::GetItemById(kit_id)) {
+            if (const auto kit = ItemTools::KitInBags(kit_id)) {
                 highlight = highlight || (ItemTools::IsIdentificationKit(kit) ? ItemTools::CanBeIdentified(item) : ItemTools::CanBeSalvaged(item));
             }
         }
@@ -1797,9 +1797,13 @@ namespace {
     void UseKitOn(const uint32_t kit_id, const uint32_t item_id)
     {
         GW::GameThread::Enqueue([kit_id, item_id] {
-            const auto kit = GW::Items::GetItemById(kit_id);
+            const auto kit = ItemTools::KitInBags(kit_id);
             const auto item = GW::Items::GetItemById(item_id);
-            if (!kit || !item) {
+            if (!kit) {
+                Toast("That kit is used up.");
+                return;
+            }
+            if (!item) {
                 return;
             }
             if (ItemTools::IsIdentificationKit(kit)) {
@@ -1879,7 +1883,7 @@ namespace {
         if (!kit_id) {
             return;
         }
-        const auto kit = GW::Items::GetItemById(kit_id);
+        const auto kit = ItemTools::KitInBags(kit_id);
         if (!kit) {
             kit_pending.store(0);
             return;

@@ -910,6 +910,34 @@ namespace {
     bool IsLesserKit(const GW::Item* item) { return KitKind(item) == 3; }
     bool IsSalvageKit(const GW::Item* item) { return KitKind(item) == 3 || KitKind(item) == 2; }
 
+    uint32_t KitUses(const GW::Item* item)
+    {
+        for (uint32_t i = 0; item->mod_struct && i < item->mod_struct_size; i++) {
+            if (item->mod_struct[i].identifier() == 0x2458) {
+                return item->mod_struct[i].arg2() * item->quantity;
+            }
+        }
+        return item->quantity;
+    }
+
+    // The kit with this number, if it is still in the bags with a use left. The game keeps the record of one that is
+    // used up, and asking it to use that again brings the game down.
+    GW::Item* KitInBags(const uint32_t kit_id)
+    {
+        for (auto bag_id = GW::Constants::Bag::Backpack; kit_id && bag_id <= GW::Constants::Bag::Equipment_Pack; bag_id++) {
+            const auto bag = GW::Items::GetBag(bag_id);
+            if (!bag || !bag->items.valid()) {
+                continue;
+            }
+            for (const auto item : bag->items) {
+                if (item && item->item_id == kit_id) {
+                    return KitUses(item) ? item : nullptr;
+                }
+            }
+        }
+        return nullptr;
+    }
+
     bool IsRareMaterial(const GW::Item* item)
     {
         for (uint32_t i = 0; item->mod_struct && i < item->mod_struct_size; i++) {
@@ -999,6 +1027,7 @@ namespace {
         Stage stage = Stage::Idle;
         int quality = 0;
         uint32_t kit_id = 0;
+        uint32_t kit_left = 0; // uses the kit had when the batch began, less those made since
         std::vector<std::unique_ptr<Candidate>> items;
         size_t next = 0;
         size_t finished = 0;
@@ -1073,13 +1102,14 @@ namespace {
         if (batch.stage != Stage::Idle) {
             return;
         }
-        const auto kit = GW::Items::GetItemById(kit_id);
+        const auto kit = KitInBags(kit_id);
         if (!kit) {
             return;
         }
         batch = {};
         batch.job = job;
         batch.kit_id = kit_id;
+        batch.kit_left = KitUses(kit);
         batch.quality = quality;
         for (auto bag_id = GW::Constants::Bag::Backpack; bag_id <= GW::Constants::Bag::Equipment_Pack; bag_id++) {
             const auto bag = GW::Items::GetBag(bag_id);
@@ -1242,7 +1272,8 @@ namespace {
             batch.last_action = clock();
             return;
         }
-        const auto kit = GW::Items::GetItemById(batch.kit_id);
+        // counted as well as looked for: the game may not have taken a spent kit out of the bags yet
+        const auto kit = batch.kit_left ? KitInBags(batch.kit_id) : nullptr;
         if (!kit || !(batch.job == Job::Identify ? IsIdentificationKit(kit) : IsSalvageKit(kit))) {
             StopBatch("Stopped: the kit is used up");
             return;
@@ -1272,6 +1303,7 @@ namespace {
             batch.probed = false;
             batch.baseline = VisibleFrames();
         }
+        batch.kit_left--;
         batch.current_id = item->item_id;
         batch.current_bag = candidate.bag;
         batch.current_slot = candidate.slot;
@@ -1700,6 +1732,7 @@ namespace {
 bool ItemTools::IsIdentificationKit(const GW::Item* item) { return item && ::IsIdentificationKit(item); }
 bool ItemTools::IsSalvageKit(const GW::Item* item) { return item && ::IsSalvageKit(item); }
 bool ItemTools::CanBeIdentified(const GW::Item* item) { return item && ::CanBeIdentified(item); }
+GW::Item* ItemTools::KitInBags(const uint32_t kit_id) { return ::KitInBags(kit_id); }
 
 void ItemTools::IdentifyAll(const uint32_t kit_id)
 {
