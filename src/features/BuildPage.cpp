@@ -70,6 +70,8 @@ namespace {
 
     // ---- what the game holds ----
 
+    constexpr uint32_t ANY_PROFESSION = 0x7FE; // bits 1 to 10, the ten professions
+
     struct Reading {
         Build build;
         std::array<uint8_t, BuildRules::ATTRIBUTES> levels{}; // with runes and the like
@@ -92,6 +94,10 @@ namespace {
                 build.secondary = static_cast<uint32_t>(state.secondary);
                 reading.unlocked = state.unlocked_professions;
             }
+        }
+        // a hero may take any secondary from the start: what the game lists as unlocked for one is not what it may take
+        if (agent_id != GW::Agents::GetControlledCharacterId()) {
+            reading.unlocked = ANY_PROFESSION;
         }
         if (!build.primary) {
             const auto agent = GW::Agents::GetAgentByID(agent_id);
