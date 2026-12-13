@@ -24,6 +24,7 @@
 #include "../core/SkillTooltip.h"
 #include "../core/Text.h"
 #include "../core/Textures.h"
+#include "../core/Worker.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "BuildPage.h"
@@ -32,6 +33,7 @@
 #include "WorldMapConstants.h"
 
 #include <fstream>
+#include <shellapi.h>
 
 namespace {
     using BuildRules::Build;
@@ -227,6 +229,7 @@ namespace {
         std::string name;
         Build build;
         std::filesystem::file_time_type written;
+        std::filesystem::path path;
     };
 
     std::mutex shared_mutex; // what the game's thread hands over to the page
@@ -263,7 +266,7 @@ namespace {
                     continue;
                 }
                 std::error_code unknown;
-                found.push_back({Text::Utf8(at->path().stem().wstring().c_str()), BuildOf(held), at->last_write_time(unknown)});
+                found.push_back({Text::Utf8(at->path().stem().wstring().c_str()), BuildOf(held), at->last_write_time(unknown), at->path()});
             }
         }
         std::ranges::sort(found, {}, [](const Saved& entry) { return ItemSearch::Lower(entry.name); });
@@ -307,7 +310,34 @@ namespace {
         ReadSaved();
     }
 
+    // A saved build's file goes to the Recycle Bin, not away for good; where there is none for it, Windows asks first
+    void DeleteSaved(const std::filesystem::path& path, const std::string& name)
+    {
+        Worker::Enqueue([path, name] {
+            auto from = path.wstring();
+            from.push_back(L'\0'); // the list of files ends with a second null
+            const auto com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            SHFILEOPSTRUCTW operation{};
+            operation.wFunc = FO_DELETE;
+            operation.pFrom = from.c_str();
+            operation.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_WANTNUKEWARNING;
+            const bool gone = SHFileOperationW(&operation) == 0 && !operation.fAnyOperationsAborted;
+            if (SUCCEEDED(com)) {
+                CoUninitialize();
+            }
+            Log::Log("build page: a saved build put in the Recycle Bin: %s", gone ? "done" : "failed");
+            {
+                std::scoped_lock lock(shared_mutex);
+                said = gone ? "Deleted " + name + ": it is in the Recycle Bin." : "The build could not be deleted.";
+            }
+            GW::GameThread::Enqueue([] { ReadSaved(); });
+        });
+    }
+
     // ---- what the page holds ----
+
+    std::filesystem::path doomed; // the saved build a right-click is about
+    std::string doomed_name;
 
     int chosen_slot = -1;
     char skill_query[64] = "";
@@ -609,6 +639,53 @@ namespace {
         ImGui::EndPopup();
     }
 
+    // What a right-click on a saved build brings up, and the question before it is done
+    void DeleteMenu(const Place& place, const bool open_menu)
+    {
+        if (open_menu) {
+            ImGui::OpenPopup("##saved_menu");
+        }
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {12.f * place.k, 8.f * place.k});
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.f);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(16, 14, 13, 252));
+        bool ask = false;
+        if (ImGui::BeginPopup("##saved_menu")) {
+            ImGui::PushFont(Fonts::Quest(), 0.f);
+            ask = ImGui::Selectable("Delete", false, ImGuiSelectableFlags_None, {110.f * place.k, 0.f});
+            ImGui::PopFont();
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(2);
+
+        if (ask) {
+            ImGui::OpenPopup("##delete_build");
+        }
+        ImGui::SetNextWindowPos(place.At((BODY_LEFT + BODY_RIGHT) / 2.f, 430.f), ImGuiCond_Appearing, {0.5f, 0.5f});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {18.f * place.k, 14.f * place.k});
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {10.f * place.k, 8.f * place.k});
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.f);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(16, 14, 13, 252));
+        ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, IM_COL32(0, 0, 0, 90));
+        if (ImGui::BeginPopupModal("##delete_build", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
+            ImGui::PushFont(Fonts::Quest(), 0.f);
+            ImGui::TextUnformatted(("Delete \"" + doomed_name + "\"?").c_str());
+            ImGui::TextDisabled("Its template file goes to the Recycle Bin.");
+            if (ImGui::Button("Delete", {110.f * place.k, 0.f})) {
+                DeleteSaved(doomed, doomed_name);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Keep it", {110.f * place.k, 0.f})) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::PopFont();
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar(3);
+    }
+
     void DrawSavedBuilds(Page& page, const std::vector<Saved>& list)
     {
         const auto& place = page.place;
@@ -640,6 +717,7 @@ namespace {
         constexpr float STEP = 41.f;
         const auto from = place.At(LIST_LEFT, TOP);
         const auto to = place.At(LIST_RIGHT, BOTTOM);
+        bool open_menu = false;
         ImGui::SetCursorScreenPos(from);
         if (ImGui::BeginChild("##builds", {to.x - from.x, to.y - from.y}, ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground)) {
             const auto start = ImGui::GetCursorScreenPos();
@@ -655,6 +733,11 @@ namespace {
                 ImGui::PushID(number++);
                 const bool clicked = Hit(inner, "##saved", LIST_LEFT, y, right, y + STEP - 3.f);
                 const bool hovered = ImGui::IsItemHovered();
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                    doomed = entry->path;
+                    doomed_name = entry->name;
+                    open_menu = true;
+                }
                 ImGui::PopID();
                 Fill(inner, LIST_LEFT, y, right, y + STEP - 3.f, same ? IM_COL32(108, 88, 46, 190) : hovered ? IM_COL32(58, 46, 30, 215) : IM_COL32(16, 11, 8, 200));
                 inner.draw_list->AddLine(inner.At(LIST_LEFT, y), inner.At(right, y), IM_COL32(0, 0, 0, 160));
@@ -680,6 +763,7 @@ namespace {
                         }
                     }
                     ImGui::Dummy({(side + 1.f) * static_cast<float>(BuildRules::SLOTS), side});
+                    ImGui::TextDisabled("Right-click to delete.");
                     GwTooltip::End();
                 }
                 if (clicked) {
@@ -695,6 +779,7 @@ namespace {
             ImGui::Dummy({1.f, (STEP * static_cast<float>(shown.size())) * place.k});
         }
         ImGui::EndChild();
+        DeleteMenu(place, open_menu);
 
         if (Button(place, "##paste", LIST_LEFT, 736.f, 126.f, 28.f, "Paste code", false, page.editable)) {
             std::string code = ImGui::GetClipboardText() ? ImGui::GetClipboardText() : "";
