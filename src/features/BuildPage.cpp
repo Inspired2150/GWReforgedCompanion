@@ -5,7 +5,6 @@
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Attribute.h>
-#include <GWCA/GameEntities/Hero.h>
 #include <GWCA/GameEntities/Skill.h>
 #include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/GameThreadMgr.h>
@@ -13,7 +12,6 @@
 #include <GWCA/Managers/MemoryMgr.h>
 #include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/SkillbarMgr.h>
-#include <GWCA/Managers/UIMgr.h>
 
 #include "../core/BuildRules.h"
 #include "../core/Fonts.h"
@@ -21,35 +19,31 @@
 #include "../core/GwTooltip.h"
 #include "../core/ItemSearch.h"
 #include "../core/Log.h"
-#include "../core/PartyMembers.h"
 #include "../core/Settings.h"
 #include "../core/SkillTooltip.h"
 #include "../core/Text.h"
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
-#include "BuildWindow.h"
-#include "HeroFrame.h"
+#include "BuildPage.h"
 #include "WorldMapConstants.h"
 
 #include <fstream>
 
 namespace {
     using BuildRules::Build;
+    using HeroFrame::Place;
 
-    BuildWindow::Options options;
-    std::atomic<bool> open = false;
-    std::atomic<bool> fresh = false; // the page was opened anew: the drawing thread forgets what it held
+    BuildPage::Options options;
+    std::atomic<bool> fresh = true; // the page has just come up: what was held for the last look is forgotten
 
     constexpr ImU32 WHITE = IM_COL32(240, 238, 232, 255);
     constexpr ImU32 CREAM = IM_COL32(236, 226, 204, 255);
     constexpr ImU32 MUTED = IM_COL32(158, 152, 140, 255);
-    constexpr ImU32 GOLD = IM_COL32(238, 214, 130, 255);
+    constexpr ImU32 GOLD = IM_COL32(230, 208, 140, 255);
     constexpr ImU32 GREEN = IM_COL32(120, 225, 90, 255);
-    constexpr ImU32 WELL = IM_COL32(5, 8, 9, 170);
 
     constexpr const char* PROFESSIONS[11] = {"None", "Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish"};
-    constexpr const char* SHORT_PROFESSIONS[11] = {"-", "W", "R", "Mo", "N", "Me", "E", "A", "Rt", "P", "D"};
 
     const char* ProfessionName(const uint32_t profession) { return profession < 11 ? PROFESSIONS[profession] : "?"; }
 
@@ -61,6 +55,18 @@ namespace {
             "Expertise", "Wilderness Survival", "Marksmanship", "", "", "", "Dagger Mastery", "Deadly Arts", "Shadow Arts", "Communing", "Restoration Magic", "Channeling Magic", "Critical Strikes",
             "Spawning Power", "Spear Mastery", "Command", "Motivation", "Leadership", "Scythe Mastery", "Wind Prayers", "Earth Prayers", "Mysticism"};
         return attribute < BuildRules::ATTRIBUTES ? names[attribute] : "";
+    }
+
+    // ---- the art: Guild Wars 2's Build page's, and a specialization's banner and emblem for each attribute ----
+
+    IDirect3DTexture9* Art(const std::string& name)
+    {
+        static std::map<std::string, IDirect3DTexture9**> cache;
+        auto& entry = cache[name];
+        if (!entry) {
+            entry = Textures::FromAsset("gw2/build/" + name);
+        }
+        return entry ? *entry : nullptr;
     }
 
     // ---- what the game holds ----
@@ -118,15 +124,8 @@ namespace {
         }
         // past the attributes the game keeps the points in hand and the points there are
         const auto& points = attributes[53];
-        const auto spent = BuildRules::Spent(build);
         const bool sane = points.increment_points && points.increment_points <= 200 && points.decrement_points <= points.increment_points;
-        reading.budget = sane ? static_cast<int>(points.increment_points) : std::max(200, spent);
-        static std::map<uint32_t, std::string> told;
-        const auto line = std::format("build: agent {} {}/{}: {} points spent, the game says {} of {} in hand", agent_id, build.primary, build.secondary, spent, points.decrement_points, points.increment_points);
-        if (told.size() < 64 && told[agent_id] != line) {
-            told[agent_id] = line;
-            Log::Log("%s", line.c_str());
-        }
+        reading.budget = sane ? static_cast<int>(points.increment_points) : std::max(200, BuildRules::Spent(build));
         return true;
     }
 
@@ -205,14 +204,26 @@ namespace {
 
     const std::string& NameOf(const uint32_t id) { return GameData::SkillName(static_cast<GW::Constants::SkillID>(id))->string(); }
 
+    // Where an elite can be captured, if the Companion's list of bosses has it
+    std::string CapturedFrom(const uint32_t skill_id)
+    {
+        for (const auto& boss : WorldMapConstants::elite_boss_locations) {
+            if (static_cast<uint32_t>(boss.skill_id) == skill_id) {
+                return std::format("{} ({})", boss.boss_name, GameData::MapName(boss.map_id)->string());
+            }
+        }
+        return {};
+    }
+
     // ---- saved builds: the game's own template files ----
 
     struct Saved {
         std::string name;
         Build build;
+        std::filesystem::file_time_type written;
     };
 
-    std::mutex shared_mutex; // what the game's thread hands over to the window
+    std::mutex shared_mutex; // what the game's thread hands over to the page
     std::vector<Saved> saved;
     std::optional<Build> pasted;
     std::string copied;
@@ -245,11 +256,11 @@ namespace {
                 if (code.empty() || code.size() > 128 || !GW::SkillbarMgr::DecodeSkillTemplate(held, code.c_str())) {
                     continue;
                 }
-                found.push_back({Text::Utf8(at->path().stem().wstring().c_str()), BuildOf(held)});
+                std::error_code unknown;
+                found.push_back({Text::Utf8(at->path().stem().wstring().c_str()), BuildOf(held), at->last_write_time(unknown)});
             }
         }
         std::ranges::sort(found, {}, [](const Saved& entry) { return ItemSearch::Lower(entry.name); });
-        Log::Log("build window: %zu saved builds read", found.size());
         std::scoped_lock lock(shared_mutex);
         saved = std::move(found);
     }
@@ -290,17 +301,18 @@ namespace {
         ReadSaved();
     }
 
-    // ---- what the window holds ----
+    // ---- what the page holds ----
 
-    uint32_t member_agent = 0; // whose build is shown; 0 for your own
     int chosen_slot = -1;
     char skill_query[64] = "";
     char build_query[64] = "";
     bool all_professions = false;
+    bool newest_first = false;
     enum class Filter { All, Attribute, Elite, Missing };
     Filter filter = Filter::All;
     uint32_t filter_attribute = 0;
     std::map<uint32_t, Build> first_seen; // each one's build as the page found it, for Revert
+    uint32_t shown_agent = 0;
 
     struct Wanted {
         uint32_t agent = 0;
@@ -308,6 +320,15 @@ namespace {
         ULONGLONG since = 0;
     };
     std::optional<Wanted> wanted; // asked of the game and not yet seen there
+
+    // what a loaded build held that this one cannot use, to be told
+    struct Lack {
+        uint32_t skill = 0;
+        std::string why;
+    };
+    std::vector<Lack> lacking;
+    std::string lacking_note;
+    bool tell_lacking = false;
 
     std::string message;
     ULONGLONG message_until = 0;
@@ -324,18 +345,11 @@ namespace {
         GW::GameThread::Enqueue([agent_id, build] {
             auto made = TemplateOf(build);
             const bool taken = GW::SkillbarMgr::LoadSkillTemplate(agent_id, made);
-            Log::Log("build window: agent %u given a build: %s", agent_id, taken ? "asked" : "refused");
+            Log::Log("build page: agent %u given a build: %s", agent_id, taken ? "asked" : "refused");
         });
     }
 
-    void Close()
-    {
-        open.store(false);
-    }
-
     // ---- drawing ----
-
-    using HeroFrame::Place;
 
     void Write(const Place& place, const float x, const float y, const float size, const ImU32 colour, const std::string& words)
     {
@@ -358,6 +372,36 @@ namespace {
         place.draw_list->AddRect(place.At(x0, y0), place.At(x1, y1), colour, 0.f, 0, std::max(1.f, std::round(thick * place.k)));
     }
 
+    // A dark plate as Guild Wars 2 lays under a part of a page: nearly black, a black edge and a faint light line along its top
+    void Plate(const Place& place, const float x0, const float y0, const float x1, const float y1, const int alpha = 150)
+    {
+        Fill(place, x0, y0, x1, y1, IM_COL32(7, 8, 9, alpha));
+        Rim(place, x0, y0, x1, y1, IM_COL32(0, 0, 0, 200));
+        place.draw_list->AddLine(place.At(x0 + 1.f, y0 + 1.f), place.At(x1 - 1.f, y0 + 1.f), IM_COL32(210, 200, 180, 34));
+    }
+
+    void Image(const Place& place, const std::string& name, const float x0, const float y0, const float x1, const float y1, const ImU32 tint = IM_COL32_WHITE, const ImVec2 uv0 = {0.f, 0.f}, const ImVec2 uv1 = {1.f, 1.f})
+    {
+        if (const auto picture = Art(name)) {
+            place.draw_list->AddImage(picture, place.At(x0, y0), place.At(x1, y1), uv0, uv1, tint);
+        }
+    }
+
+    // An attribute's banner across a box, cropped to its shape, darkened from `dark_from` rightwards so that words read on it
+    void Banner(const Place& place, const uint32_t attribute, const float x0, const float y0, const float x1, const float y1, const float dark_from, const int brightness = 255)
+    {
+        const float wide = (x1 - x0) / std::max(1.f, y1 - y0);
+        constexpr float PICTURE = 448.f / 120.f;
+        const auto uv0 = wide > PICTURE ? ImVec2{0.f, 0.5f - PICTURE / wide / 2.f} : ImVec2{0.f, 0.f};
+        const auto uv1 = wide > PICTURE ? ImVec2{1.f, 0.5f + PICTURE / wide / 2.f} : ImVec2{wide / PICTURE, 1.f};
+        Image(place, std::format("banner_{:02}.png", attribute), x0, y0, x1, y1, IM_COL32(brightness, brightness, brightness, 255), uv0, uv1);
+        constexpr ImU32 clear = IM_COL32(0, 0, 0, 0);
+        constexpr ImU32 dark = IM_COL32(0, 0, 0, 170);
+        const float mid = std::min(x1, dark_from + (x1 - dark_from) * 0.35f);
+        place.draw_list->AddRectFilledMultiColor(place.At(dark_from, y0), place.At(mid, y1), clear, dark, dark, clear);
+        place.draw_list->AddRectFilled(place.At(mid, y0), place.At(x1, y1), dark);
+    }
+
     // A place for the mouse: ImGui's own button, unseen
     bool Hit(const Place& place, const char* id, const float x0, const float y0, const float x1, const float y1)
     {
@@ -367,14 +411,45 @@ namespace {
         return ImGui::InvisibleButton(id, {std::max(1.f, max.x - min.x), std::max(1.f, max.y - min.y)});
     }
 
-    bool Button(const Place& place, const char* id, const float x, const float y, const float width, const float height, const char* label, const bool lit = false, const bool enabled = true)
+    void Tip(const std::string& words)
+    {
+        GwTooltip::Begin();
+        ImGui::TextUnformatted(words.c_str());
+        GwTooltip::End();
+    }
+
+    bool Button(const Place& place, const char* id, const float x, const float y, const float width, const float height, const std::string& label, const bool lit = false, const bool enabled = true)
     {
         const bool clicked = Hit(place, id, x, y, x + width, y + height) && enabled;
         const bool hovered = enabled && ImGui::IsItemHovered();
-        Fill(place, x, y, x + width, y + height, lit ? IM_COL32(62, 52, 34, 255) : hovered ? IM_COL32(44, 37, 26, 250) : IM_COL32(10, 9, 8, 232));
-        Rim(place, x, y, x + width, y + height, lit || hovered ? IM_COL32(150, 128, 82, 255) : IM_COL32(96, 86, 66, 255));
+        Fill(place, x, y, x + width, y + height, lit ? IM_COL32(66, 56, 36, 255) : hovered ? IM_COL32(44, 38, 28, 250) : IM_COL32(9, 8, 8, 238));
+        Rim(place, x, y, x + width, y + height, lit || hovered ? IM_COL32(168, 148, 100, 255) : IM_COL32(70, 62, 46, 255));
         const auto wide = WidthOf(place, 14.f, label);
         Write(place, x + (width - wide) / 2.f, y + (height - 14.f) / 2.f - 1.f, 14.f, !enabled ? IM_COL32(110, 106, 98, 255) : lit ? GOLD : WHITE, label);
+        return clicked;
+    }
+
+    // A drop-down as Guild Wars 2's: black, with a small white triangle
+    bool Drop(const Place& place, const char* id, const float x, const float y, const float width, const std::string& label, const bool enabled = true)
+    {
+        const bool clicked = Hit(place, id, x, y, x + width, y + 24.f) && enabled;
+        const bool hovered = enabled && ImGui::IsItemHovered();
+        Fill(place, x, y, x + width, y + 24.f, IM_COL32(8, 6, 5, 245));
+        Rim(place, x, y, x + width, y + 24.f, hovered ? IM_COL32(170, 152, 118, 255) : IM_COL32(48, 40, 28, 255));
+        Write(place, x + 7.f, y + 4.f, 14.f, enabled ? WHITE : MUTED, label);
+        Image(place, "drop.png", x + width - 24.f, y + 2.f, x + width - 4.f, y + 22.f, enabled ? IM_COL32_WHITE : IM_COL32(120, 120, 120, 255));
+        return clicked;
+    }
+
+    // One of the art's buttons: drawn as it is, brighter under the mouse
+    bool ArtButton(const Place& place, const char* id, const float x, const float y, const float size, const std::string& art, const std::string& art_hover, const std::string& tip, const bool enabled = true)
+    {
+        const bool clicked = Hit(place, id, x, y, x + size, y + size) && enabled;
+        const bool hovered = ImGui::IsItemHovered();
+        Image(place, hovered && enabled ? art_hover : art, x, y, x + size, y + size);
+        if (hovered) {
+            Tip(tip);
+        }
         return clicked;
     }
 
@@ -383,7 +458,7 @@ namespace {
         const auto min = place.At(x, y);
         ImGui::SetCursorScreenPos(min);
         ImGui::SetNextItemWidth(width * place.k);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {7.f * place.k, std::max(0.f, (26.f * place.k - ImGui::GetFontSize()) / 2.f)});
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {7.f * place.k, std::max(0.f, (24.f * place.k - ImGui::GetFontSize()) / 2.f)});
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
         ImGui::InputTextWithHint(id, hint, buffer, size);
         ImGui::PopStyleVar(2);
@@ -397,6 +472,13 @@ namespace {
         }
     }
 
+    void ProfessionMark(const Place& place, const uint32_t profession, const float x, const float y, const float size)
+    {
+        if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(profession)); icon && *icon) {
+            place.draw_list->AddImage(*icon, place.At(x, y), place.At(x + size, y + size));
+        }
+    }
+
     // The skill's own tooltip, with the rank it would be used at
     void Describe(const Reading& reading, const BuildRules::Skill& skill, const bool hero, const bool had)
     {
@@ -405,13 +487,8 @@ namespace {
         std::string note;
         if (!had) {
             note = hero ? "Not unlocked on your account." : "Not learnt.";
-            if (skill.elite) {
-                for (const auto& boss : WorldMapConstants::elite_boss_locations) {
-                    if (static_cast<uint32_t>(boss.skill_id) == skill.id) {
-                        note += std::format(" Capture it from {} ({}).", boss.boss_name, GameData::MapName(boss.map_id)->string());
-                        break;
-                    }
-                }
+            if (const auto from = skill.elite ? CapturedFrom(skill.id) : std::string(); !from.empty()) {
+                note += " Capture it from " + from + ".";
             }
         }
         SkillTooltip::Show(static_cast<GW::Constants::SkillID>(skill.id), rank, 0.f, note.empty() ? nullptr : note.c_str());
@@ -428,6 +505,44 @@ namespace {
         return ItemSearch::Matches(query, text);
     }
 
+    // ---- loading a whole build ----
+
+    // What of a build this one can use. Skills it has not got are left out and listed; a title-track skill held in the
+    // other faction's version is taken in the one it has.
+    void Load(const uint32_t agent_id, const bool hero, const Reading& reading, Build build)
+    {
+        lacking.clear();
+        lacking_note.clear();
+        for (auto& held : build.skills) {
+            if (!held) {
+                continue;
+            }
+            const auto skill = SkillOf(held);
+            if (Has(hero, skill)) {
+                continue;
+            }
+            if (skill.pve_only && !hero) {
+                const auto& name = NameOf(held);
+                const auto twin = std::ranges::find_if(Catalogue(), [&](const BuildRules::Skill& other) { return other.pve_only && other.id != skill.id && !name.empty() && NameOf(other.id) == name && Has(hero, other); });
+                if (twin != Catalogue().end()) {
+                    held = twin->id;
+                    continue;
+                }
+            }
+            std::string why = hero ? (skill.pve_only ? "Heroes cannot use it" : "Not unlocked on your account") : "Not learnt";
+            if (const auto from = skill.elite ? CapturedFrom(held) : std::string(); !from.empty()) {
+                why += ": capture it from " + from;
+            }
+            lacking.push_back({held, why});
+            held = 0;
+        }
+        if (build.secondary && build.secondary != reading.build.secondary && !(reading.unlocked & (1u << build.secondary))) {
+            lacking_note = std::format("{} is not unlocked as a secondary profession.", ProfessionName(build.secondary));
+        }
+        tell_lacking = !lacking.empty() || !lacking_note.empty();
+        Apply(agent_id, build);
+    }
+
     // ---- the parts of the page ----
 
     struct Page {
@@ -435,8 +550,14 @@ namespace {
         uint32_t agent = 0;
         bool hero = false;
         bool editable = false;
+        std::string who;
         Reading reading;
     };
+
+    constexpr float LIST_LEFT = 156.f;
+    constexpr float LIST_RIGHT = 414.f;
+    constexpr float BODY_LEFT = 425.f;
+    constexpr float BODY_RIGHT = 1085.f;
 
     void PlaceSkill(const Page& page, const size_t slot, const BuildRules::Skill& skill)
     {
@@ -452,96 +573,136 @@ namespace {
         Apply(page.agent, build);
     }
 
-    void DrawSavedBuilds(Page& page)
+    void LoadHere(const Page& page, const Build& build)
+    {
+        if (build.primary != page.reading.build.primary) {
+            Say(std::format("That build is a {}'s.", ProfessionName(build.primary)));
+        }
+        else if (!page.editable) {
+            Say("Builds can only be loaded in a town or outpost.");
+        }
+        else {
+            Load(page.agent, page.hero, page.reading, build);
+        }
+    }
+
+    char save_name[64] = "";
+
+    void SavePopup(const Page& page)
+    {
+        if (!ImGui::BeginPopup("##save_build")) {
+            return;
+        }
+        ImGui::TextUnformatted("Name of the build");
+        if (ImGui::IsWindowAppearing()) {
+            ImGui::SetKeyboardFocusHere();
+        }
+        const bool entered = ImGui::InputText("##name", save_name, sizeof(save_name), ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        if (ImGui::Button("Save") || entered) {
+            const auto length = MultiByteToWideChar(CP_UTF8, 0, save_name, -1, nullptr, 0);
+            std::wstring wide(length > 0 ? length - 1 : 0, L'\0');
+            if (!wide.empty()) {
+                MultiByteToWideChar(CP_UTF8, 0, save_name, -1, wide.data(), length);
+            }
+            GW::GameThread::Enqueue([wide, build = page.reading.build] { WriteSaved(wide, build); });
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    void DrawSavedBuilds(Page& page, const std::vector<Saved>& list)
     {
         const auto& place = page.place;
-        Fill(place, 152.f, 100.f, 376.f, 772.f, IM_COL32(8, 7, 7, 90));
-        Write(place, 162.f, 106.f, 18.f, WHITE, "Your builds");
-
         const auto primary = page.reading.build.primary;
-        const auto label = all_professions ? std::string("All professions") : std::string(ProfessionName(primary)) + " builds";
-        if (Button(place, "##whose", 160.f, 132.f, 208.f, 26.f, label.c_str())) {
+
+        Write(place, LIST_LEFT + 2.f, 106.f, 14.f, WHITE, "Show:");
+        Write(place, LIST_LEFT + 134.f, 106.f, 14.f, WHITE, "Sort by:");
+        if (Drop(place, "##show", LIST_LEFT, 126.f, 124.f, all_professions ? std::string("All") : std::string(ProfessionName(primary)))) {
             all_professions = !all_professions;
         }
-        TextBox(place, "##build_search", "Search...", build_query, sizeof(build_query), 160.f, 164.f, 208.f);
-
-        std::vector<Saved> list;
-        {
-            std::scoped_lock lock(shared_mutex);
-            list = saved;
+        if (Drop(place, "##sort", LIST_LEFT + 132.f, 126.f, LIST_RIGHT - LIST_LEFT - 132.f, newest_first ? "Newest" : "Name")) {
+            newest_first = !newest_first;
         }
+        TextBox(place, "##build_search", "Search...", build_query, sizeof(build_query), LIST_LEFT, 156.f, LIST_RIGHT - LIST_LEFT);
+
         const auto needle = ItemSearch::Lower(build_query);
-        const auto from = place.At(156.f, 196.f);
-        const auto to = place.At(372.f, 692.f);
+        std::vector<const Saved*> shown;
+        for (const auto& entry : list) {
+            if ((all_professions || entry.build.primary == primary) && (needle.empty() || ItemSearch::Lower(entry.name).find(needle) != std::string::npos)) {
+                shown.push_back(&entry);
+            }
+        }
+        if (newest_first) {
+            std::ranges::stable_sort(shown, [](const Saved* a, const Saved* b) { return a->written > b->written; });
+        }
+
+        constexpr float TOP = 188.f;
+        constexpr float BOTTOM = 726.f;
+        constexpr float STEP = 41.f;
+        const auto from = place.At(LIST_LEFT, TOP);
+        const auto to = place.At(LIST_RIGHT, BOTTOM);
         ImGui::SetCursorScreenPos(from);
         if (ImGui::BeginChild("##builds", {to.x - from.x, to.y - from.y}, ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground)) {
             const auto start = ImGui::GetCursorScreenPos();
             auto inner = place;
             inner.draw_list = ImGui::GetWindowDrawList();
             // places inside the list are counted from its top, which moves as it is scrolled
-            inner.origin = {start.x - (156.f - HeroFrame::LEFT) * place.k, start.y - (196.f - HeroFrame::TOP) * place.k};
-            float y = 196.f;
+            inner.origin = {start.x - (LIST_LEFT - HeroFrame::LEFT) * place.k, start.y - (TOP - HeroFrame::TOP) * place.k};
+            const float right = LIST_RIGHT - 12.f;
+            float y = TOP;
             int number = 0;
-            for (const auto& entry : list) {
-                if ((!all_professions && entry.build.primary != primary) || (!needle.empty() && ItemSearch::Lower(entry.name).find(needle) == std::string::npos)) {
-                    continue;
-                }
-                const bool same = entry.build == page.reading.build;
+            for (const auto* entry : shown) {
+                const bool same = entry->build == page.reading.build;
                 ImGui::PushID(number++);
-                const bool clicked = Hit(inner, "##saved", 160.f, y, 358.f, y + 42.f);
+                const bool clicked = Hit(inner, "##saved", LIST_LEFT, y, right, y + STEP - 3.f);
                 const bool hovered = ImGui::IsItemHovered();
                 ImGui::PopID();
-                Fill(inner, 160.f, y, 358.f, y + 42.f, same ? IM_COL32(88, 72, 40, 180) : hovered ? IM_COL32(52, 42, 28, 210) : IM_COL32(16, 12, 10, 195));
-                // its picture: the elite, or else the first skill
-                uint32_t shown = 0;
-                for (const auto id : entry.build.skills) {
-                    if (id && (!shown || SkillOf(id).elite)) {
-                        shown = id;
-                    }
-                }
-                Picture(inner, shown, 165.f, y + 5.f, 32.f);
-                const auto dim = entry.build.primary != primary;
-                inner.draw_list->PushClipRect(inner.At(204.f, y), inner.At(356.f, y + 42.f), true);
-                Write(inner, 204.f, y + 4.f, 15.f, same ? GOLD : dim ? MUTED : CREAM, entry.name);
-                Write(inner, 204.f, y + 23.f, 12.f, MUTED, std::format("{} / {}", SHORT_PROFESSIONS[std::min(entry.build.primary, 10u)], SHORT_PROFESSIONS[std::min(entry.build.secondary, 10u)]));
+                Fill(inner, LIST_LEFT, y, right, y + STEP - 3.f, same ? IM_COL32(108, 88, 46, 190) : hovered ? IM_COL32(58, 46, 30, 215) : IM_COL32(16, 11, 8, 200));
+                inner.draw_list->AddLine(inner.At(LIST_LEFT, y), inner.At(right, y), IM_COL32(0, 0, 0, 160));
+                ProfessionMark(inner, entry->build.primary, LIST_LEFT + 8.f, y + 8.f, 22.f);
+                inner.draw_list->PushClipRect(inner.At(LIST_LEFT + 36.f, y), inner.At(right - 4.f, y + STEP), true);
+                Write(inner, LIST_LEFT + 37.f, y + 10.f, 15.f, same ? GOLD : entry->build.primary != primary ? MUTED : CREAM, entry->name);
                 inner.draw_list->PopClipRect();
                 if (hovered) {
-                    std::string names;
-                    for (const auto id : entry.build.skills) {
-                        names += (names.empty() ? "" : "\n") + (id ? NameOf(id) : std::string("-"));
-                    }
                     GwTooltip::Begin();
-                    ImGui::TextUnformatted(entry.name.c_str());
-                    ImGui::TextDisabled("%s", names.c_str());
+                    ImGui::TextUnformatted(entry->name.c_str());
+                    ImGui::TextDisabled("%s / %s", ProfessionName(entry->build.primary), ProfessionName(entry->build.secondary));
+                    // its bar, in small
+                    const auto draw_list = ImGui::GetWindowDrawList();
+                    const auto corner = ImGui::GetCursorScreenPos();
+                    const float side = 30.f * place.k;
+                    for (size_t i = 0; i < BuildRules::SLOTS; i++) {
+                        const ImVec2 a{corner.x + (side + 1.f) * static_cast<float>(i), corner.y};
+                        draw_list->AddRectFilled(a, {a.x + side, a.y + side}, IM_COL32(8, 7, 8, 255));
+                        if (const auto id = entry->build.skills[i]) {
+                            if (const auto icon = GameData::SkillIcon(static_cast<GW::Constants::SkillID>(id)); icon && *icon) {
+                                draw_list->AddImage(*icon, a, {a.x + side, a.y + side});
+                            }
+                        }
+                    }
+                    ImGui::Dummy({(side + 1.f) * static_cast<float>(BuildRules::SLOTS), side});
                     GwTooltip::End();
                 }
                 if (clicked) {
-                    if (entry.build.primary != primary) {
-                        Say(std::format("That build is a {}'s.", ProfessionName(entry.build.primary)));
-                    }
-                    else if (!page.editable) {
-                        Say("Builds can only be loaded in a town or outpost.");
-                    }
-                    else {
-                        Apply(page.agent, entry.build);
-                    }
+                    LoadHere(page, entry->build);
                 }
-                y += 46.f;
+                y += STEP;
             }
-            if (!number) {
-                Write(inner, 166.f, y + 6.f, 13.f, MUTED, list.empty() ? "No saved builds yet." : "None match.");
+            // the rest of the list as Guild Wars 2 leaves its storage: empty places
+            for (bool first = true; y + STEP - 3.f <= BOTTOM; y += STEP, first = false) {
+                Fill(inner, LIST_LEFT, y, right, y + STEP - 3.f, IM_COL32(16, 11, 8, 105));
+                if (first) {
+                    const std::string words = list.empty() ? "No saved builds yet" : "Empty Space";
+                    Write(inner, (LIST_LEFT + right - WidthOf(inner, 14.f, words)) / 2.f, y + 10.f, 14.f, MUTED, words);
+                }
             }
             ImGui::SetCursorScreenPos(start);
-            ImGui::Dummy({1.f, (y - 196.f) * place.k});
+            ImGui::Dummy({1.f, (STEP * static_cast<float>(shown.size())) * place.k});
         }
         ImGui::EndChild();
 
-        static char name[64] = "";
-        if (Button(place, "##save", 160.f, 700.f, 208.f, 30.f, "Save this bar as a build", true)) {
-            name[0] = 0;
-            ImGui::OpenPopup("##save_build");
-        }
-        if (Button(place, "##paste", 160.f, 736.f, 100.f, 28.f, "Paste code", false, page.editable)) {
+        if (Button(place, "##paste", LIST_LEFT, 736.f, 126.f, 28.f, "Paste code", false, page.editable)) {
             std::string code = ImGui::GetClipboardText() ? ImGui::GetClipboardText() : "";
             // as pasted from chat: [name;code]
             if (const auto cut = code.find(';'); cut != std::string::npos) {
@@ -565,7 +726,7 @@ namespace {
                 });
             }
         }
-        if (Button(place, "##copy", 268.f, 736.f, 100.f, 28.f, "Copy code")) {
+        if (Button(place, "##copy", LIST_RIGHT - 126.f, 736.f, 126.f, 28.f, "Copy code")) {
             GW::GameThread::Enqueue([build = page.reading.build] {
                 char code[128] = {};
                 const bool good = GW::SkillbarMgr::EncodeSkillTemplate(TemplateOf(build), code, sizeof(code));
@@ -578,91 +739,70 @@ namespace {
                 }
             });
         }
-        if (ImGui::BeginPopup("##save_build")) {
-            ImGui::TextUnformatted("Name of the build");
-            if (ImGui::IsWindowAppearing()) {
-                ImGui::SetKeyboardFocusHere();
-            }
-            const bool entered = ImGui::InputText("##name", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
-            ImGui::SameLine();
-            if (ImGui::Button("Save") || entered) {
-                const auto length = MultiByteToWideChar(CP_UTF8, 0, name, -1, nullptr, 0);
-                std::wstring wide(length > 0 ? length - 1 : 0, L'\0');
-                if (!wide.empty()) {
-                    MultiByteToWideChar(CP_UTF8, 0, name, -1, wide.data(), length);
-                }
-                GW::GameThread::Enqueue([wide, build = page.reading.build] { WriteSaved(wide, build); });
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::EndPopup();
-        }
     }
 
-    void DrawMembers(const Page& page, const std::vector<Party::Member>& members)
-    {
-        const auto& place = page.place;
-        for (size_t i = 0; i < members.size(); i++) {
-            const float x = 386.f + 54.f * static_cast<float>(i);
-            ImGui::PushID(static_cast<int>(i));
-            const bool clicked = Hit(place, "##member", x, 102.f, x + 50.f, 160.f);
-            const bool hovered = ImGui::IsItemHovered();
-            ImGui::PopID();
-            const bool chosen = members[i].agent_id == page.agent;
-            Fill(place, x, 102.f, x + 50.f, 160.f, IM_COL32(16, 13, 11, 235));
-            if (const auto portrait = Party::PortraitOf(members[i]); portrait && *portrait) {
-                const auto min = place.At(x + 1.f, 103.f);
-                const auto max = place.At(x + 49.f, 159.f);
-                place.draw_list->AddImage(*portrait, min, max, {0.f, 0.f}, GwUi::UvCrop(*portrait, {max.x - min.x, max.y - min.y}), chosen || hovered ? IM_COL32_WHITE : IM_COL32(150, 150, 150, 255));
-            }
-            Rim(place, x, 102.f, x + 50.f, 160.f, chosen ? GOLD : IM_COL32(58, 50, 36, 255), chosen ? 2.f : 1.f);
-            if (hovered) {
-                GwTooltip::Begin();
-                const auto hero = members[i].hero_id != GW::Constants::HeroID::NoHero;
-                const auto words = hero ? Party::HeroName(members[i].hero_id, GW::PartyMgr::GetHeroInfo(members[i].hero_id)) : std::string("You");
-                ImGui::TextUnformatted(words.c_str());
-                GwTooltip::End();
-            }
-            if (clicked) {
-                member_agent = members[i].agent_id;
-                chosen_slot = -1;
-                filter = Filter::All;
-            }
-        }
-    }
-
-    void DrawHeadAndBar(Page& page, const std::string& who)
+    // The name bar: the quill (save), what the build is called, the two professions, and revert
+    void DrawHead(Page& page, const std::vector<Saved>& list)
     {
         const auto& place = page.place;
         const auto& build = page.reading.build;
-        Fill(place, 384.f, 168.f, 1085.f, 204.f, IM_COL32(6, 7, 8, 195));
-        Write(place, 396.f, 176.f, 18.f, WHITE, who);
+        Plate(place, BODY_LEFT, 144.f, BODY_RIGHT, 180.f, 190);
+        if (ArtButton(place, "##quill", BODY_LEFT + 4.f, 146.f, 32.f, "quill.png", "quill_hover.png", "Save this as a build")) {
+            save_name[0] = 0;
+            ImGui::OpenPopup("##save_build");
+        }
+        SavePopup(page);
+        const auto match = std::ranges::find_if(list, [&build](const Saved& entry) { return entry.build == build; });
+        Write(place, BODY_LEFT + 44.f, 153.f, 18.f, WHITE, match != list.end() ? match->name : page.who);
+
+        const auto before = first_seen.find(page.agent);
+        const bool changed = before != first_seen.end() && !(before->second == build);
+        const float revert_x = BODY_RIGHT - 34.f;
+        Fill(place, revert_x, 147.f, revert_x + 30.f, 177.f, changed ? IM_COL32(112, 28, 20, 255) : IM_COL32(20, 18, 18, 255));
+        Rim(place, revert_x, 147.f, revert_x + 30.f, 177.f, IM_COL32(0, 0, 0, 255));
+        if (ArtButton(place, "##revert", revert_x, 147.f, 30.f, changed ? "revert.png" : "revert_off.png", "revert_hover.png", changed ? "Back to what it was when you opened the page" : "Nothing to undo", page.editable && changed)) {
+            Apply(page.agent, before->second);
+        }
+
+        constexpr float SECOND = 140.f;
+        const float drop_x = revert_x - 8.f - SECOND;
         const auto professions = std::string(ProfessionName(build.primary)) + "  /";
-        Write(place, 850.f - WidthOf(place, 15.f, professions), 178.f, 15.f, CREAM, professions);
-        if (Button(place, "##secondary", 858.f, 173.f, 142.f, 26.f, ProfessionName(build.secondary), false, page.editable)) {
+        ProfessionMark(place, build.primary, drop_x - 18.f - WidthOf(place, 15.f, professions) - 26.f, 151.f, 22.f);
+        Write(place, drop_x - 10.f - WidthOf(place, 15.f, professions), 154.f, 15.f, CREAM, professions);
+        if (Drop(place, "##secondary", drop_x, 150.f, SECOND, ProfessionName(build.secondary), page.editable)) {
             ImGui::OpenPopup("##secondaries");
         }
         if (ImGui::BeginPopup("##secondaries")) {
             for (uint32_t profession = 1; profession <= 10; profession++) {
                 if (profession != build.primary && (page.reading.unlocked & (1u << profession)) && ImGui::Selectable(ProfessionName(profession), profession == build.secondary)) {
-                    auto changed = build;
-                    BuildRules::SetSecondary(changed, profession, SkillOf);
-                    Apply(page.agent, changed);
+                    auto other = build;
+                    BuildRules::SetSecondary(other, profession, SkillOf);
+                    Apply(page.agent, other);
                     filter = Filter::All;
                 }
             }
             ImGui::EndPopup();
         }
-        const auto before = first_seen.find(page.agent);
-        const bool changed = before != first_seen.end() && !(before->second == build);
-        if (Button(place, "##revert", 1008.f, 173.f, 70.f, 26.f, "Revert", false, page.editable && changed)) {
-            Apply(page.agent, before->second);
-        }
+    }
 
+    // The bar as Guild Wars 2 shows it: the places butted together on a dark plate, in two fours
+    void DrawBar(Page& page)
+    {
+        const auto& place = page.place;
+        const auto& build = page.reading.build;
+        constexpr float SIDE = 64.f;
+        constexpr float TOP = 204.f;
+        const float first = (BODY_LEFT + BODY_RIGHT - (SIDE * 8.f + 6.f * 1.f + 18.f)) / 2.f;
+        const auto left_of = [first](const size_t i) { return first + (SIDE + 1.f) * static_cast<float>(i) + (i >= 4 ? 18.f : 0.f); };
+        Plate(place, BODY_LEFT, 183.f, BODY_RIGHT, 278.f, 120);
+        for (size_t group = 0; group < 2; group++) {
+            Fill(place, left_of(group * 4) - 3.f, TOP - 3.f, left_of(group * 4 + 3) + SIDE + 3.f, TOP + SIDE + 3.f, IM_COL32(0, 0, 0, 230));
+        }
         for (size_t i = 0; i < BuildRules::SLOTS; i++) {
-            const float x = 396.f + 70.f * static_cast<float>(i) + (i >= 4 ? 12.f : 0.f);
+            const float x = left_of(i);
             const auto id = build.skills[i];
             ImGui::PushID(static_cast<int>(i));
-            const bool clicked = Hit(place, "##slot", x, 214.f, x + 62.f, 276.f);
+            const bool clicked = Hit(place, "##slot", x, TOP, x + SIDE, TOP + SIDE);
             const bool hovered = ImGui::IsItemHovered();
             const bool cleared = ImGui::IsItemClicked(ImGuiMouseButton_Right);
             if (id && page.editable && ImGui::BeginDragDropSource()) {
@@ -684,16 +824,18 @@ namespace {
             }
             ImGui::PopID();
             const auto skill = id ? SkillOf(id) : BuildRules::Skill{};
-            Picture(place, id, x, 214.f, 62.f);
-            Rim(place, x, 214.f, x + 62.f, 276.f, skill.elite ? IM_COL32(190, 156, 82, 255) : IM_COL32(20, 17, 12, 255), skill.elite ? 2.f : 1.f);
+            Picture(place, id, x, TOP, SIDE);
+            if (skill.elite) {
+                Rim(place, x, TOP, x + SIDE, TOP + SIDE, IM_COL32(206, 172, 96, 255), 3.f);
+            }
             if (chosen_slot == static_cast<int>(i)) {
-                Rim(place, x - 3.f, 211.f, x + 65.f, 279.f, IM_COL32(255, 222, 120, 255), 2.f);
+                Rim(place, x, TOP, x + SIDE, TOP + SIDE, IM_COL32(255, 236, 170, 255), 2.f);
+                // Guild Wars 2's small pale triangle over a place
+                place.draw_list->AddTriangleFilled(place.At(x + SIDE / 2.f - 8.f, TOP - 5.f), place.At(x + SIDE / 2.f + 8.f, TOP - 5.f), place.At(x + SIDE / 2.f, TOP - 17.f), IM_COL32(232, 204, 152, 255));
             }
             else if (hovered) {
-                Rim(place, x - 1.f, 213.f, x + 63.f, 277.f, IM_COL32(236, 208, 140, 170));
+                Rim(place, x, TOP, x + SIDE, TOP + SIDE, IM_COL32(236, 208, 140, 180), 2.f);
             }
-            const auto number = std::to_string(i + 1);
-            Write(place, x + 31.f - WidthOf(place, 12.f, number) / 2.f, 280.f, 12.f, MUTED, number);
             if (hovered && id && !ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
                 Describe(page.reading, skill, page.hero, true);
             }
@@ -713,38 +855,50 @@ namespace {
         }
     }
 
+    constexpr float ATTRIBUTE_RIGHT = 669.f;
+
+    // Each attribute as a specialization's lane: its painting, emblem and name, a rank of twelve marks, and - / +
     void DrawAttributes(Page& page)
     {
         const auto& place = page.place;
         const auto& build = page.reading.build;
-        Fill(place, 384.f, 298.f, 612.f, 750.f, WELL);
-        Write(place, 396.f, 304.f, 17.f, WHITE, "Attributes");
+        Plate(place, BODY_LEFT, 281.f, ATTRIBUTE_RIGHT, 748.f);
+        Write(place, BODY_LEFT + 10.f, 287.f, 16.f, WHITE, "Attributes");
         const auto unused = std::format("{} unused", std::max(0, page.reading.budget - BuildRules::Spent(build)));
-        Write(place, 600.f - WidthOf(place, 13.f, unused), 308.f, 13.f, MUTED, unused);
+        Write(place, ATTRIBUTE_RIGHT - 10.f - WidthOf(place, 13.f, unused), 290.f, 13.f, MUTED, unused);
 
         const auto list = BuildRules::Trainable(build.primary, build.secondary);
-        const float step = std::min(48.f, 406.f / static_cast<float>(std::max<size_t>(1, list.size())));
-        float y = 334.f;
+        const float step = std::min(64.f, 436.f / static_cast<float>(std::max<size_t>(1, list.size())));
+        const float tall = step - 3.f;
+        float y = 310.f;
+        constexpr float X = BODY_LEFT + 3.f;
+        constexpr float END = ATTRIBUTE_RIGHT - 3.f;
         for (const auto id : list) {
             const auto rank = build.ranks[id];
             const auto level = std::max(rank, page.reading.levels[id]);
-            Write(place, 396.f, y + 4.f, 14.f, CREAM, AttributeName(id));
-            Fill(place, 396.f, y + 26.f, 516.f, y + 32.f, IM_COL32(0, 0, 0, 205));
-            if (rank) {
-                Fill(place, 396.f, y + 26.f, 396.f + 120.f * static_cast<float>(rank) / static_cast<float>(BuildRules::HIGHEST), y + 32.f, IM_COL32(47, 115, 151, 255));
+            Banner(place, id, X, y, END, y + tall, X + 30.f, rank ? 255 : 135);
+            Rim(place, X, y, END, y + tall, IM_COL32(0, 0, 0, 220));
+            const float middle = y + tall / 2.f;
+            const float emblem = std::min(44.f, tall - 8.f);
+            Image(place, std::format("emblem_{:02}.png", id), X + 4.f, middle - emblem / 2.f, X + 4.f + emblem, middle + emblem / 2.f);
+            Write(place, X + 54.f, middle - 17.f, 14.f, WHITE, AttributeName(id));
+            for (int mark = 0; mark < BuildRules::HIGHEST; mark++) {
+                const float mx = X + 58.f + 8.8f * static_cast<float>(mark);
+                const float my = middle + 9.f;
+                place.draw_list->AddQuadFilled(place.At(mx, my - 5.f), place.At(mx + 3.6f, my), place.At(mx, my + 5.f), place.At(mx - 3.6f, my), mark < rank ? IM_COL32(232, 240, 196, 255) : IM_COL32(0, 0, 0, 190));
             }
             ImGui::PushID(static_cast<int>(id));
             auto lowered = build;
             auto raised = build;
             const bool can_lower = page.editable && BuildRules::Lower(lowered, id);
             const bool can_raise = page.editable && BuildRules::Raise(raised, id, page.reading.budget);
-            if (Button(place, "##less", 526.f, y + 9.f, 20.f, 22.f, "-", false, can_lower)) {
+            if (Button(place, "##less", END - 75.f, middle - 11.f, 20.f, 22.f, "-", false, can_lower)) {
                 Apply(page.agent, lowered);
             }
             // the rank it works at, green where runes and the like add to what was bought
             const auto figure = std::to_string(level);
-            Write(place, 565.f - WidthOf(place, 16.f, figure) / 2.f, y + 11.f, 16.f, level > rank ? GREEN : WHITE, figure);
-            if (Button(place, "##more", 584.f, y + 9.f, 20.f, 22.f, "+", false, can_raise)) {
+            Write(place, END - 39.f - WidthOf(place, 17.f, figure) / 2.f, middle - 10.f, 17.f, level > rank ? GREEN : WHITE, figure);
+            if (Button(place, "##more", END - 23.f, middle - 11.f, 20.f, 22.f, "+", false, can_raise)) {
                 Apply(page.agent, raised);
             }
             ImGui::PopID();
@@ -752,23 +906,25 @@ namespace {
         }
     }
 
+    constexpr float LIBRARY_LEFT = 674.f;
+
     void DrawLibrary(Page& page)
     {
         const auto& place = page.place;
         const auto& build = page.reading.build;
-        Fill(place, 622.f, 298.f, 1085.f, 750.f, WELL);
-        TextBox(place, "##skill_search", "Search skills: name, \"knock down\", interrupt...", skill_query, sizeof(skill_query), 632.f, 306.f, 443.f);
+        Plate(place, LIBRARY_LEFT, 281.f, BODY_RIGHT, 748.f);
+        TextBox(place, "##skill_search", "Search skills: name, interrupt, elite...", skill_query, sizeof(skill_query), LIBRARY_LEFT + 7.f, 287.f, BODY_RIGHT - LIBRARY_LEFT - 14.f);
 
-        float x = 632.f;
-        float y = 338.f;
+        float x = LIBRARY_LEFT + 7.f;
+        float y = 316.f;
         const auto chip = [&](const char* id, const std::string& label, const bool lit) {
-            const float width = WidthOf(place, 14.f, label) + 18.f;
-            if (x + width > 1078.f) {
-                x = 632.f;
-                y += 30.f;
+            const float width = WidthOf(place, 14.f, label) + 14.f;
+            if (x + width > BODY_RIGHT - 6.f) {
+                x = LIBRARY_LEFT + 7.f;
+                y += 27.f;
             }
-            const bool clicked = Button(place, id, x, y, width, 26.f, label.c_str(), lit);
-            x += width + 5.f;
+            const bool clicked = Button(place, id, x, y, width, 24.f, label, lit);
+            x += width + 3.f;
             return clicked;
         };
         if (chip("##all", "All", filter == Filter::All)) {
@@ -830,9 +986,15 @@ namespace {
             (into == groups.end() ? groups.back() : *into).skills.push_back(&skill);
         }
 
-        const float top = y + 36.f;
-        const auto from = place.At(630.f, top);
-        const auto to = place.At(1082.f, 746.f);
+        constexpr float BOTTOM = 745.f;
+        constexpr float CELL = 43.f;
+        constexpr float STRIDE = 48.f;
+        const float left = LIBRARY_LEFT + 4.f;
+        const float right = BODY_RIGHT - 3.f;
+        const int across = static_cast<int>((right - left - 16.f) / STRIDE);
+        const float top = y + 30.f;
+        const auto from = place.At(left, top);
+        const auto to = place.At(right, BOTTOM);
         ImGui::SetCursorScreenPos(from);
         if (ImGui::BeginChild("##library", {to.x - from.x, to.y - from.y}, ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground)) {
             // another look or another search starts at the top
@@ -844,7 +1006,7 @@ namespace {
             const auto start = ImGui::GetCursorScreenPos();
             auto inner = place;
             inner.draw_list = ImGui::GetWindowDrawList();
-            inner.origin = {start.x - (630.f - HeroFrame::LEFT) * place.k, start.y - (top - HeroFrame::TOP) * place.k};
+            inner.origin = {start.x - (left - HeroFrame::LEFT) * place.k, start.y - (top - HeroFrame::TOP) * place.k};
             const float view_top = from.y - 60.f * place.k;
             const float view_bottom = to.y + 60.f * place.k;
             float row = top;
@@ -853,20 +1015,29 @@ namespace {
                 if (group.skills.empty()) {
                     continue;
                 }
-                Write(inner, 633.f, row + 2.f, 14.f, GOLD, std::format("{} ({})", group.title, group.skills.size()));
-                inner.draw_list->AddLine(inner.At(633.f, row + 22.f), inner.At(1064.f, row + 22.f), IM_COL32(110, 96, 62, 255));
-                row += 28.f;
+                const float head = right - 12.f;
+                if (group.attribute < BuildRules::ATTRIBUTES) {
+                    Banner(inner, group.attribute, left + 2.f, row, head, row + 30.f, left + 60.f);
+                }
+                else {
+                    Fill(inner, left + 2.f, row, head, row + 30.f, IM_COL32(44, 40, 34, 235));
+                }
+                Rim(inner, left + 2.f, row, head, row + 30.f, IM_COL32(0, 0, 0, 220));
+                Write(inner, left + 12.f, row + 7.f, 15.f, WHITE, group.title);
+                const auto count = std::to_string(group.skills.size());
+                Write(inner, head - 8.f - WidthOf(inner, 13.f, count), row + 8.f, 13.f, CREAM, count);
+                row += 34.f;
                 for (size_t i = 0; i < group.skills.size(); i++) {
                     const auto& skill = *group.skills[i];
-                    const float sx = 634.f + 48.f * static_cast<float>(i % 9);
-                    const float sy = row + 48.f * static_cast<float>(i / 9);
+                    const float sx = left + 4.f + STRIDE * static_cast<float>(static_cast<int>(i) % across);
+                    const float sy = row + STRIDE * static_cast<float>(static_cast<int>(i) / across);
                     // only what can be seen is drawn and takes the mouse
                     const auto screen = inner.At(sx, sy).y;
                     if (screen < view_top || screen > view_bottom) {
                         continue;
                     }
                     ImGui::PushID(static_cast<int>(skill.id));
-                    const bool clicked = Hit(inner, "##skill", sx, sy, sx + 43.f, sy + 43.f);
+                    const bool clicked = Hit(inner, "##skill", sx, sy, sx + CELL, sy + CELL);
                     const bool hovered = ImGui::IsItemHovered();
                     if (!missing && page.editable && ImGui::BeginDragDropSource()) {
                         ImGui::SetDragDropPayload("GWC_SKILL", &skill.id, sizeof(skill.id));
@@ -875,13 +1046,13 @@ namespace {
                     }
                     ImGui::PopID();
                     const bool on_bar = std::ranges::find(build.skills, skill.id) != build.skills.end();
-                    Picture(inner, skill.id, sx, sy, 43.f, missing ? IM_COL32(110, 110, 110, 255) : IM_COL32_WHITE);
-                    Rim(inner, sx, sy, sx + 43.f, sy + 43.f, skill.elite ? IM_COL32(190, 156, 82, 255) : IM_COL32(20, 17, 12, 255), skill.elite ? 2.f : 1.f);
+                    Picture(inner, skill.id, sx, sy, CELL, missing ? IM_COL32(110, 110, 110, 255) : IM_COL32_WHITE);
+                    Rim(inner, sx, sy, sx + CELL, sy + CELL, skill.elite ? IM_COL32(206, 172, 96, 255) : IM_COL32(0, 0, 0, 255), skill.elite ? 2.f : 1.f);
                     if (on_bar) {
-                        Rim(inner, sx - 2.f, sy - 2.f, sx + 45.f, sy + 45.f, IM_COL32(255, 222, 120, 255), 2.f);
+                        Rim(inner, sx - 2.f, sy - 2.f, sx + CELL + 2.f, sy + CELL + 2.f, IM_COL32(255, 236, 170, 255), 2.f);
                     }
                     else if (hovered) {
-                        Rim(inner, sx - 1.f, sy - 1.f, sx + 44.f, sy + 44.f, IM_COL32(236, 208, 140, 190));
+                        Rim(inner, sx - 1.f, sy - 1.f, sx + CELL + 1.f, sy + CELL + 1.f, IM_COL32(236, 208, 140, 200));
                     }
                     if (hovered && !ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
                         Describe(page.reading, skill, page.hero, !missing);
@@ -902,11 +1073,11 @@ namespace {
                         }
                     }
                 }
-                row += 48.f * static_cast<float>((group.skills.size() + 8) / 9) + 8.f;
+                row += STRIDE * static_cast<float>((static_cast<int>(group.skills.size()) + across - 1) / across) + 6.f;
                 total += group.skills.size();
             }
             if (!total) {
-                Write(inner, 634.f, row + 8.f, 14.f, MUTED, missing ? "Nothing is missing here." : "No skill matches.");
+                Write(inner, left + 6.f, row + 8.f, 14.f, MUTED, missing ? "Nothing is missing here." : "No skill matches.");
             }
             ImGui::SetCursorScreenPos(start);
             ImGui::Dummy({1.f, (row - top) * place.k});
@@ -914,256 +1085,205 @@ namespace {
         ImGui::EndChild();
     }
 
-    void DrawWindow()
+    // What a loaded build held that could not be set
+    void DrawLacking(const Page& page)
     {
-        const auto members = Party::Members();
-        if (members.empty()) {
-            return;
+        if (tell_lacking) {
+            tell_lacking = false;
+            ImGui::OpenPopup("##lacking");
         }
-        if (fresh.exchange(false)) {
-            chosen_slot = -1;
-            wanted.reset();
-            first_seen.clear();
+        const auto& place = page.place;
+        ImGui::SetNextWindowPos(place.At((BODY_LEFT + BODY_RIGHT) / 2.f, 430.f), ImGuiCond_Appearing, {0.5f, 0.5f});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {18.f * place.k, 14.f * place.k});
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {10.f * place.k, 8.f * place.k});
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.f);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(16, 14, 13, 252));
+        ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, IM_COL32(0, 0, 0, 90));
+        if (ImGui::BeginPopupModal("##lacking", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
+            ImGui::PushFont(Fonts::Quest(), 0.f);
+            ImGui::TextColored({0.96f, 0.84f, 0.55f, 1.f}, "Not all of this build could be set");
+            if (!lacking_note.empty()) {
+                ImGui::TextUnformatted(lacking_note.c_str());
+            }
+            if (!lacking.empty()) {
+                ImGui::TextUnformatted(lacking.size() == 1 ? "This skill was left out:" : "These skills were left out:");
+                const float side = 36.f * place.k;
+                for (const auto& lack : lacking) {
+                    const auto corner = ImGui::GetCursorScreenPos();
+                    ImGui::Dummy({side, side});
+                    if (ImGui::IsItemHovered()) {
+                        SkillTooltip::Show(static_cast<GW::Constants::SkillID>(lack.skill), -1);
+                    }
+                    if (const auto icon = GameData::SkillIcon(static_cast<GW::Constants::SkillID>(lack.skill)); icon && *icon) {
+                        ImGui::GetWindowDrawList()->AddImage(*icon, corner, {corner.x + side, corner.y + side});
+                    }
+                    ImGui::SameLine();
+                    ImGui::BeginGroup();
+                    ImGui::TextUnformatted(NameOf(lack.skill).c_str());
+                    ImGui::TextDisabled("%s", lack.why.c_str());
+                    ImGui::EndGroup();
+                }
+            }
+            if (ImGui::Button("OK", {110.f * place.k, 0.f})) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::PopFont();
+            ImGui::EndPopup();
         }
-        const auto display = ImGui::GetIO().DisplaySize;
-        const float k = std::clamp(display.y / 1440.f * options.size, 0.5f, 2.2f);
-        const ImVec2 size{HeroFrame::WIDE * k, HeroFrame::TALL * k};
-        ImVec2 origin{std::round((display.x - size.x) / 2.f), std::round((display.y - size.y) / 2.f)};
-        if (options.x >= 0.f && options.y >= 0.f) {
-            origin = {std::round(std::clamp(options.x * display.x, 0.f, std::max(0.f, display.x - size.x * 0.5f))), std::round(std::clamp(options.y * display.y, 0.f, std::max(0.f, display.y - 80.f)))};
-        }
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar(3);
+    }
 
-        Page page;
-        page.place = {nullptr, origin, k};
-        const auto from = page.place.At(56.f, 4.f);
-        const auto to = page.place.At(HeroFrame::LEFT + HeroFrame::WIDE + 40.f, HeroFrame::TOP + HeroFrame::TALL + 20.f);
+    // An ImGui window over part of the page, so that its pieces take the mouse and the keys
+    bool Region(const char* id, const Place& place, const float x0, const float y0, const float x1, const float y1, const bool covered)
+    {
+        const auto from = place.At(x0, y0);
+        const auto to = place.At(x1, y1);
         ImGui::SetNextWindowPos(from);
         ImGui::SetNextWindowSize({to.x - from.x, to.y - from.y});
+        auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse;
+        if (covered) {
+            flags |= ImGuiWindowFlags_NoMouseInputs;
+        }
+        return ImGui::Begin(id, nullptr, flags);
+    }
+
+    void PushStyle(const float k)
+    {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
         ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, std::max(6.f, 10.f * k));
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(12, 11, 10, 235));
-        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(80, 70, 52, 255));
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(0, 0, 0, 120));
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, IM_COL32(112, 102, 70, 255));
+        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.f);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(8, 6, 5, 190));
+        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(52, 44, 30, 255));
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(0, 0, 0, 170));
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, IM_COL32(122, 116, 88, 255));
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, IM_COL32(156, 148, 112, 255));
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, IM_COL32(186, 176, 132, 255));
         ImGui::PushStyleColor(ImGuiCol_Text, WHITE);
-        constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse;
-        if (ImGui::Begin("##build_window", nullptr, flags)) {
-            page.place.draw_list = ImGui::GetWindowDrawList();
-            const auto& place = page.place;
-            const auto self = GW::Agents::GetControlledCharacterId();
-            const auto chosen = std::ranges::find(members, member_agent, &Party::Member::agent_id);
-            const auto& member = chosen == members.end() ? members.front() : *chosen;
-            page.agent = member.agent_id;
-            page.hero = page.agent != self;
-            page.editable = GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost;
+    }
 
-            const auto mouse = ImGui::GetMousePos();
-            const auto over = [&mouse](const ImVec2& a, const ImVec2& b) { return mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y; };
-            ImVec2 close_min, close_max;
-            HeroFrame::CloseBox(place, close_min, close_max);
-            const bool close_hover = over(close_min, close_max) && ImGui::IsWindowHovered();
-            HeroFrame::Paint(place, "Build", "[K]", close_hover);
-            if (close_hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                Close();
-            }
-
-            // the title bar is dragged to move the window
-            Hit(place, "##grip", 260.f, 56.f, HeroFrame::LEFT + HeroFrame::WIDE - 50.f, 94.f);
-            if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.f)) {
-                const auto moved = ImGui::GetIO().MouseDelta;
-                options.x = (origin.x + moved.x) / display.x;
-                options.y = (origin.y + moved.y) / display.y;
-            }
-
-            // the rail
-            int hovered = -1;
-            for (int i = 0; i < HeroFrame::RailCount; i++) {
-                ImVec2 a, b;
-                HeroFrame::RailBox(place, i, a, b);
-                if (over(a, b) && ImGui::IsWindowHovered()) {
-                    hovered = i;
-                }
-            }
-            HeroFrame::DrawRail(place, HeroFrame::Build, hovered);
-            if (hovered >= 0) {
-                GwTooltip::Begin();
-                ImGui::TextUnformatted(HeroFrame::RailName(hovered));
-                GwTooltip::End();
-                if (hovered != HeroFrame::Build && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                    constexpr GW::UI::ControlAction actions[HeroFrame::RailCount] = {GW::UI::ControlAction_ToggleInventoryWindow, GW::UI::ControlAction_ToggleAllBags, GW::UI::ControlAction_None,
-                                                                                     GW::UI::ControlAction_OpenHero,              GW::UI::ControlAction_OpenQuestLog,  GW::UI::ControlAction_OpenOptions,
-                                                                                     GW::UI::ControlAction_OpenGuild,             GW::UI::ControlAction_OpenWorldMap};
-                    if (hovered == HeroFrame::Equipment) {
-                        Close();
-                    }
-                    GW::GameThread::Enqueue([action = actions[hovered]] { GW::UI::Keypress(action); });
-                }
-            }
-
-            {
-                std::scoped_lock lock(shared_mutex);
-                if (!said.empty()) {
-                    Say(said);
-                    said.clear();
-                }
-                if (!copied.empty()) {
-                    ImGui::SetClipboardText(copied.c_str());
-                    copied.clear();
-                    Say("Build code copied.");
-                }
-            }
-
-            DrawMembers(page, members);
-            if (Read(page.agent, page.reading)) {
-                if (first_seen.find(page.agent) == first_seen.end()) {
-                    first_seen[page.agent] = page.reading.build;
-                }
-                // what was asked for is shown until the game has it, so that one click after another builds on the last
-                if (wanted && wanted->agent == page.agent) {
-                    if (page.reading.build == wanted->build) {
-                        wanted.reset();
-                    }
-                    else if (GetTickCount64() - wanted->since > 2000) {
-                        wanted.reset();
-                        Say("The game did not take all of that.");
-                    }
-                    else {
-                        page.reading.build = wanted->build;
-                    }
-                }
-                {
-                    std::optional<Build> incoming;
-                    {
-                        std::scoped_lock lock(shared_mutex);
-                        incoming.swap(pasted);
-                    }
-                    if (incoming) {
-                        if (incoming->primary != page.reading.build.primary) {
-                            Say(std::format("That build is a {}'s.", ProfessionName(incoming->primary)));
-                        }
-                        else if (page.editable) {
-                            Apply(page.agent, *incoming);
-                        }
-                    }
-                }
-                const auto who = page.hero ? Party::HeroName(member.hero_id, GW::PartyMgr::GetHeroInfo(member.hero_id)) : std::string("Your build");
-                DrawSavedBuilds(page);
-                DrawHeadAndBar(page, who);
-                DrawAttributes(page);
-                DrawLibrary(page);
-                if (GetTickCount64() < message_until) {
-                    Write(place, 388.f, 757.f, 14.f, GOLD, message);
-                }
-                else if (!page.editable) {
-                    Write(place, 388.f, 757.f, 13.f, MUTED, "Changes apply in towns and outposts. Here the page only shows what you have.");
-                }
-                else {
-                    Write(place, 388.f, 757.f, 13.f, MUTED, "Click a skill to put it in the chosen place, or drag it. Right-click a place to empty it.");
-                }
-            }
-            else {
-                Write(place, 400.f, 200.f, 15.f, MUTED, "Waiting for the game...");
-            }
-        }
-        ImGui::End();
-        ImGui::PopStyleColor(5);
-        ImGui::PopStyleVar(3);
+    void PopStyle()
+    {
+        ImGui::PopStyleColor(7);
+        ImGui::PopStyleVar(4);
     }
 } // namespace
 
-void BuildWindow::Init()
+void BuildPage::Init()
 {
-    Settings::Register("Build Window", &options);
-    CompanionWindow::RegisterPage("Build Window", ICON_FA_BOOK, "Skills, attributes and builds, in the Hero window", [this] { DrawPage(); }, 17.5f);
+    Settings::Register("Build Page", &options);
+    CompanionWindow::RegisterPage("Build Page", ICON_FA_BOOK, "Skills, attributes and builds, in the Hero window", [this] { DrawSettings(); }, 17.5f);
 }
 
-bool BuildWindow::Enabled() const { return options.replace; }
+bool BuildPage::Enabled() const { return options.replace; }
 
-void BuildWindow::Open(const ImVec2 at)
+void BuildPage::Opened()
 {
-    const auto display = ImGui::GetIO().DisplaySize;
-    if (display.x > 0.f && display.y > 0.f && options.x < 0.f) {
-        options.x = at.x / display.x;
-        options.y = at.y / display.y;
-    }
     fresh.store(true);
-    open.store(true);
     GW::GameThread::Enqueue([] { ReadSaved(); });
 }
 
-void BuildWindow::Update(float)
+void BuildPage::DrawContent(const HeroFrame::Place& place, const uint32_t agent_id, const bool hero, const std::string& who, const bool covered)
 {
-    if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
-        open.store(false);
-        return;
-    }
-    if (!options.replace) {
-        return;
-    }
-    // our Equipment page coming up takes this one's place
-    static bool inventory_was_open = false;
-    const auto inventory_window = GW::UI::GetWindowPosition(GW::UI::WindowID_Inventory);
-    const bool inventory_open = inventory_window && inventory_window->visible();
-    if (inventory_open && !inventory_was_open) {
-        open.store(false);
-    }
-    inventory_was_open = inventory_open;
-    // The game's own window coming up is its key (or the menu) being used: it is put away again, and ours shown or hidden
-    static bool was_open = false;
-    static int frames = 0;
-    const auto position = GW::UI::GetWindowPosition(GW::UI::WindowID_SkillsAndAttributes);
-    const bool game_open = position && position->visible();
-    if (game_open && !was_open) {
-        const bool closing = open.load();
-        Log::Log("build window: the game's skills window came up: %s ours", closing ? "closing" : "showing");
-        GW::UI::SetWindowVisible(GW::UI::WindowID_SkillsAndAttributes, false);
-        if (closing) {
-            open.store(false);
+    if (fresh.exchange(false) || agent_id != shown_agent) {
+        // another look, or another one of the party: what was chosen or asked for belongs to the last
+        if (agent_id == shown_agent) {
+            first_seen.clear();
         }
-        else {
-            fresh.store(true);
-            open.store(true);
-            ReadSaved();
-            if (inventory_open) {
-                GW::UI::Keypress(GW::UI::ControlAction_ToggleInventoryWindow);
+        shown_agent = agent_id;
+        chosen_slot = -1;
+        filter = Filter::All;
+        wanted.reset();
+    }
+
+    Page page;
+    page.place = place;
+    page.agent = agent_id;
+    page.hero = hero;
+    page.who = who;
+    page.editable = GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost;
+
+    std::vector<Saved> list;
+    std::optional<Build> incoming;
+    {
+        std::scoped_lock lock(shared_mutex);
+        list = saved;
+        incoming.swap(pasted);
+        if (!said.empty()) {
+            Say(said);
+            said.clear();
+        }
+        if (!copied.empty()) {
+            ImGui::SetClipboardText(copied.c_str());
+            copied.clear();
+            Say("Build code copied.");
+        }
+    }
+
+    const bool read = Read(page.agent, page.reading);
+    if (read) {
+        if (first_seen.find(page.agent) == first_seen.end()) {
+            first_seen[page.agent] = page.reading.build;
+        }
+        // what was asked for is shown until the game has it, so that one click after another builds on the last
+        if (wanted && wanted->agent == page.agent) {
+            if (page.reading.build == wanted->build) {
+                wanted.reset();
+            }
+            else if (GetTickCount64() - wanted->since > 2000) {
+                wanted.reset();
+                Say("The game did not take all of that.");
+            }
+            else {
+                page.reading.build = wanted->build;
             }
         }
-        frames = 0;
     }
-    else if (game_open && ++frames == 30) {
-        Log::Log("build window: the game's skills window stayed up: pressing its key");
-        GW::UI::Keypress(GW::UI::ControlAction_OpenSkillsAndAttributes);
+
+    PushStyle(place.k);
+    // the list on the left, from under the title bar; the rest from under the tabs
+    if (Region("##build_list", place, LIST_LEFT - 4.f, 100.f, LIST_RIGHT + 4.f, 772.f, covered) && read) {
+        auto here = page;
+        here.place.draw_list = ImGui::GetWindowDrawList();
+        DrawSavedBuilds(here, list);
     }
-    was_open = game_open;
+    ImGui::End();
+    if (Region("##build_main", place, BODY_LEFT - 3.f, 141.f, BODY_RIGHT + 4.f, 786.f, covered)) {
+        page.place.draw_list = ImGui::GetWindowDrawList();
+        if (read) {
+            if (incoming) {
+                LoadHere(page, *incoming);
+            }
+            DrawHead(page, list);
+            DrawBar(page);
+            DrawAttributes(page);
+            DrawLibrary(page);
+            DrawLacking(page);
+            const auto& at = page.place;
+            if (GetTickCount64() < message_until) {
+                Write(at, BODY_LEFT + 4.f, 757.f, 14.f, GOLD, message);
+            }
+            else if (!page.editable) {
+                Write(at, BODY_LEFT + 4.f, 757.f, 13.f, MUTED, "Changes apply in towns and outposts. Here the page only shows what you have.");
+            }
+            else {
+                Write(at, BODY_LEFT + 4.f, 757.f, 13.f, MUTED, "Click a skill to put it in the chosen place, or drag it. Right-click a place to empty it.");
+            }
+        }
+        else {
+            Write(page.place, BODY_LEFT + 10.f, 160.f, 15.f, MUTED, "Waiting for the game...");
+        }
+    }
+    ImGui::End();
+    PopStyle();
 }
 
-void BuildWindow::Draw(IDirect3DDevice9*)
-{
-    if (!open.load() || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
-        return;
-    }
-    DrawWindow();
-}
-
-bool BuildWindow::WndProc(const UINT message_id, const WPARAM wparam, LPARAM)
-{
-    if (message_id == WM_KEYDOWN && wparam == VK_ESCAPE && open.load() && !ImGui::GetIO().WantTextInput) {
-        Close();
-        return true;
-    }
-    return false;
-}
-
-void BuildWindow::DrawPage()
+void BuildPage::DrawSettings()
 {
     using namespace GwUi;
     BeginCard("Build page", ICON_FA_BOOK);
-    Toggle("Replace the game's Skills and Attributes window (K)", &options.replace,
-           "Your saved builds, the bar, attributes and every skill of your two professions, for you and your heroes. Changes apply in towns and outposts. Turn off to get the game's window back.");
-    SliderFloat("Size", &options.size, 0.6f, 1.6f, "%.2f");
-    if (Button("Put it back in the middle")) {
-        options.x = options.y = -1.f;
-    }
+    Toggle("Open the Build page with the Skills and Attributes key (K)", &options.replace,
+           "The Hero window's Build page: your saved builds, the bar, attributes and every skill of your two professions, for you and your heroes. Changes apply in towns and outposts. Turn off to get the game's window back.");
     EndCard();
 }

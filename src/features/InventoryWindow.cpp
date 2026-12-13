@@ -35,7 +35,7 @@
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
-#include "BuildWindow.h"
+#include "BuildPage.h"
 #include "HeroFrame.h"
 #include "InventoryWindow.h"
 #include "UnitFrames.h"
@@ -51,6 +51,45 @@ namespace {
 
     std::atomic<bool> window_open = false;
     std::atomic<uint32_t> inventory_agent = 0;
+
+    // the Hero window's page. Both are drawn in the place of the game's inventory window, which stays open under either.
+    enum class HeroPage { Equipment, Build };
+    std::atomic<HeroPage> hero_page = HeroPage::Equipment;
+    GW::HookEntry key_entry;
+    bool pressing = false; // game thread: a key being pressed is one of ours, not the player's
+
+    // game thread
+    void PressKey(const GW::UI::ControlAction action)
+    {
+        pressing = true;
+        GW::UI::Keypress(action);
+        pressing = false;
+    }
+
+    // The skills key brings the Build page up in the game's window's stead, and puts it away again; the inventory key,
+    // while the Build page shows, turns to the Equipment page
+    void OnGameKey(GW::HookStatus* status, const uint32_t key)
+    {
+        if (pressing || !InventoryWindow::Instance().visible) {
+            return;
+        }
+        if (key == static_cast<uint32_t>(GW::UI::ControlAction_OpenSkillsAndAttributes) && BuildPage::Instance().Enabled()) {
+            status->blocked = true;
+            const bool up = window_open.load();
+            const bool close = up && hero_page.load() == HeroPage::Build;
+            Log::Log("hero window: the skills key: %s", close ? "closing" : up ? "turning to Build" : "opening at Build");
+            if (!close) {
+                hero_page.store(HeroPage::Build);
+            }
+            if (close || !up) {
+                GW::GameThread::Enqueue([] { PressKey(GW::UI::ControlAction_ToggleInventoryWindow); });
+            }
+        }
+        else if (key == static_cast<uint32_t>(GW::UI::ControlAction_ToggleInventoryWindow) && window_open.load() && hero_page.load() == HeroPage::Build) {
+            status->blocked = true;
+            hero_page.store(HeroPage::Equipment);
+        }
+    }
     std::atomic<ULONGLONG> suspended_until = 0; // while it is later than now, the window leaves the screen to the game's own
     std::atomic<ULONGLONG> suspended_since = 0;
     std::atomic<bool> bags_open = false;  // our Bags window is up (the game's own key B toggles it)
@@ -3761,6 +3800,7 @@ void InventoryWindow::Init()
     for (const auto message : {GW::UI::UIMessage::kMouseClick, GW::UI::UIMessage::kMouseCoordsClick, GW::UI::UIMessage::kMouseUp}) {
         GW::UI::RegisterFrameUIMessageCallback(&vault_click_entry, message, OnVaultClick, 0x8000);
     }
+    GW::UI::RegisterKeydownCallback(&key_entry, OnGameKey);
 }
 
 void InventoryWindow::Update(float)
@@ -3890,6 +3930,7 @@ void InventoryWindow::Update(float)
 void InventoryWindow::Shutdown()
 {
     GW::UI::RemoveFrameUIMessageCallback(&vault_click_entry);
+    GW::UI::RemoveKeydownCallback(&key_entry);
     window_open.store(false);
     FigureCapture::Shutdown();
     WorldSnapshot::Shutdown();
@@ -3961,10 +4002,23 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     }
     const auto window = window_cached;
     const auto model = model_cached;
+    static bool was_up = false;
+    static bool building = false; // the Build page was on screen last frame
     if (!window || !model) {
         suspended_until.store(0); // the game's window is shut: the next time it opens, ours is back
+        if (was_up) {
+            was_up = false;
+            building = false;
+            hero_page.store(HeroPage::Equipment);
+        }
         return;
     }
+    was_up = true;
+    const bool build_page = hero_page.load() == HeroPage::Build;
+    if (build_page && !building) {
+        BuildPage::Instance().Opened();
+    }
+    building = build_page;
     window_open.store(true);
     WorldSnapshot::Want(true);
 
@@ -4018,7 +4072,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     const ImVec2 grip_min{game_min.x, game_min.y};
     const ImVec2 grip_max{game_max.x - 62.f * game_u, game_min.y + 30.f * game_u}; // short of the game's pin and close
     const bool gripping = options.drag_band && within(grip_min, grip_max) && !drag.active;
-    const bool turning = within({model_min.x + HOLE_LEFT * game_u, model_min.y + HOLE_TOP * game_u}, {model_min.x + HOLE_RIGHT * game_u, model_min.y + HOLE_BOTTOM * game_u}) &&
+    const bool turning = !build_page && within({model_min.x + HOLE_LEFT * game_u, model_min.y + HOLE_TOP * game_u}, {model_min.x + HOLE_RIGHT * game_u, model_min.y + HOLE_BOTTOM * game_u}) &&
                          !OverGameControl(window, game_u);
     // (once a drag has begun in one of them, the button held keeps it the game's until it is let go)
     static bool handed_over = false;
@@ -4049,7 +4103,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         over_covered = {a.x, a.y, b.x, b.y};
     }
 
-    const auto draw_list = ImGui::GetBackgroundDrawList();
+    auto draw_list = ImGui::GetBackgroundDrawList();
     const auto font = Fonts::Quest();
     const auto bold = Fonts::QuestBold();
     const auto agent_id = inventory_agent.load() ? inventory_agent.load() : GW::Agents::GetControlledCharacterId();
@@ -4062,7 +4116,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         Shadow(draw_list, face ? face : font, size / 1.15f * k, P(x, y), colour, words.c_str());
     };
     const auto text_width = [&](const float size, const std::string& words, ImFont* face = nullptr) { return TextWidth(face ? face : font, size / 1.15f * k, words.c_str()) / k; };
-    const auto press = [](const GW::UI::ControlAction action) { GW::GameThread::Enqueue([action] { GW::UI::Keypress(action); }); };
+    const auto press = [](const GW::UI::ControlAction action) { GW::GameThread::Enqueue([action] { PressKey(action); }); };
     const auto clicked = [] { return ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !drag.active; };
 
     // The game's own window is put out of sight: what was there before the game drew its interface is painted back over
@@ -4080,7 +4134,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         ImVec2 close_min, close_max;
         HeroFrame::CloseBox(place, close_min, close_max);
         const bool close_hover = Over(close_min, close_max);
-        HeroFrame::Paint(place, "Equipment", "[I]", close_hover);
+        HeroFrame::Paint(place, build_page ? "Build" : "Equipment", build_page ? "[K]" : "[I]", close_hover);
         if (close_hover && clicked()) {
             press(GW::UI::ControlAction_ToggleInventoryWindow);
         }
@@ -4115,14 +4169,17 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 hovered = i;
             }
         }
-        HeroFrame::DrawRail(place, HeroFrame::Equipment, hovered);
+        const int here = build_page ? HeroFrame::Build : HeroFrame::Equipment;
+        HeroFrame::DrawRail(place, here, hovered);
         if (hovered >= 0 && !drag.active) {
             Tooltip([hovered] { ImGui::TextUnformatted(HeroFrame::RailName(hovered)); });
-            if (hovered != HeroFrame::Equipment && clicked()) {
-                // our own Build page takes this window's place; everything else is the game's
-                if (hovered == HeroFrame::Build && BuildWindow::Instance().Enabled()) {
-                    BuildWindow::Instance().Open(origin);
-                    press(GW::UI::ControlAction_ToggleInventoryWindow);
+            if (hovered != here && clicked()) {
+                // Equipment and our Build page are this window's own; everything else is the game's
+                if (hovered == HeroFrame::Equipment) {
+                    hero_page.store(HeroPage::Equipment);
+                }
+                else if (hovered == HeroFrame::Build && BuildPage::Instance().Enabled()) {
+                    hero_page.store(HeroPage::Build);
                 }
                 else {
                     press(actions[hovered]);
@@ -4133,12 +4190,56 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
 
     // ---- the figure, drawn by the game into a picture of ours ----
     const auto figure = FigureCapture::Take(device);
-    FigureCapture::Want({model_min.x, model_min.y}, {model_max.x, model_max.y});
-    if (figure) {
+    if (!build_page) {
+        FigureCapture::Want({model_min.x, model_min.y}, {model_max.x, model_max.y});
+    }
+    if (figure && !build_page) {
         draw_list->PushClipRect(P(150.f, 98.f), P(right_x, bottom_y), true);
         draw_list->AddImage(figure, P(FIGURE_X - 233.f, FIGURE_Y - 344.f), P(FIGURE_X + 234.f, FIGURE_Y + 344.f));
         draw_list->PopClipRect();
     }
+
+    // the heroes to add, when a plus was pressed: over whichever page is showing
+    const auto draw_picker = [&] {
+        if (picking && !at_home.empty()) {
+            const auto list_min = P(PICK_LEFT, PICK_TOP);
+            const auto list_max = P(pick_right, pick_bottom);
+            const bool outside = !within(list_min, list_max);
+            over_covered = {}; // from here the list is what the mouse is on
+            draw_list->AddRectFilled(list_min, list_max, IM_COL32(16, 14, 13, 250));
+            draw_list->AddRect(list_min, list_max, IM_COL32(120, 104, 76, 255));
+            static const char* const professions[] = {"", "Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish"};
+            for (size_t i = 0; i < at_home.size(); i++) {
+                const auto& hero = *at_home[i];
+                const float x = PICK_LEFT + 6.f + PICK_WIDE * static_cast<float>(i % 4);
+                const float y = PICK_TOP + 6.f + PICK_TALL * static_cast<float>(i / 4);
+                const auto cell_min = P(x, y);
+                const auto cell_max = P(x + PICK_WIDE - 4.f, y + PICK_TALL - 2.f);
+                const bool over = Over(cell_min, cell_max);
+                draw_list->AddRectFilled(cell_min, cell_max, over ? IM_COL32(92, 76, 48, 255) : IM_COL32(34, 31, 28, 235));
+                const std::string shown = HeroName(hero.hero_id, &hero);
+                const Member as_member{0, hero.hero_id, static_cast<uint32_t>(hero.primary)};
+                if (const auto portrait = PortraitOf(as_member); portrait && *portrait) {
+                    draw_list->AddImage(*portrait, P(x + 2.f, y + 2.f), P(x + 42.f, y + 42.f), {0.18f, 0.08f}, {0.82f, 0.66f});
+                }
+                else if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(hero.primary)); icon && *icon) {
+                    draw_list->AddImage(*icon, P(x + 8.f, y + 8.f), P(x + 36.f, y + 36.f));
+                }
+                const auto primary = static_cast<uint32_t>(hero.primary);
+                const float fit = std::min(16.25f, 16.25f * 136.f / std::max(1.f, text_width(16.25f, shown)));
+                text(x + 46.f, y + 3.f, fit, CREAM, shown);
+                text(x + 46.f, y + 23.f, 13.75f, IM_COL32(178, 170, 150, 255), std::format("Level {} {}", hero.level, primary < std::size(professions) ? professions[primary] : ""));
+                if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                    picking = false;
+                    GW::GameThread::Enqueue([id = hero.hero_id] { GW::PartyMgr::AddHero(id); });
+                }
+            }
+            // a press anywhere else puts the list away (the plus that opened it sees to itself)
+            if (outside && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !within(P(425.f, 106.f), P(969.f, 136.f))) {
+                picking = false;
+            }
+        }
+    };
 
     // ---- the party, as the Hero window's tabs: eight places. A face for each of yours; a plus where a hero could be added;
     // a figure where henchmen or other players sit; a lock where this area allows no more. ----
@@ -4227,6 +4328,23 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 }
             }
         }
+    }
+
+    if (build_page) {
+        const auto members = Members();
+        std::string who = "Your build";
+        for (const auto& member : members) {
+            if (member.agent_id == agent_id && member.hero_id != GW::Constants::HeroID::NoHero) {
+                who = HeroName(member.hero_id, GW::PartyMgr::GetHeroInfo(member.hero_id));
+            }
+        }
+        const bool covered = picking;
+        BuildPage::Instance().DrawContent(place, agent_id, is_hero, who, covered);
+        // over the page's own windows
+        draw_list = ImGui::GetForegroundDrawList();
+        draw_picker();
+        over_covered = {};
+        return;
     }
 
     if (!inventory) {
@@ -4807,44 +4925,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             Tooltip([&pet_name] { ImGui::TextUnformatted(pet_name.c_str()); });
         }
     }
-    if (picking && !at_home.empty()) {
-        const auto list_min = P(PICK_LEFT, PICK_TOP);
-        const auto list_max = P(pick_right, pick_bottom);
-        const bool outside = !within(list_min, list_max);
-        over_covered = {}; // from here the list is what the mouse is on
-        draw_list->AddRectFilled(list_min, list_max, IM_COL32(16, 14, 13, 250));
-        draw_list->AddRect(list_min, list_max, IM_COL32(120, 104, 76, 255));
-        static const char* const professions[] = {"", "Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish"};
-        for (size_t i = 0; i < at_home.size(); i++) {
-            const auto& hero = *at_home[i];
-            const float x = PICK_LEFT + 6.f + PICK_WIDE * static_cast<float>(i % 4);
-            const float y = PICK_TOP + 6.f + PICK_TALL * static_cast<float>(i / 4);
-            const auto cell_min = P(x, y);
-            const auto cell_max = P(x + PICK_WIDE - 4.f, y + PICK_TALL - 2.f);
-            const bool over = Over(cell_min, cell_max);
-            draw_list->AddRectFilled(cell_min, cell_max, over ? IM_COL32(92, 76, 48, 255) : IM_COL32(34, 31, 28, 235));
-            const std::string shown = HeroName(hero.hero_id, &hero);
-            const Member as_member{0, hero.hero_id, static_cast<uint32_t>(hero.primary)};
-            if (const auto portrait = PortraitOf(as_member); portrait && *portrait) {
-                draw_list->AddImage(*portrait, P(x + 2.f, y + 2.f), P(x + 42.f, y + 42.f), {0.18f, 0.08f}, {0.82f, 0.66f});
-            }
-            else if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(hero.primary)); icon && *icon) {
-                draw_list->AddImage(*icon, P(x + 8.f, y + 8.f), P(x + 36.f, y + 36.f));
-            }
-            const auto primary = static_cast<uint32_t>(hero.primary);
-            const float fit = std::min(16.25f, 16.25f * 136.f / std::max(1.f, text_width(16.25f, shown)));
-            text(x + 46.f, y + 3.f, fit, CREAM, shown);
-            text(x + 46.f, y + 23.f, 13.75f, IM_COL32(178, 170, 150, 255), std::format("Level {} {}", hero.level, primary < std::size(professions) ? professions[primary] : ""));
-            if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                picking = false;
-                GW::GameThread::Enqueue([id = hero.hero_id] { GW::PartyMgr::AddHero(id); });
-            }
-        }
-        // a press anywhere else puts the list away (the plus that opened it sees to itself)
-        if (outside && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !within(P(425.f, 106.f), P(969.f, 136.f))) {
-            picking = false;
-        }
-    }
+    draw_picker();
     over_covered = {};
 
     KitPrompt(font, k, min, max, 92.f);
