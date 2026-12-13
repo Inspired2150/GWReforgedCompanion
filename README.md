@@ -102,6 +102,9 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
   game's own template files), the bar, attributes and every skill of your two professions, with search and filters, for you or
   any hero picked in the tabs. Loading a build says which of its skills you do not have. Builds change in towns and outposts,
   as in the game. It can be switched off to get the game's window back.
+- A **Quest Log** page in the Hero window takes the place of the game's Quest Log (J), laid out like Guild Wars 2's Story
+  Journal: quests in their groups, and the chosen one's objectives, story and rewards, with abandoning and travel. It can be
+  switched off to get the game's window back.
 - A right-click menu on any item: deposit or withdraw it and everything like it, open its wiki page, destroy it, or
   identify or salvage everything of a quality with a kit.
 

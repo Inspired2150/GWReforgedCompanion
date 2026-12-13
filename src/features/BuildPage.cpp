@@ -14,6 +14,7 @@
 #include <GWCA/Managers/SkillbarMgr.h>
 
 #include "../core/BuildRules.h"
+#include "../core/EncString.h"
 #include "../core/Fonts.h"
 #include "../core/GameData.h"
 #include "../core/GwTooltip.h"
@@ -26,6 +27,7 @@
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "BuildPage.h"
+#include "HeroWidgets.h"
 #include "WorldMapConstants.h"
 
 #include <fstream>
@@ -33,14 +35,11 @@
 namespace {
     using BuildRules::Build;
     using HeroFrame::Place;
+    using namespace HeroWidgets;
 
     BuildPage::Options options;
     std::atomic<bool> fresh = true; // the page has just come up: what was held for the last look is forgotten
 
-    constexpr ImU32 WHITE = IM_COL32(240, 238, 232, 255);
-    constexpr ImU32 CREAM = IM_COL32(236, 226, 204, 255);
-    constexpr ImU32 MUTED = IM_COL32(158, 152, 140, 255);
-    constexpr ImU32 GOLD = IM_COL32(230, 208, 140, 255);
     constexpr ImU32 GREEN = IM_COL32(120, 225, 90, 255);
 
     constexpr const char* PROFESSIONS[11] = {"None", "Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish"};
@@ -351,35 +350,6 @@ namespace {
 
     // ---- drawing ----
 
-    void Write(const Place& place, const float x, const float y, const float size, const ImU32 colour, const std::string& words)
-    {
-        const auto font = Fonts::Quest();
-        const auto pixels = size / 1.15f * place.k * Fonts::HudScale();
-        const auto at = place.At(x, y);
-        place.draw_list->AddText(font, pixels, {at.x + 1.f, at.y + 2.f}, IM_COL32(0, 0, 0, 220), words.c_str());
-        place.draw_list->AddText(font, pixels, at, colour, words.c_str());
-    }
-
-    float WidthOf(const Place& place, const float size, const std::string& words)
-    {
-        return Fonts::Quest()->CalcTextSizeA(size / 1.15f * place.k * Fonts::HudScale(), FLT_MAX, 0.f, words.c_str()).x / place.k;
-    }
-
-    void Fill(const Place& place, const float x0, const float y0, const float x1, const float y1, const ImU32 colour) { place.draw_list->AddRectFilled(place.At(x0, y0), place.At(x1, y1), colour); }
-
-    void Rim(const Place& place, const float x0, const float y0, const float x1, const float y1, const ImU32 colour, const float thick = 1.f)
-    {
-        place.draw_list->AddRect(place.At(x0, y0), place.At(x1, y1), colour, 0.f, 0, std::max(1.f, std::round(thick * place.k)));
-    }
-
-    // A dark plate as Guild Wars 2 lays under a part of a page: nearly black, a black edge and a faint light line along its top
-    void Plate(const Place& place, const float x0, const float y0, const float x1, const float y1, const int alpha = 150)
-    {
-        Fill(place, x0, y0, x1, y1, IM_COL32(7, 8, 9, alpha));
-        Rim(place, x0, y0, x1, y1, IM_COL32(0, 0, 0, 200));
-        place.draw_list->AddLine(place.At(x0 + 1.f, y0 + 1.f), place.At(x1 - 1.f, y0 + 1.f), IM_COL32(210, 200, 180, 34));
-    }
-
     void Image(const Place& place, const std::string& name, const float x0, const float y0, const float x1, const float y1, const ImU32 tint = IM_COL32_WHITE, const ImVec2 uv0 = {0.f, 0.f}, const ImVec2 uv1 = {1.f, 1.f})
     {
         if (const auto picture = Art(name)) {
@@ -400,33 +370,6 @@ namespace {
         const float mid = std::min(x1, dark_from + (x1 - dark_from) * 0.35f);
         place.draw_list->AddRectFilledMultiColor(place.At(dark_from, y0), place.At(mid, y1), clear, dark, dark, clear);
         place.draw_list->AddRectFilled(place.At(mid, y0), place.At(x1, y1), dark);
-    }
-
-    // A place for the mouse: ImGui's own button, unseen
-    bool Hit(const Place& place, const char* id, const float x0, const float y0, const float x1, const float y1)
-    {
-        const auto min = place.At(x0, y0);
-        const auto max = place.At(x1, y1);
-        ImGui::SetCursorScreenPos(min);
-        return ImGui::InvisibleButton(id, {std::max(1.f, max.x - min.x), std::max(1.f, max.y - min.y)});
-    }
-
-    void Tip(const std::string& words)
-    {
-        GwTooltip::Begin();
-        ImGui::TextUnformatted(words.c_str());
-        GwTooltip::End();
-    }
-
-    bool Button(const Place& place, const char* id, const float x, const float y, const float width, const float height, const std::string& label, const bool lit = false, const bool enabled = true)
-    {
-        const bool clicked = Hit(place, id, x, y, x + width, y + height) && enabled;
-        const bool hovered = enabled && ImGui::IsItemHovered();
-        Fill(place, x, y, x + width, y + height, lit ? IM_COL32(66, 56, 36, 255) : hovered ? IM_COL32(44, 38, 28, 250) : IM_COL32(9, 8, 8, 238));
-        Rim(place, x, y, x + width, y + height, lit || hovered ? IM_COL32(168, 148, 100, 255) : IM_COL32(70, 62, 46, 255));
-        const auto wide = WidthOf(place, 14.f, label);
-        Write(place, x + (width - wide) / 2.f, y + (height - 14.f) / 2.f - 1.f, 14.f, !enabled ? IM_COL32(110, 106, 98, 255) : lit ? GOLD : WHITE, label);
-        return clicked;
     }
 
     // A drop-down as Guild Wars 2's: black, with a small white triangle
@@ -492,6 +435,46 @@ namespace {
             }
         }
         SkillTooltip::Show(static_cast<GW::Constants::SkillID>(skill.id), rank, 0.f, note.empty() ? nullptr : note.c_str());
+    }
+
+    // The game's own description of an attribute, decoded once
+    std::string AttributeText(const uint32_t attribute)
+    {
+        static std::map<uint32_t, std::unique_ptr<EncString>> texts;
+        const auto info = GW::SkillbarMgr::GetAttributeConstantData(static_cast<GW::Constants::Attribute>(attribute));
+        if (!info || !info->desc_id) {
+            return {};
+        }
+        auto& text = texts[attribute];
+        if (!text) {
+            text = std::make_unique<EncString>(info->desc_id);
+        }
+        return text->string();
+    }
+
+    void DescribeAttribute(const uint32_t attribute, const int rank, const int level)
+    {
+        GwTooltip::Begin();
+        const auto k = ImGui::GetFontSize() / 16.f;
+        ImGui::TextColored({0.96f, 0.84f, 0.55f, 1.f}, "%s", AttributeName(attribute));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 340.f * k);
+        if (const auto text = AttributeText(attribute); !text.empty()) {
+            ImGui::TextUnformatted(text.c_str());
+        }
+        ImGui::Spacing();
+        ImGui::TextColored({0.47f, 0.88f, 0.35f, 1.f}, "Rank %d", level);
+        if (level > rank) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("(%d bought with points, %d from runes and gear)", rank, level - rank);
+        }
+        if (rank < BuildRules::HIGHEST) {
+            ImGui::TextDisabled("Next rank costs %d points.", BuildRules::CostOf(static_cast<uint8_t>(rank + 1)) - BuildRules::CostOf(static_cast<uint8_t>(rank)));
+        }
+        if (rank) {
+            ImGui::TextDisabled("Lowering it gives back %d.", BuildRules::CostOf(static_cast<uint8_t>(rank)) - BuildRules::CostOf(static_cast<uint8_t>(rank - 1)));
+        }
+        ImGui::PopTextWrapPos();
+        GwTooltip::End();
     }
 
     bool Matches(const ItemSearch::Query& query, const BuildRules::Skill& skill)
@@ -689,13 +672,9 @@ namespace {
                 }
                 y += STEP;
             }
-            // the rest of the list as Guild Wars 2 leaves its storage: empty places
-            for (bool first = true; y + STEP - 3.f <= BOTTOM; y += STEP, first = false) {
-                Fill(inner, LIST_LEFT, y, right, y + STEP - 3.f, IM_COL32(16, 11, 8, 105));
-                if (first) {
-                    const std::string words = list.empty() ? "No saved builds yet" : "Empty Space";
-                    Write(inner, (LIST_LEFT + right - WidthOf(inner, 14.f, words)) / 2.f, y + 10.f, 14.f, MUTED, words);
-                }
+            if (shown.empty()) {
+                const std::string words = list.empty() ? "No saved builds yet" : "None match";
+                Write(inner, (LIST_LEFT + right - WidthOf(inner, 14.f, words)) / 2.f, y + 10.f, 14.f, MUTED, words);
             }
             ImGui::SetCursorScreenPos(start);
             ImGui::Dummy({1.f, (STEP * static_cast<float>(shown.size())) * place.k});
@@ -888,6 +867,11 @@ namespace {
                 place.draw_list->AddQuadFilled(place.At(mx, my - 5.f), place.At(mx + 3.6f, my), place.At(mx, my + 5.f), place.At(mx - 3.6f, my), mark < rank ? IM_COL32(232, 240, 196, 255) : IM_COL32(0, 0, 0, 190));
             }
             ImGui::PushID(static_cast<int>(id));
+            // the painting, emblem and name tell what the attribute does; the buttons beside them have the mouse to themselves
+            Hit(place, "##about", X, y, END - 80.f, y + tall);
+            if (ImGui::IsItemHovered()) {
+                DescribeAttribute(id, rank, level);
+            }
             auto lowered = build;
             auto raised = build;
             const bool can_lower = page.editable && BuildRules::Lower(lowered, id);
@@ -1134,40 +1118,6 @@ namespace {
         ImGui::PopStyleVar(3);
     }
 
-    // An ImGui window over part of the page, so that its pieces take the mouse and the keys
-    bool Region(const char* id, const Place& place, const float x0, const float y0, const float x1, const float y1, const bool covered)
-    {
-        const auto from = place.At(x0, y0);
-        const auto to = place.At(x1, y1);
-        ImGui::SetNextWindowPos(from);
-        ImGui::SetNextWindowSize({to.x - from.x, to.y - from.y});
-        auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse;
-        if (covered) {
-            flags |= ImGuiWindowFlags_NoMouseInputs;
-        }
-        return ImGui::Begin(id, nullptr, flags);
-    }
-
-    void PushStyle(const float k)
-    {
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
-        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, std::max(6.f, 10.f * k));
-        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.f);
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(8, 6, 5, 190));
-        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(52, 44, 30, 255));
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(0, 0, 0, 170));
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, IM_COL32(122, 116, 88, 255));
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, IM_COL32(156, 148, 112, 255));
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, IM_COL32(186, 176, 132, 255));
-        ImGui::PushStyleColor(ImGuiCol_Text, WHITE);
-    }
-
-    void PopStyle()
-    {
-        ImGui::PopStyleColor(7);
-        ImGui::PopStyleVar(4);
-    }
 } // namespace
 
 void BuildPage::Init()

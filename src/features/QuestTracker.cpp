@@ -21,6 +21,7 @@
 #include "../core/QuestGuard.h"
 #include "../core/QuestMarkers.h"
 #include "../core/Fonts.h"
+#include "../core/GameText.h"
 #include "../core/GameData.h"
 #include "../core/Log.h"
 #include "../core/Settings.h"
@@ -74,41 +75,6 @@ namespace {
         }
     }
 
-    void TravelToClosest(const GW::Constants::MapID destination)
-    {
-        if (destination == GW::Constants::MapID::None) {
-            return;
-        }
-        if (IsOutpost(GW::Map::GetMapInfo(destination))) {
-            GW::Map::Travel(destination);
-            return;
-        }
-        GW::Vec2f target;
-        if (!WorldMap::MarkerPosition(destination, target)) {
-            GW::Map::Travel(destination);
-            return;
-        }
-        auto best = FLT_MAX;
-        auto best_map = destination;
-        for (uint32_t i = 1; i < static_cast<uint32_t>(GW::Constants::MapID::Count); i++) {
-            const auto map = static_cast<GW::Constants::MapID>(i);
-            const auto area = GW::Map::GetMapInfo(map);
-            if (!IsOutpost(area)) {
-                continue;
-            }
-            GW::Vec2f marker;
-            if (!WorldMap::MarkerPosition(map, marker)) {
-                continue;
-            }
-            const auto distance = (marker.x - target.x) * (marker.x - target.x) + (marker.y - target.y) * (marker.y - target.y);
-            if (distance < best) {
-                best = distance;
-                best_map = map;
-            }
-        }
-        GW::Map::Travel(best_map);
-    }
-
     void __cdecl OnQuestLogRow(GW::UI::InteractionMessage* message, void* wparam, void* lparam)
     {
         GW::Hook::EnterHook();
@@ -122,7 +88,7 @@ namespace {
                 if (last_quest_click != 0 && now - last_quest_click < 250) {
                     const auto quest_id = static_cast<GW::Constants::QuestID>(packet->child_offset_id & 0xffff);
                     if (const auto quest = GW::QuestMgr::GetQuest(quest_id)) {
-                        TravelToClosest(quest->map_to);
+                        QuestTracker::TravelTo(quest->map_to);
                     }
                 }
                 last_quest_click = now;
@@ -153,22 +119,11 @@ namespace {
         force_update = true;
     }
 
-    // A quest's objectives arrive as one encoded string, one entry per objective
     std::vector<std::unique_ptr<Objective>> ParseObjectives(const wchar_t* text)
     {
         std::vector<std::unique_ptr<Objective>> parsed;
-        const wchar_t* current = text;
-        while (current) {
-            const wchar_t* next = wcschr(current, 0x2);
-            const auto length = next ? static_cast<size_t>(next - current) : wcslen(current);
-            auto encoded = std::wstring(current, length);
-            const auto content_start = encoded.find(0x10a);
-            if (content_start == std::wstring::npos) {
-                break;
-            }
-            encoded = encoded.substr(content_start + 1, encoded.size() - content_start - 2);
-            parsed.push_back(std::make_unique<Objective>(encoded.c_str(), *current == 0x2af5));
-            current = next ? next + 1 : nullptr;
+        for (const auto& objective : GameText::Objectives(text)) {
+            parsed.push_back(std::make_unique<Objective>(objective.encoded.c_str(), objective.done));
         }
         return parsed;
     }
@@ -628,6 +583,43 @@ void QuestTracker::SetHeadingProvider(HeadingProvider provider)
 {
     heading_provider = std::move(provider);
 }
+
+void QuestTracker::TravelTo(const GW::Constants::MapID destination)
+{
+    if (destination == GW::Constants::MapID::None) {
+        return;
+    }
+    if (IsOutpost(GW::Map::GetMapInfo(destination))) {
+        GW::Map::Travel(destination);
+        return;
+    }
+    GW::Vec2f target;
+    if (!WorldMap::MarkerPosition(destination, target)) {
+        GW::Map::Travel(destination);
+        return;
+    }
+    auto best = FLT_MAX;
+    auto best_map = destination;
+    for (uint32_t i = 1; i < static_cast<uint32_t>(GW::Constants::MapID::Count); i++) {
+        const auto map = static_cast<GW::Constants::MapID>(i);
+        const auto area = GW::Map::GetMapInfo(map);
+        if (!IsOutpost(area)) {
+            continue;
+        }
+        GW::Vec2f marker;
+        if (!WorldMap::MarkerPosition(map, marker)) {
+            continue;
+        }
+        const auto distance = (marker.x - target.x) * (marker.x - target.x) + (marker.y - target.y) * (marker.y - target.y);
+        if (distance < best) {
+            best = distance;
+            best_map = map;
+        }
+    }
+    GW::Map::Travel(best_map);
+}
+
+bool QuestTracker::DoubleClickTravels() { return options.double_click_to_travel; }
 
 void QuestTracker::Init()
 {

@@ -2,6 +2,7 @@
 
 #include "core/Feature.h"
 #include "features/BuildPage.h"
+#include "features/QuestPage.h"
 #include "features/ActionBar.h"
 #include "features/DamageMeter.h"
 #include "features/ExperienceBar.h"
@@ -44,6 +45,7 @@ namespace {
             Features::Add(&Minimap::Instance());
             Features::Add(&InventoryWindow::Instance());
             Features::Add(&BuildPage::Instance());
+            Features::Add(&QuestPage::Instance());
             Features::Add(&ItemTools::Instance());
             Features::Add(&TravelWheel::Instance());
             Features::Add(&CompanionWindow::Instance());

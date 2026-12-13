@@ -25,6 +25,7 @@
 #include "../core/Fonts.h"
 #include "../core/GameData.h"
 #include "../core/GameDat.h"
+#include "../core/GameText.h"
 #include "../core/GameTooltip.h"
 #include "../core/GwTooltip.h"
 #include "../core/ItemSearch.h"
@@ -36,6 +37,7 @@
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "BuildPage.h"
+#include "QuestPage.h"
 #include "HeroFrame.h"
 #include "InventoryWindow.h"
 #include "UnitFrames.h"
@@ -53,7 +55,7 @@ namespace {
     std::atomic<uint32_t> inventory_agent = 0;
 
     // the Hero window's page. Both are drawn in the place of the game's inventory window, which stays open under either.
-    enum class HeroPage { Equipment, Build };
+    enum class HeroPage { Equipment, Build, Quests };
     std::atomic<HeroPage> hero_page = HeroPage::Equipment;
     GW::HookEntry key_entry;
     bool pressing = false; // game thread: a key being pressed is one of ours, not the player's
@@ -66,26 +68,33 @@ namespace {
         pressing = false;
     }
 
-    // The skills key brings the Build page up in the game's window's stead, and puts it away again; the inventory key,
-    // while the Build page shows, turns to the Equipment page
+    // The skills key brings the Build page up in the game's window's stead and the quest log's key the Quest page; the same
+    // key puts the window away again. The inventory key, while another page shows, turns to Equipment.
     void OnGameKey(GW::HookStatus* status, const uint32_t key)
     {
         if (pressing || !InventoryWindow::Instance().visible) {
             return;
         }
+        auto page = HeroPage::Equipment;
         if (key == static_cast<uint32_t>(GW::UI::ControlAction_OpenSkillsAndAttributes) && BuildPage::Instance().Enabled()) {
+            page = HeroPage::Build;
+        }
+        else if (key == static_cast<uint32_t>(GW::UI::ControlAction_OpenQuestLog) && QuestPage::Instance().Enabled()) {
+            page = HeroPage::Quests;
+        }
+        const bool up = window_open.load();
+        if (page != HeroPage::Equipment) {
             status->blocked = true;
-            const bool up = window_open.load();
-            const bool close = up && hero_page.load() == HeroPage::Build;
-            Log::Log("hero window: the skills key: %s", close ? "closing" : up ? "turning to Build" : "opening at Build");
+            const bool close = up && hero_page.load() == page;
+            Log::Log("hero window: the key for page %d: %s", static_cast<int>(page), close ? "closing" : up ? "turning to it" : "opening at it");
             if (!close) {
-                hero_page.store(HeroPage::Build);
+                hero_page.store(page);
             }
             if (close || !up) {
                 GW::GameThread::Enqueue([] { PressKey(GW::UI::ControlAction_ToggleInventoryWindow); });
             }
         }
-        else if (key == static_cast<uint32_t>(GW::UI::ControlAction_ToggleInventoryWindow) && window_open.load() && hero_page.load() == HeroPage::Build) {
+        else if (key == static_cast<uint32_t>(GW::UI::ControlAction_ToggleInventoryWindow) && up && hero_page.load() != HeroPage::Equipment) {
             status->blocked = true;
             hero_page.store(HeroPage::Equipment);
         }
@@ -304,6 +313,9 @@ namespace {
     constexpr ImU32 TIP_GREY = IM_COL32(170, 170, 170, 255);
     constexpr ImU32 TIP_GREEN = IM_COL32(70, 230, 60, 255);
 
+    using GameLine = GameText::Line;
+    std::vector<GameLine> GameLines(const std::string& raw) { return GameText::Lines(raw); }
+
     // The game's text with its colours still in it, as tags
     const std::string& DecodedRaw(const std::wstring& encoded)
     {
@@ -317,98 +329,6 @@ namespace {
             entry = std::make_unique<EncString>(encoded.c_str(), false);
         }
         return entry->string();
-    }
-
-    ImU32 TagColor(const std::string& value)
-    {
-        if (value.size() == 7 && value[0] == '#') {
-            const auto rgb = static_cast<uint32_t>(std::strtoul(value.c_str() + 1, nullptr, 16));
-            return IM_COL32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 255);
-        }
-        if (value == "@ItemBasic" || value == "@ItemCommon") {
-            return TIP_WHITE;
-        }
-        if (value == "@ItemDull") {
-            return TIP_GREY;
-        }
-        if (value == "@ItemBonus") {
-            return TIP_GREEN; // Guild Wars 2 writes what an item adds in green
-        }
-        if (value == "@ItemEnhance") {
-            return IM_COL32(85, 170, 255, 255);
-        }
-        if (value == "@ItemUncommon") {
-            return IM_COL32(190, 120, 255, 255);
-        }
-        if (value == "@ItemRare") {
-            return IM_COL32(255, 204, 92, 255);
-        }
-        if (value == "@ItemUnique") {
-            return IM_COL32(96, 235, 96, 255);
-        }
-        static std::set<std::string> unknown;
-        if (unknown.insert(value).second) {
-            Log::Log("item text: unknown colour %s", value.c_str());
-        }
-        return TIP_WHITE;
-    }
-
-    // One line of the game's text: its coloured runs, its words alone, and the colour tag it starts with
-    struct GameLine {
-        std::vector<GwTooltip::Span> spans;
-        std::string plain;
-        std::string tag;
-    };
-
-    std::vector<GameLine> GameLines(const std::string& raw)
-    {
-        std::vector<GameLine> lines;
-        GameLine line;
-        std::vector<std::string> tags;
-        std::string run;
-        const auto end_run = [&] {
-            if (!run.empty()) {
-                if (line.spans.empty()) {
-                    line.tag = tags.empty() ? std::string() : tags.back();
-                }
-                line.plain += run;
-                line.spans.push_back({run, tags.empty() ? TIP_WHITE : TagColor(tags.back())});
-                run.clear();
-            }
-        };
-        const auto end_line = [&] {
-            end_run();
-            if (line.plain.find_first_not_of(' ') != std::string::npos) {
-                lines.push_back(std::move(line));
-            }
-            line = {};
-        };
-        for (size_t i = 0; i < raw.size(); i++) {
-            if (raw[i] == '\n' || raw[i] == '\r') {
-                end_line();
-                continue;
-            }
-            const auto close = raw[i] == '<' ? raw.find('>', i) : std::string::npos;
-            if (close == std::string::npos) {
-                run += raw[i];
-                continue;
-            }
-            const auto tag = raw.substr(i + 1, close - i - 1);
-            i = close;
-            if (tag == "brx" || tag == "br" || tag == "p") {
-                end_line();
-            }
-            else if (tag.starts_with("c=")) {
-                end_run();
-                tags.push_back(tag.substr(2));
-            }
-            else if (tag == "/c" && !tags.empty()) {
-                end_run();
-                tags.pop_back();
-            }
-        }
-        end_line();
-        return lines;
     }
 
     // Adds the game's text as it stands; `gap` goes above the first line of it
@@ -4003,22 +3923,29 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     const auto window = window_cached;
     const auto model = model_cached;
     static bool was_up = false;
-    static bool building = false; // the Build page was on screen last frame
+    static HeroPage shown_page = HeroPage::Equipment; // the page on screen last frame
     if (!window || !model) {
         suspended_until.store(0); // the game's window is shut: the next time it opens, ours is back
         if (was_up) {
             was_up = false;
-            building = false;
+            shown_page = HeroPage::Equipment;
             hero_page.store(HeroPage::Equipment);
         }
         return;
     }
     was_up = true;
-    const bool build_page = hero_page.load() == HeroPage::Build;
-    if (build_page && !building) {
-        BuildPage::Instance().Opened();
+    const auto page = hero_page.load();
+    const bool build_page = page == HeroPage::Build;
+    const bool quest_page = page == HeroPage::Quests;
+    if (page != shown_page) {
+        if (build_page) {
+            BuildPage::Instance().Opened();
+        }
+        if (quest_page) {
+            QuestPage::Instance().Opened();
+        }
+        shown_page = page;
     }
-    building = build_page;
     window_open.store(true);
     WorldSnapshot::Want(true);
 
@@ -4072,7 +3999,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     const ImVec2 grip_min{game_min.x, game_min.y};
     const ImVec2 grip_max{game_max.x - 62.f * game_u, game_min.y + 30.f * game_u}; // short of the game's pin and close
     const bool gripping = options.drag_band && within(grip_min, grip_max) && !drag.active;
-    const bool turning = !build_page && within({model_min.x + HOLE_LEFT * game_u, model_min.y + HOLE_TOP * game_u}, {model_min.x + HOLE_RIGHT * game_u, model_min.y + HOLE_BOTTOM * game_u}) &&
+    const bool turning = page == HeroPage::Equipment && within({model_min.x + HOLE_LEFT * game_u, model_min.y + HOLE_TOP * game_u}, {model_min.x + HOLE_RIGHT * game_u, model_min.y + HOLE_BOTTOM * game_u}) &&
                          !OverGameControl(window, game_u);
     // (once a drag has begun in one of them, the button held keeps it the game's until it is let go)
     static bool handed_over = false;
@@ -4134,7 +4061,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         ImVec2 close_min, close_max;
         HeroFrame::CloseBox(place, close_min, close_max);
         const bool close_hover = Over(close_min, close_max);
-        HeroFrame::Paint(place, build_page ? "Build" : "Equipment", build_page ? "[K]" : "[I]", close_hover);
+        HeroFrame::Paint(place, quest_page ? "Quest Log" : build_page ? "Build" : "Equipment", quest_page ? "[J]" : build_page ? "[K]" : "[I]", close_hover);
         if (close_hover && clicked()) {
             press(GW::UI::ControlAction_ToggleInventoryWindow);
         }
@@ -4169,7 +4096,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 hovered = i;
             }
         }
-        const int here = build_page ? HeroFrame::Build : HeroFrame::Equipment;
+        const int here = quest_page ? HeroFrame::Quests : build_page ? HeroFrame::Build : HeroFrame::Equipment;
         HeroFrame::DrawRail(place, here, hovered);
         if (hovered >= 0 && !drag.active) {
             Tooltip([hovered] { ImGui::TextUnformatted(HeroFrame::RailName(hovered)); });
@@ -4181,6 +4108,9 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 else if (hovered == HeroFrame::Build && BuildPage::Instance().Enabled()) {
                     hero_page.store(HeroPage::Build);
                 }
+                else if (hovered == HeroFrame::Quests && QuestPage::Instance().Enabled()) {
+                    hero_page.store(HeroPage::Quests);
+                }
                 else {
                     press(actions[hovered]);
                 }
@@ -4190,13 +4120,21 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
 
     // ---- the figure, drawn by the game into a picture of ours ----
     const auto figure = FigureCapture::Take(device);
-    if (!build_page) {
+    if (page == HeroPage::Equipment) {
         FigureCapture::Want({model_min.x, model_min.y}, {model_max.x, model_max.y});
     }
-    if (figure && !build_page) {
+    if (figure && page == HeroPage::Equipment) {
         draw_list->PushClipRect(P(150.f, 98.f), P(right_x, bottom_y), true);
         draw_list->AddImage(figure, P(FIGURE_X - 233.f, FIGURE_Y - 344.f), P(FIGURE_X + 234.f, FIGURE_Y + 344.f));
         draw_list->PopClipRect();
+    }
+
+    // quests are yours alone: no party tabs over them
+    if (quest_page) {
+        picking = false;
+        over_covered = {};
+        QuestPage::Instance().DrawContent(place);
+        return;
     }
 
     // the heroes to add, when a plus was pressed: over whichever page is showing

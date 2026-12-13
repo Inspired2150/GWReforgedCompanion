@@ -2,6 +2,10 @@
 
 #include "../core/Feature.h"
 
+namespace GW::Constants {
+    enum class MapID : uint32_t;
+}
+
 // The quest tracker in the top right corner, laid out like Guild Wars 2's: your active quest, your story quest, and the
 // other quests you can do where you are.
 class QuestTracker : public Panel {
@@ -39,6 +43,11 @@ public:
     // ...and where on this map the way to it leads.
     using HeadingProvider = std::function<bool(float& x, float& y)>;
     static void SetHeadingProvider(HeadingProvider provider);
+
+    // To the map, or else to the closest outpost to it (the game's thread or the drawing one)
+    static void TravelTo(GW::Constants::MapID destination);
+    // Whether double-clicking a quest in a list travels to it
+    static bool DoubleClickTravels();
 
     void Init() override;
     void Update(float delta) override;
