@@ -16,6 +16,7 @@
 
 #include "../core/Fonts.h"
 #include "../core/GameData.h"
+#include "../core/GwCheckBox.h"
 #include "../core/HallOfMonuments.h"
 #include "../core/Log.h"
 #include "../core/MapIcons.h"
@@ -592,38 +593,86 @@ namespace {
         return !tooltip_text.empty();
     }
 
+    // A heading as Guild Wars 2's options window has them: larger, white, at the margin, with its settings set in under it
+    void OptionsHeading(const char* text)
+    {
+        const auto size = ImGui::GetFontSize() * 1.2f;
+        const auto at = ImGui::GetCursorScreenPos();
+        const auto font = Fonts::Quest();
+        Text(ImGui::GetWindowDrawList(), font, size, at, IM_COL32(255, 255, 255, 255), text);
+        ImGui::Dummy({font->CalcTextSizeA(size, FLT_MAX, 0.f, text).x, size + 3.f * GwUi::Scale()});
+    }
+
+    // The elite skill filters, in the bottom left of the world map, dressed as Guild Wars 2's options are
     void DrawEliteSettings()
     {
         static constexpr const char* profession_names[] = {"Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish"};
+        static IDirect3DTexture9** backdrop = nullptr;
+        if (!backdrop) {
+            backdrop = Textures::FromAsset("gw2/options/backdrop.png");
+        }
         const auto scale = GwUi::Scale();
         ImGui::SetNextWindowPos({20.f * scale, ImGui::GetIO().DisplaySize.y - 20.f * scale}, ImGuiCond_Always, {0.f, 1.f});
-        ImGui::SetNextWindowSizeConstraints({240.f * scale, 0.f}, {330.f * scale, FLT_MAX});
-        GwUi::PushTheme();
-        if (ImGui::Begin("Elite skill locations", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav)) {
-            ImGui::Checkbox("Show elite skill locations", &options.show_elite_skills);
-            ImGui::Checkbox("Missing", &options.elite_show_missing);
-            ImGui::SameLine();
-            ImGui::Checkbox("Collected", &options.elite_show_collected);
-            ImGui::Separator();
-            ImGui::TextDisabled("Professions");
-            if (ImGui::SmallButton("All")) {
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {14.f * scale, 12.f * scale});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {10.f * scale, 0.f});
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {12.f * scale, 2.f * scale});
+        ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(9, 8, 8, 235));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(40, 34, 26, 245));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(62, 52, 36, 255));
+        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(96, 86, 66, 255));
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(232, 228, 218, 255));
+        constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBackground;
+        if (ImGui::Begin("##elite_skills", nullptr, flags)) {
+            const auto draw_list = ImGui::GetWindowDrawList();
+            const auto min = ImGui::GetWindowPos();
+            const auto size = ImGui::GetWindowSize();
+            const ImVec2 max{min.x + size.x, min.y + size.y};
+            if (backdrop && *backdrop) {
+                draw_list->AddImage(*backdrop, min, max);
+            }
+            else {
+                draw_list->AddRectFilled(min, max, IM_COL32(34, 28, 22, 240));
+            }
+            const auto indent = 14.f * scale;
+            const auto block = 6.f * scale;
+
+            OptionsHeading("Elite skill locations");
+            ImGui::Indent(indent);
+            GwCheckBox::Draw("Show elite skill locations", &options.show_elite_skills);
+            GwCheckBox::Draw("Missing", &options.elite_show_missing);
+            GwCheckBox::Draw("Collected", &options.elite_show_collected);
+            ImGui::Unindent(indent);
+
+            ImGui::Dummy({1.f, block});
+            OptionsHeading("Professions");
+            ImGui::Indent(indent);
+            const auto column = ImGui::GetCursorPosX() + GwCheckBox::Width("Elementalist") + 18.f * scale;
+            for (size_t i = 0; i < std::size(profession_names); i++) {
+                if (i % 2) {
+                    ImGui::SameLine(column);
+                }
+                GwCheckBox::Draw(profession_names[i], &options.elite_professions[i]);
+            }
+            ImGui::Dummy({1.f, block});
+            ImGui::PushFont(Fonts::Quest(), 0.f);
+            if (ImGui::Button("All")) {
                 options.elite_professions.fill(true);
             }
             ImGui::SameLine();
-            if (ImGui::SmallButton("None")) {
+            if (ImGui::Button("None")) {
                 options.elite_professions.fill(false);
             }
-            if (ImGui::BeginTable("##elite_professions", 2, ImGuiTableFlags_SizingStretchSame)) {
-                for (size_t i = 0; i < std::size(profession_names); i++) {
-                    ImGui::TableNextColumn();
-                    ImGui::Checkbox(profession_names[i], &options.elite_professions[i]);
-                }
-                ImGui::EndTable();
-            }
-            ImGui::TextDisabled("Only bosses on the continent on show.");
+            ImGui::Unindent(indent);
+            ImGui::Dummy({1.f, block});
+            ImGui::TextColored({0.67f, 0.66f, 0.62f, 1.f}, "Only bosses on the continent on show.");
+            ImGui::PopFont();
         }
         ImGui::End();
-        GwUi::PopTheme();
+        ImGui::PopStyleColor(5);
+        ImGui::PopStyleVar(6);
     }
 } // namespace
 

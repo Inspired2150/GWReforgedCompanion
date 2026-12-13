@@ -19,6 +19,7 @@
 #include <GWCA/Utilities/Scanner.h>
 
 #include "../core/EncString.h"
+#include "../core/GwCheckBox.h"
 #include "../core/Input.h"
 #include "../core/Prices.h"
 #include "../core/QuestGuard.h"
@@ -1640,10 +1641,8 @@ namespace {
             int index = 0;
             for (const auto& candidate : batch.items) {
                 ImGui::PushID(index++);
-                ImGui::PushStyleColor(ImGuiCol_Text, candidate->color);
                 const auto& text = candidate->name.string();
-                ImGui::Checkbox(text.empty() ? "Item" : text.c_str(), &candidate->proceed);
-                ImGui::PopStyleColor();
+                GwCheckBox::Draw(text.empty() ? "Item" : text.c_str(), &candidate->proceed, candidate->color);
                 ImGui::PopID();
             }
             ImGui::EndChild();
