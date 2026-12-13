@@ -348,6 +348,12 @@ namespace {
     {
         wanted = Wanted{agent_id, build, GetTickCount64()};
         GW::GameThread::Enqueue([agent_id, build] {
+            // Loading a template changes the secondary only when the build uses something of it, which a bare change of
+            // profession does not: that has to be asked for by itself, first.
+            if (Reading now; build.secondary && Read(agent_id, now) && now.build.secondary != build.secondary) {
+                const bool changed = GW::SkillbarMgr::ChangeSecondProfession(agent_id, static_cast<GW::Constants::Profession>(build.secondary));
+                Log::Log("build page: agent %u secondary %u to %u: %s", agent_id, now.build.secondary, build.secondary, changed ? "asked" : "refused");
+            }
             auto made = TemplateOf(build);
             const bool taken = GW::SkillbarMgr::LoadSkillTemplate(agent_id, made);
             Log::Log("build page: agent %u given a build: %s", agent_id, taken ? "asked" : "refused");
