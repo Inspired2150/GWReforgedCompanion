@@ -559,6 +559,18 @@ namespace {
         return std::format(L"{} gold", gold);
     }
 
+    // The material trader deals in common materials ten at a time: its price is for ten of them
+    bool SoldByTen(const GW::Item* item)
+    {
+        for (uint32_t i = 0; item->type == GW::Constants::ItemType::Materials_Zcoins && item->mod_struct && i < item->mod_struct_size; i++) {
+            if (item->mod_struct[i].identifier() == 0x2508) {
+                return item->mod_struct[i].arg1() <= 11; // up to feathers; past them the rare ones, sold singly
+            }
+        }
+        return false;
+    }
+
+    // What a trader pays for it (not what a merchant does: that is the item's own value, under the tooltip)
     void AppendPriceInfo(const GW::Item* item, std::wstring& description)
     {
         std::wstring lines;
@@ -573,15 +585,18 @@ namespace {
             if (!lines.empty()) {
                 lines += NewLine();
             }
-            std::wstring subject = L"Trader Value";
-            if (!name.empty()) {
-                subject.assign(name.begin(), name.end());
+            const bool by_ten = SoldByTen(item);
+            // a material's name is the item's own; an upgrade's says which of them is priced
+            std::wstring subject = L"Trader pays ";
+            if (!name.empty() && item->type != GW::Constants::ItemType::Materials_Zcoins) {
+                subject = std::wstring(name.begin(), name.end()) + L": trader pays ";
             }
-            auto text = Literal(subject + L": ") + kSeparator + Literal(Money(price));
-            if (price > options.high_price_threshold) {
-                text = Literal(subject + L": ") + kSeparator + Coloured(Literal(Money(price)), options.high_price_color.value);
+            const auto money = Literal(Money(price) + (by_ten ? L" per 10" : L""));
+            lines += Literal(subject) + kSeparator + (price > options.high_price_threshold ? Coloured(money, options.high_price_color.value) : money);
+            if (by_ten && item->quantity >= 10) {
+                const auto lots = item->quantity / 10u;
+                lines += NewLine() + Literal(L"about " + Money(price * lots) + L" for " + std::to_wstring(lots * 10) + L" of these");
             }
-            lines += text;
         }
         if (!lines.empty()) {
             AppendSection(description, Coloured(lines, options.price_color.value));
@@ -2012,7 +2027,7 @@ void ItemTools::DrawPage()
     if (options.show_salvage_info) {
         ColorRow("Salvage text color", &options.salvage_color.value);
     }
-    Toggle("Trader prices", &options.show_prices, "What runes, insignias, dyes and materials sell for, from the shared price list at kamadan.gwtoolbox.com. Only the list is requested; nothing about you or your game is sent.");
+    Toggle("Trader prices", &options.show_prices, "What a trader pays for runes, insignias, dyes and materials, from the shared price list at kamadan.gwtoolbox.com. Only the list is requested; nothing about you or your game is sent.");
     if (options.show_prices) {
         ColorRow("Price text color", &options.price_color.value);
         ColorRow("High price color", &options.high_price_color.value);
