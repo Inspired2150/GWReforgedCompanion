@@ -177,11 +177,11 @@ namespace {
             ImGui::PopID();
             const bool selected = selected_page == i;
             if (selected) {
-                draw_list->AddRectFilledMultiColor(min, max, IM_COL32(86, 68, 36, 255), IM_COL32(40, 33, 22, 0), IM_COL32(40, 33, 22, 0), IM_COL32(86, 68, 36, 255));
-                draw_list->AddRectFilled(min, {min.x + 3.f, max.y}, GwUi::kGold, 2.f);
+                draw_list->AddRectFilledMultiColor(min, max, IM_COL32(88, 59, 40, 230), IM_COL32(58, 42, 33, 130), IM_COL32(38, 29, 24, 95), IM_COL32(63, 43, 32, 235));
+                draw_list->AddLine({min.x, max.y}, {max.x, max.y}, IM_COL32(159, 122, 87, 100));
             }
             else if (hovered) {
-                draw_list->AddRectFilled(min, max, IM_COL32(255, 235, 190, 14), 4.f);
+                draw_list->AddRectFilled(min, max, IM_COL32(255, 235, 190, 14));
             }
             const auto text_height = ImGui::GetTextLineHeight();
             const auto text_y = min.y + (height - text_height) / 2.f;
@@ -460,15 +460,29 @@ void CompanionWindow::DrawWindow()
     ImGui::SetNextWindowSizeConstraints({780.f, 480.f}, {FLT_MAX, FLT_MAX});
     GwUi::PushTheme();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 7.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {7.f, 3.f});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8.f, 3.f});
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(13, 12, 11, 250));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(22, 18, 16, 236));
     const auto flags = WindowFlags(ImGuiWindowFlags_NoScrollWithMouse);
     if (ImGui::Begin(Name(), nullptr, flags)) {
         const auto draw_list = ImGui::GetWindowDrawList();
         const auto origin = ImGui::GetWindowPos();
         const auto size = ImGui::GetWindowSize();
 
-        draw_list->AddRectFilled({origin.x, origin.y}, {origin.x + SIDEBAR_WIDTH, origin.y + size.y}, GwUi::kSidebar, 7.f, ImDrawFlags_RoundCornersLeft);
+        const ImVec2 content_min{origin.x + SIDEBAR_WIDTH, origin.y};
+        const ImVec2 end{origin.x + size.x, origin.y + size.y};
+        if (const auto paint = Textures::FromAsset("gw2/panel.png"); paint && *paint) {
+            draw_list->AddImage(*paint, content_min, end, {0, 0}, {1, 1}, IM_COL32(208, 161, 127, 165));
+        }
+        draw_list->AddRectFilledMultiColor(content_min, end, IM_COL32(99, 60, 35, 75), IM_COL32(68, 56, 49, 39),
+                                          IM_COL32(17, 15, 14, 110), IM_COL32(39, 27, 21, 65));
+        draw_list->AddRectFilled(origin, {content_min.x, end.y}, IM_COL32(12, 11, 11, 247));
         draw_list->AddLine({origin.x + SIDEBAR_WIDTH, origin.y + 10.f}, {origin.x + SIDEBAR_WIDTH, origin.y + size.y - 10.f}, GwUi::kEdgeSoft);
         DrawBrand(draw_list, origin);
         ImGui::SetCursorScreenPos({origin.x + 10.f, origin.y + 94.f});
@@ -493,10 +507,10 @@ void CompanionWindow::DrawWindow()
 
         // The page
         const auto& page = pages[static_cast<size_t>(selected_page)];
-        ImGui::SetCursorScreenPos({content_x + 24.f, origin.y + 18.f});
+        ImGui::SetCursorScreenPos({content_x + 16.f, origin.y + 18.f});
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
         // the page ends left of the close button, so that its scrollbar is not under it
-        if (ImGui::BeginChild("##page", {size.x - SIDEBAR_WIDTH - 24.f - 42.f, size.y - 18.f - 16.f}, ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
+        if (ImGui::BeginChild("##page", {size.x - SIDEBAR_WIDTH - 16.f - 42.f, size.y - 18.f - 16.f}, ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
             if (search[0]) {
                 // Enter goes to the first of them
                 if (const auto matches = Matching(); entered && !matches.empty()) {
@@ -515,10 +529,10 @@ void CompanionWindow::DrawWindow()
         ImGui::EndChild();
         ImGui::PopStyleVar();
 
-        draw_list->AddRect(origin, {origin.x + size.x, origin.y + size.y}, GwUi::kEdge, 7.f);
-        draw_list->AddRect({origin.x + 3.f, origin.y + 3.f}, {origin.x + size.x - 3.f, origin.y + size.y - 3.f}, IM_COL32(255, 235, 190, 16), 5.f);
+        draw_list->AddRect(origin, end, GwUi::kEdge);
     }
     ImGui::End();
-    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(8);
     GwUi::PopTheme();
 }

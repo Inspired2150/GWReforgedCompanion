@@ -187,7 +187,7 @@ namespace GwUi {
     {
         auto& card = Card();
         const auto draw_list = ImGui::GetWindowDrawList();
-        constexpr float padding = 14.f;
+        constexpr float padding = 9.f;
         CardTitle = title;
         card.min = ImGui::GetCursorScreenPos();
         card.width = ImGui::GetContentRegionAvail().x;
@@ -198,19 +198,19 @@ namespace GwUi {
         card.splitter.SetCurrentChannel(draw_list, 1);
 
         ImGui::BeginGroup();
-        ImGui::Dummy({card.width, 6.f});
         ImGui::SetCursorScreenPos({card.inner_left, ImGui::GetCursorScreenPos().y});
         const auto title_pos = ImGui::GetCursorScreenPos();
-        Diamond(draw_list, {title_pos.x + 4.f, title_pos.y + ImGui::GetTextLineHeight() / 2.f}, 3.5f, kGold);
-        float text_x = title_pos.x + 14.f;
+        const auto heading_height = ImGui::GetTextLineHeight() + 6.f;
+        draw_list->AddRectFilledMultiColor(card.min, {card.min.x + card.width, card.min.y + heading_height},
+                                          IM_COL32(19, 17, 15, 235), IM_COL32(31, 26, 22, 125),
+                                          IM_COL32(27, 21, 17, 125), IM_COL32(19, 17, 15, 235));
+        float text_x = title_pos.x;
         if (icon) {
-            draw_list->AddText({text_x, title_pos.y}, kGoldDim, icon);
+            draw_list->AddText({text_x, title_pos.y + 3.f}, kMuted, icon);
             text_x += ImGui::CalcTextSize(icon).x + 6.f;
         }
-        draw_list->AddText({text_x, title_pos.y}, kGold, title);
-        ImGui::Dummy({card.inner_right - card.inner_left, ImGui::GetTextLineHeight() + 4.f});
-        draw_list->AddLine({card.inner_left, ImGui::GetCursorScreenPos().y}, {card.inner_right, ImGui::GetCursorScreenPos().y}, kEdgeSoft);
-        ImGui::Dummy({1.f, 4.f});
+        draw_list->AddText({text_x, title_pos.y + 3.f}, kCream, title);
+        ImGui::Dummy({card.inner_right - card.inner_left, heading_height});
     }
 
     inline void EndCard()
@@ -225,13 +225,10 @@ namespace GwUi {
         ImGui::EndGroup();
         const ImVec2 max{card.min.x + card.width, ImGui::GetItemRectMax().y};
         card.splitter.SetCurrentChannel(draw_list, 0);
-        draw_list->AddRectFilledMultiColor(card.min, max, kCardTop, kCardTop, kCard, kCard);
-        draw_list->AddRect(card.min, max, kEdgeSoft, 5.f);
-        draw_list->AddRect({card.min.x + 1.f, card.min.y + 1.f}, {max.x - 1.f, max.y - 1.f}, IM_COL32(255, 235, 190, 12), 5.f);
         card.splitter.Merge(draw_list);
         card.splitter.ClearFreeMemory();
         ImGui::SetCursorScreenPos({card.min.x, max.y});
-        ImGui::Dummy({card.width, 12.f});
+        ImGui::Dummy({card.width, 4.f});
     }
 
     inline float RowWidth() { return Card().inner_right - Card().inner_left; }
@@ -292,21 +289,18 @@ namespace GwUi {
         if (clicked) {
             *value = !*value;
         }
-        auto& amount = *ImGui::GetStateStorage()->GetFloatRef(ImGui::GetID("##amount"), *value ? 1.f : 0.f);
-        const auto target = *value ? 1.f : 0.f;
-        amount += (target - amount) * std::min(1.f, ImGui::GetIO().DeltaTime * 16.f);
-
         const auto text_size = ImGui::CalcTextSize(label);
-        draw_list->AddText({Card().inner_left, start.y + (row_height - text_size.y) / 2.f}, hovered ? kGold : kCream, label);
-        const auto pill_height = row_height * 0.62f;
-        const auto pill_width = pill_height * 1.9f;
-        const ImVec2 pill_min{Card().inner_right - pill_width, start.y + (row_height - pill_height) / 2.f};
-        const ImVec2 pill_max{pill_min.x + pill_width, pill_min.y + pill_height};
-        draw_list->AddRectFilled(pill_min, pill_max, Lerp(kTrackOff, kGoldDim, amount), pill_height / 2.f);
-        draw_list->AddRect(pill_min, pill_max, Lerp(kEdgeSoft, kGold, amount), pill_height / 2.f);
-        const auto knob_radius = pill_height / 2.f - 2.5f;
-        const auto knob_x = pill_min.x + pill_height / 2.f + (pill_width - pill_height) * amount;
-        draw_list->AddCircleFilled({knob_x, (pill_min.y + pill_max.y) / 2.f}, knob_radius, Lerp(kMuted, kCream, amount));
+        const float side = row_height * 0.68f;
+        const ImVec2 box{Card().inner_left, start.y + (row_height - side) / 2.f};
+        const ImVec2 end{box.x + side, box.y + side};
+        draw_list->AddRectFilled(box, end, hovered ? IM_COL32(51, 42, 32, 255) : IM_COL32(15, 13, 12, 255));
+        draw_list->AddRect(box, end, hovered ? kGold : kMuted);
+        if (*value) {
+            const ImVec2 tick[] = {{box.x + side * .20f, box.y + side * .51f}, {box.x + side * .43f, box.y + side * .75f},
+                                   {box.x + side * .83f, box.y + side * .24f}};
+            draw_list->AddPolyline(tick, 3, kCream, 0, std::max(1.5f, side * .12f));
+        }
+        draw_list->AddText({end.x + 7.f, start.y + (row_height - text_size.y) / 2.f}, hovered ? kGold : kCream, label);
         RowTooltip(help);
         ImGui::PopID();
         return clicked;
