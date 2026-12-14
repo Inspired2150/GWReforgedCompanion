@@ -1,12 +1,10 @@
 # GW Companion
 
-GW Companion is an overlay for Guild Wars 1 that gives the game's interface a Guild Wars 2 look. The health bars,
-action bar, minimap, inventory and a few other pieces are replaced with cleaner versions drawn on top of the game, and
-a handful of things the game never had are added along the way, like a proper vault window and a damage meter.
+GW Companion brings a Guild Wars 2-style interface to Guild Wars 1. Manage your party, edit builds, organise your
+bags and follow quests on the map. The overlay also includes a searchable vault and a damage meter.
 
-It runs on its own, with its own launcher and settings. It started from a copy of GWToolbox++'s code but is a separate
-project now (credits are in [NOTICE.md](NOTICE.md)). The two have grown to do many of the same things, so running both
-at once is not recommended.
+GW Companion has its own launcher and settings. It started with code from GWToolbox++ and now runs independently.
+We recommend running only one of the two at a time because their features overlap. See [NOTICE.md](NOTICE.md) for credits.
 
 ## Disabled in PvP
 
@@ -35,12 +33,40 @@ choose **More info**, then **Run anyway**. Some antivirus programs dislike any p
 can sort your bags, identify and salvage in bulk, and automatically sell items you mark as junk if you enable it. It
 is not endorsed by ArenaNet, and you are responsible for following the game's rules.
 
+## Screenshots
+
+### Build (K)
+
+[Version 0.9.1](https://github.com/Inspired2150/GWReforgedCompanion/releases/tag/v0.9.1) groups skills under
+full-width paintings for all 42 attributes across the ten professions. The skill bar stays in view while you scroll.
+
+![A Mesmer and Necromancer build with skills grouped under Domination Magic, Fast Casting and Illusion Magic](docs/screenshots/build.png)
+
+- Pick your character or a hero from the portraits at the top. You can change builds in towns and outposts.
+- Drag a skill onto the bar, or select a slot and click a skill. Drag between slots to swap skills and right-click a slot to clear it.
+- Click a trainable attribute's painting to see just its skills. Click it again to return to the full list.
+  Use **Elite** or **Missing** to narrow the list, or search for a skill by name or effect.
+- Choose **Ranks only** to compare attributes and spend points. The attributes with the most points come first.
+  Bonuses from gear do not affect the order. The rows stay put until you move away from the **+** and **−** controls.
+- Load a saved Guild Wars template or use **Paste code** and **Copy code** to share builds. If you lack any skills,
+  the Build page lists them when you load the template.
+
+### Skill tooltips (development preview)
+
+The icon rows below the skill descriptions are in development and are not included in v0.9.1.
+**Facts under skills** reads English skill descriptions to show effects and their conditions at the displayed rank.
+
+| Call of Haste | Signet of Clumsiness |
+| --- | --- |
+| ![Call of Haste showing a 30-second duration and 33% movement speed bonus](docs/screenshots/call-of-haste.png) | ![Signet of Clumsiness showing interruption, conditional damage, knockdown and adjacent range](docs/screenshots/signet-of-clumsiness.png) |
+
 ## What you get
 
 **Your party and the fight**
-- Party, hero, henchman and pet frames, in groups you can drag around. Health bars come in the classic style or the
-  Guild Wars 2 one, and effects are laid out the way Guild Wars 2 does it: short buffs, long buffs, then conditions
-  and hexes. Your heroes' health is shown in points, worked out from their level and what they wear.
+- Drag party, hero, henchman and pet frames as groups. Choose classic or Guild Wars 2 health bars.
+  Hero health is estimated from level and equipment.
+- Short buffs appear as pennants, buffs lasting at least 30 seconds as squares, and conditions, hexes and death
+  penalty as shields beneath them. Death penalty and morale boost show their percentages.
 - The game's own Party window closes when you leave a town and comes back when you return. Press P to open it while
   you are out.
 - A bottom action bar with a health globe, your skills split to either side and your energy shown as gems. If you
@@ -93,20 +119,14 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
   A button identifies everything at once. Double-click an identification or salvage kit, and then click the item to use it on. Drag an item out of the bags onto
   the world to drop it, or, in a town where it cannot be dropped, to destroy it after a prompt.
 - Your backpack, belt pouch, bags and equipment pack wear Guild Wars 2's bag icons, by how many places each holds.
+  Hover over a bag to highlight its contents in Bags or Inventory.
   Drag a carried bag onto its slot or double-click it to equip it, right-click a worn one to take it off once it is empty,
   and double-click a rune of holding, then click the bag to upgrade.
 - Alt-click a stack in Bags or Inventory, or use its right-click menu, to mark or unmark it as junk. Search for
   `junk` to review your marks, or click the junk total in Bags. Right-click that total to clear all marks.
   Marks last for the current session. **Items → Junk Management** lets you turn on automatic selling when you
   open a merchant. It is off by default and leaves your chosen tab open.
-- The friends list (N) is laid out like Guild Wars 2's Contacts window: your status, your friends with where they are,
-  and your ignore list. Type a name and press the plus to add someone, double-click a friend to whisper, and right-click
-  for invite, ignore and remove.
-- The game's "Menu" button becomes Guild Wars 2's row of menu icons: the gear opens the game's menu as before, and the
-  others open contacts, hero, bags, build, training, quests, party search, guild and the world map.
 - Right-click a trophy for **Deposit all trophies**, or right-click the deposit button on the Bags window.
-- Effects stand in Guild Wars 2's three rows: buffs under 30 seconds as pennants, longer ones as squares, and conditions, hexes
-  and death penalty as shields underneath. Death penalty and morale boost show their percentage.
 - A small grid of dots beside the minimap shows how full your bags are.
 - The vault is one resizable window for all your storage panes. You can search it, drag items between it and your bags,
   deposit and withdraw gold, drag materials out, and sort everything by kind.
@@ -115,21 +135,20 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
   `-word` leaves items out and `"quoted words"` are matched as one piece. The kind and rarity words are English.
 - **`/export`** in the game's chat writes your bags, vault and worn gear, your heroes' included, to a text file with each
   item's stats and value (`/export short` for just a list).
-- A **Build** page in the Hero window takes the place of the game's Skills and Attributes window (K): your saved builds (the
-  game's own template files), the bar, attributes and every skill of your two professions, with search and filters, for you or
-  any hero picked in the tabs. Loading a build says which of its skills you do not have. Builds change in towns and outposts,
-  as in the game. It can be switched off to get the game's window back.
-- A **Quest Log** page in the Hero window, with a search, takes the place of the game's Quest Log (J), laid out like Guild Wars 2's Story
-  Journal: quests in their groups, and the chosen one's objectives, story and rewards, with abandoning and travel. In a
-  mission its objectives lead the list. It can be
-  switched off to get the game's window back.
-- A **Training** page in the Hero window takes the place of the game's Hero window (H), after Guild Wars 2's Training
-  panel: level, skill points and experience over your factions, titles and unlocked skills, the chosen one in a large
-  ring. A title's tick box shows it under your name.
-- The Hero window's party tabs and add-hero list show each one's profession as a painting behind them, and Assassin,
-  Ritualist, Paragon and Dervish attributes have paintings of their own.
 - A right-click menu on any item: deposit or withdraw it and everything like it, open its wiki page, destroy it, or
   identify or salvage everything of a quality with a kit.
+
+**Hero pages and contacts**
+- The [Build page (K)](#build-k) replaces Skills and Attributes. Turn it off in settings to use the game's own window.
+- The Hero window's party tabs and add-hero list show profession artwork.
+- **Quest Log (J)** lets you search quests, review objectives and rewards, travel or abandon a quest.
+  Mission objectives appear first during a mission. You can switch back to the game's Quest Log in settings.
+- **Training (H)** shows your level, skill points, experience, factions, titles and unlocked skills.
+  Tick a title to display it under your name.
+- **Contacts (N)** shows your status, friends and their locations, and your ignore list. Type a name and press
+  **+** to add someone. Double-click a friend to whisper or right-click to invite, ignore or remove them.
+- The top-left menu icons open Contacts, Hero, Bags, Build, Training, Quest Log, Party Search, Guild and the
+  world map. The gear opens the game's menu.
 
 **Tooltips**
 - Skills, items, things lying on the ground and map icons get tooltips in the Guild Wars 2 style, which fade in above
@@ -150,50 +169,14 @@ Apart from the game's own connection, GW Companion makes three requests of its o
 - **Updates:** the launcher asks `github.com` whether there is a newer release, and downloads it only when you press
   **Update**. Nothing about you is sent.
 
-## Screenshots
-
-![The interface in game](docs/screenshots/overview.jpg)
-
-**The inventory window, after Guild Wars 2's Hero window**
-
-| | |
-|---|---|
-| **Your character** | **A hero** |
-| ![The inventory window](docs/screenshots/hero-window-character.jpg) | ![A hero's page](docs/screenshots/hero-window.jpg) |
-
-| | |
-|---|---|
-| **Pet bar, energy and action bar** | **Unit frames** |
-| ![Pet bar and action bar](docs/screenshots/pet-bar-and-action-bar.png) | ![Unit frames](docs/screenshots/unit-frames.png) |
-| **Target frame** | **Quest tracker** |
-| ![Target frame](docs/screenshots/target-frame.png) | ![Quest tracker](docs/screenshots/quest-tracker.png) |
-| **Damage meter** | **Damage meter breakdown** |
-| ![Damage meter](docs/screenshots/damage-meter.png) | ![Damage meter breakdown](docs/screenshots/damage-meter-tooltip.png) |
-| **Minimap** | **Fast travel wheel** (hold a key, release to travel) |
-| ![Minimap](docs/screenshots/minimap.png) | ![Fast travel wheel](docs/screenshots/travel-wheel.png) |
-| **Item tooltip** | **Map quest tooltip** |
-| ![Item tooltip](docs/screenshots/item-tooltip.png) | ![Quest tooltip on the map](docs/screenshots/quest-tooltip.png) |
-| **Vault** | |
-| ![Vault](docs/screenshots/vault.png) | |
-
-**Mission map with the fog of war**
-
-![Mission map with the fog of war](docs/screenshots/mission-map-fog-of-war.jpg)
-
-The Guild Wars 2 style pieces are drawn from ArenaNet's textures, see [Art](#art) below.
-
 ## Art
 
-All the art the interface uses comes with the project, under `assets/`:
+The download includes the interface artwork. The original attribute paintings are in
+[`assets/gw1/attributes/`](assets/gw1/attributes/). The other Guild Wars portraits and profession icons live in
+`assets/gw1/`, the Guild Wars 2 interface textures and map icons in `assets/gw2/`, and the project's other artwork
+in `assets/ui/`.
 
-```
-assets/
-  gw1/   Guild Wars portraits (heroes, professions, pets) and profession icons
-  gw2/   Guild Wars 2 interface textures and map icons
-  ui/    this project's own art
-```
-
-`gw1/` and `gw2/` are ArenaNet's art and not covered by this project's license; see [NOTICE.md](NOTICE.md).
+ArenaNet's artwork is excluded from the project's MIT license. See [NOTICE.md](NOTICE.md) for credits and details.
 
 ## Building
 
