@@ -2,6 +2,7 @@
 
 #include <cwctype>
 #include <deque>
+#include <unordered_map>
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/GameEntities/Frame.h>
@@ -12,6 +13,7 @@
 #include <GWCA/Managers/ItemMgr.h>
 #include <GWCA/Managers/MemoryMgr.h>
 #include <GWCA/Managers/MapMgr.h>
+#include <GWCA/Managers/PlayerMgr.h>
 #include <GWCA/Managers/QuestMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 #include <GWCA/Utilities/Hook.h>
@@ -1494,6 +1496,58 @@ namespace {
 
     // ---- the right-click menu ----
 
+    struct JunkMark {
+        uint32_t model, file, interaction;
+        uint16_t quantity, value;
+        bool operator==(const JunkMark&) const = default;
+    };
+
+    JunkMark MarkOf(const GW::Item* item)
+    {
+        return {item->model_id, item->model_file_id, item->interaction, item->quantity, item->value};
+    }
+
+    std::unordered_map<uint32_t, JunkMark> junk;
+    std::wstring junk_owner;
+
+    bool CanMark(const GW::Item* item)
+    {
+        using GW::Constants::ItemType;
+        if (!options.junk_enabled || !item || !item->item_id || !item->bag || !item->value || item->equipped || item->bag_equipped
+            || item->type == ItemType::Quest_Item || item->type == ItemType::Gold_Coin || (item->customized && *item->customized)) {
+            return false;
+        }
+        const auto inv = GW::Items::GetInventory();
+        if (!inv || (item->bag != inv->backpack && item->bag != inv->belt_pouch && item->bag != inv->bag1
+                     && item->bag != inv->bag2 && item->bag != inv->equipment_pack)) {
+            return false;
+        }
+        for (const auto& set : inv->weapon_sets) {
+            if (item == set.weapon || item == set.offhand) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void RefreshJunk()
+    {
+        if (junk.empty()) {
+            return;
+        }
+        const auto owner = GW::PlayerMgr::GetPlayerName();
+        if (!owner || junk_owner != owner || !options.junk_enabled) {
+            junk.clear();
+            return;
+        }
+        // Used-up items can still be found by ID. Require the current slot to hold the same item.
+        std::erase_if(junk, [](const auto& entry) {
+            const auto item = GW::Items::GetItemById(entry.first);
+            return !CanMark(item) || entry.second != MarkOf(item)
+                || GW::Items::GetItemBySlot(item->bag, item->slot + 1) != item;
+        });
+    }
+
     struct MenuItem {
         uint32_t item_id = 0;
         uint32_t slot = 0;
@@ -1502,6 +1556,8 @@ namespace {
         EncString single_name;
         EncString wiki_name;
         bool confirm_destroy = false;
+        bool confirm_junk = false;
+        JunkMark stack{};
 
         GW::Item* Get() const
         {
@@ -1566,6 +1622,8 @@ namespace {
         menu.wiki_name.reset(item->name_enc);
         menu.wiki_name.language(GW::Constants::Language::English);
         menu.confirm_destroy = false;
+        menu.confirm_junk = false;
+        menu.stack = MarkOf(item);
         open_menu = true;
     }
 
@@ -1610,7 +1668,39 @@ namespace {
                 const auto item_id = item->item_id;
                 bool done = false;
 
-                if (can_use_storage && (inventory_item || storage_item)) {
+                if (menu.confirm_junk) {
+                    if (menu.stack != MarkOf(item) || !CanMark(item)) {
+                        ImGui::TextDisabled("This item has changed.");
+                    }
+                    else {
+                        ImGui::TextUnformatted("Mark this valuable or unidentified item as junk?");
+                        if (ImGui::Button("Mark as Junk", size)) {
+                            const auto owner = GW::PlayerMgr::GetPlayerName();
+                            if (owner && *owner) {
+                                junk_owner = owner;
+                                junk[item_id] = menu.stack;
+                            }
+                            done = true;
+                        }
+                    }
+                    if (ImGui::Button("Cancel", size)) {
+                        done = true;
+                    }
+                    if (done) {
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::EndPopup();
+                    PopPanelStyle();
+                    return;
+                }
+                if (CanMark(item) && !menu.confirm_destroy) {
+                    const auto label = ItemTools::IsJunk(item) ? ICON_FA_TAG "  Unmark Junk" : ICON_FA_TAG "  Mark as Junk";
+                    if (ImGui::Button(label, size)) {
+                        ItemTools::ToggleJunk(item);
+                        done = !menu.confirm_junk;
+                    }
+                }
+                if (!done && can_use_storage && (inventory_item || storage_item)) {
                     if (ImGui::Button(inventory_item ? ICON_FA_ARROW_RIGHT "  Deposit item" : ICON_FA_ARROW_LEFT "  Withdraw item", size)) {
                         OnGame([item_id, inventory_item] {
                             if (const auto* it = GW::Items::GetItemById(item_id)) {
@@ -2024,8 +2114,48 @@ void ItemTools::Update(float)
     }
 }
 
+bool ItemTools::IsJunk(const GW::Item* item)
+{
+    if (!item || junk.empty()) {
+        return false;
+    }
+    const auto it = junk.find(item->item_id);
+    return it != junk.end() && it->second == MarkOf(item) && CanMark(item);
+}
+
+bool ItemTools::ShowJunkMarkers() { return options.junk_enabled && options.junk_markers; }
+bool ItemTools::ShowJunkSummary() { return options.junk_enabled && options.junk_summary; }
+void ItemTools::ClearJunk() { junk.clear(); }
+
+const char* ItemTools::ToggleJunk(const GW::Item* item)
+{
+    if (!options.junk_enabled) {
+        return nullptr;
+    }
+    if (!CanMark(item)) {
+        return "Protected item or no merchant value.";
+    }
+    RefreshJunk();
+    if (junk.erase(item->item_id)) {
+        return nullptr;
+    }
+    if (options.confirm_junk && (IsGreen(item) || IsGold(item) || CanBeIdentified(item))) {
+        BeginMenu(item);
+        menu.confirm_junk = true;
+        return nullptr;
+    }
+    const auto owner = GW::PlayerMgr::GetPlayerName();
+    if (!owner || !*owner) {
+        return "Character unavailable.";
+    }
+    junk_owner = owner;
+    junk[item->item_id] = MarkOf(item);
+    return nullptr;
+}
+
 void ItemTools::Draw(IDirect3DDevice9*)
 {
+    RefreshJunk();
     if (options.right_click_menu && MenuAllowed() && !ImGui::GetIO().WantCaptureMouse) {
         if (const auto hovered = GW::Items::GetHoveredItem()) {
             const auto display = ImGui::GetIO().DisplaySize;
@@ -2046,6 +2176,19 @@ void ItemTools::DrawPage()
     Toggle("In outposts", &options.menu_in_outpost);
     Toggle("In explorable areas", &options.menu_in_explorable);
     Toggle("Guild Wars Wiki entry", &options.wiki_link);
+    EndCard();
+
+    BeginCard("Junk Management", ICON_FA_TAG);
+    Toggle("Enable junk marking", &options.junk_enabled, "Alt-click a stack or use its menu. Disabling this clears all marks.");
+    if (options.junk_enabled) {
+        Toggle("Show junk markers", &options.junk_markers);
+        Toggle("Show junk value in Bags", &options.junk_summary);
+        Toggle("Confirm valuable items", &options.confirm_junk, "Ask before marking gold, green or unidentified items.");
+        Note("Search for junk to review marked stacks. Marks last for this session. Nothing is sold automatically.");
+        if (!junk.empty() && GwUi::Button("Clear all junk marks")) {
+            ClearJunk();
+        }
+    }
     EndCard();
 
     BeginCard("Export to a text file", ICON_FA_FILE_ALT);

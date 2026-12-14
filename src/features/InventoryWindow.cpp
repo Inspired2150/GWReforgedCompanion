@@ -453,6 +453,9 @@ namespace {
             say("Customized for " + Text::Utf8(item->customized), TIP_WHITE);
         }
         AddGameText(panel.lines, DecodedRaw(extras), 10.f);
+        if (ItemTools::IsJunk(item)) {
+            panel.lines.push_back({{{"Marked as Junk  •  Alt-click to unmark", IM_COL32(224, 193, 128, 255)}}, 8.f});
+        }
         // gold is not sold: its name already says how much there is
         if (item->value && item->type != GW::Constants::ItemType::Gold_Coin) {
             panel.lines.push_back(PriceLine(static_cast<uint32_t>(item->value) * std::max<uint32_t>(1, item->quantity), 8.f));
@@ -529,6 +532,7 @@ namespace {
 
     bool bags_style = false; // the places are drawn flat, as in Guild Wars 2's Inventory window: set while the Bags window draws them
 
+    void Toast(const std::string& text);
     SlotResult Slot(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float size, const GW::Item* item, bool highlight, const char* empty_label = nullptr, const Spot& spot = {}, const char* note = nullptr, const char* ghost = nullptr, const int count = -1)
     {
         SlotResult result;
@@ -604,6 +608,14 @@ namespace {
             const bool coloured = item && quality != IM_COL32(236, 232, 222, 255);
             draw_list->AddRect(min, max, coloured ? ((quality & 0x00FFFFFFu) | (150u << IM_COL32_A_SHIFT)) : (item ? IM_COL32(118, 104, 78, 255) : IM_COL32(84, 74, 54, 255)), 0.f, 0, 1.f);
         }
+        if (spot.kind == Spot::BagSlot && ItemTools::ShowJunkMarkers() && ItemTools::IsJunk(item)) {
+            const float tag_size = 14.f * view.u;
+            const ImVec2 at{min.x + 3.f * view.u, max.y - tag_size - 3.f * view.u};
+            if (const auto brush = Art("brush_blob.png")) {
+                draw_list->AddImage(brush, {min.x, at.y - 2.f * view.u}, {min.x + 25.f * view.u, max.y}, {0, 0}, {1, 1}, IM_COL32(15, 11, 8, 225));
+            }
+            Shadow(draw_list, Fonts::Main(), tag_size, at, IM_COL32(220, 216, 205, 255), ICON_FA_TAG);
+        }
         if (highlight) {
             if (const auto gold = Art("slot_gold.png")) {
                 const auto grow = 2.f * view.u;
@@ -626,6 +638,14 @@ namespace {
             result.clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
             result.double_clicked = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
             result.right_clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+            if (item && spot.kind == Spot::BagSlot && result.clicked && ImGui::GetIO().KeyAlt && !drag.active) {
+                result.clicked = result.double_clicked = false;
+                if (!kit_pending.load() && !upgrade_pending.load()) {
+                    if (const auto message = ItemTools::ToggleJunk(item)) {
+                        Toast(message);
+                    }
+                }
+            }
             if (item && result.right_clicked && !drag.active) {
                 ItemTools::OpenMenu(item);
             }
@@ -676,7 +696,6 @@ namespace {
         }
     }
 
-    void Toast(const std::string& text);
 
     // What a double click does: wear it, or use it
     // Puts an item on a character or a hero. The game's own message is used for a hero, whose id GWCA's call may not take.
@@ -2204,7 +2223,24 @@ namespace {
         return found;
     }
 
-    bool ItemMatches(const GW::Item* item, const ItemSearch::Query& wanted) { return item && ItemSearch::Matches(wanted, SearchText(item)); }
+    bool ItemMatches(const GW::Item* item, const ItemSearch::Query& wanted)
+    {
+        if (!item) {
+            return false;
+        }
+        // Treat junk as a filter, even for items with "junk" in their description.
+        if (std::ranges::none_of(wanted, [](const auto& term) { return term.text == "junk"; })) {
+            return ItemSearch::Matches(wanted, SearchText(item));
+        }
+        auto rest = wanted;
+        for (const auto& term : wanted) {
+            if (term.text == "junk" && term.excluded == ItemTools::IsJunk(item)) {
+                return false;
+            }
+        }
+        std::erase_if(rest, [](const auto& term) { return term.text == "junk"; });
+        return rest.empty() || ItemSearch::Matches(rest, SearchText(item));
+    }
 
     // A box to type a search in: a real text box in a window of its own, so that typing, pasting and deleting work as usual
     void SearchBox(const char* id, const View& view, const float dx, const float dy, const float width, const float height, char* buffer, const size_t size, const char* hint, const bool bare = false)
@@ -3605,6 +3641,44 @@ namespace {
                     end = right;
                     put_amount(faction.has, faction.colour, Art(faction.art), 17.f);
                     hint_between(right, end, faction.name, {Grouped(faction.has) + " of " + Grouped(faction.most)});
+                }
+            }
+            if (ItemTools::ShowJunkSummary()) {
+                unsigned stacks = 0;
+                uint32_t worth = 0;
+                for (const auto& entry : all) {
+                    for (const auto item : entry.bag->items) {
+                        if (ItemTools::IsJunk(item)) {
+                            ++stacks;
+                            worth += static_cast<uint32_t>(item->value) * std::max<uint32_t>(1, item->quantity);
+                        }
+                    }
+                }
+                if (stacks) {
+                    const auto label = std::format("Junk ({})   {}", stacks, Grouped(worth));
+                    const float width = TextWidth(font, 14.f * u, label.c_str()) / u;
+                    const bool footer = right >= 53.f + width + 44.f;
+                    const float x = footer ? 53.f : 135.f;
+                    const float y = footer ? text_y : 49.f;
+                    const bool hover = !drag.active && Over(view.At(x - 3.f, y - 4.f), view.At(x + width + 40.f, y + 19.f));
+                    Shadow(draw_list, Fonts::Main(), 14.f * u, view.At(x, y), CREAM, ICON_FA_TAG);
+                    Shadow(draw_list, font, 14.f * u, view.At(x + 19.f, y), hover ? GOLD : CREAM, label.c_str());
+                    if (const auto coin = Art("coin_gold.png")) {
+                        draw_list->AddImage(coin, view.At(x + width + 22.f, y), view.At(x + width + 37.f, y + 15.f));
+                    }
+                    if (hover) {
+                        Hint("Marked as Junk", {"Merchant value: " + Grouped(worth) + " gold", needle == "junk" ? "Click to show all items" : "Click to review marked stacks", "Right-click to clear all marks"});
+                        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                            only_bag = -1;
+                            strcpy_s(query, needle == "junk" ? "" : "junk");
+                        }
+                        if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                            ItemTools::ClearJunk();
+                            if (needle == "junk") {
+                                query[0] = 0;
+                            }
+                        }
+                    }
                 }
             }
         }
