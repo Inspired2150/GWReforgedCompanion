@@ -6,7 +6,7 @@ endif()
 
 project(gw_companion LANGUAGES C CXX)
 
-set(GW_COMPANION_VERSION "0.8.1")
+set(GW_COMPANION_VERSION "0.9.0")
 
 if(NOT(CMAKE_SIZEOF_VOID_P EQUAL 4))
     message(FATAL_ERROR "Guild Wars is a 32-bit game, so GW Companion is a 32-bit build. Configure with the 'vcpkg' preset or `-A Win32`.")
