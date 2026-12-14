@@ -248,6 +248,74 @@ namespace {
         return a && b && (!a->model_file_id || a->model_file_id == b->model_file_id) && (a->type != GW::Constants::ItemType::Dye || memcmp(&a->dye, &b->dye, sizeof(a->dye)) == 0) && a->name_enc && b->name_enc && wcscmp(a->name_enc, b->name_enc) == 0;
     }
 
+    // ---- how many you have put away ----
+
+    // Two weapons or pieces of armour are one kind only when they are alike in every way, not just in what they are called
+    bool IsAlike(const GW::Item* a, const GW::Item* b)
+    {
+        if (!IsSameItem(a, b)) {
+            return false;
+        }
+        if (!IsWeapon(a) && !IsArmor(a)) {
+            return true;
+        }
+        return a->complete_name_enc && b->complete_name_enc && wcscmp(a->complete_name_enc, b->complete_name_enc) == 0 && a->mod_struct_size == b->mod_struct_size &&
+               (!a->mod_struct_size || (a->mod_struct && b->mod_struct && memcmp(a->mod_struct, b->mod_struct, a->mod_struct_size * sizeof(*a->mod_struct)) == 0));
+    }
+
+    std::wstring Grouped(const uint32_t value)
+    {
+        auto digits = std::to_wstring(value);
+        for (int at = static_cast<int>(digits.size()) - 3; at > 0; at -= 3) {
+            digits.insert(static_cast<size_t>(at), 1, L',');
+        }
+        return digits;
+    }
+
+    // Counted from the game's own bags each time it is asked, so it is as current as they are. Nothing is said when
+    // there is none, nor when the game has not loaded the vault.
+    void AppendStoredInfo(const GW::Item* item, std::wstring& description)
+    {
+        if (!item || !item->name_enc || item->type == GW::Constants::ItemType::Gold_Coin) {
+            return;
+        }
+        uint32_t in_vault = 0;
+        for (auto bag_id = GW::Constants::Bag::Storage_1; bag_id <= GW::Constants::Bag::Storage_14; bag_id++) {
+            const auto bag = GW::Items::GetBag(bag_id);
+            if (!bag || !bag->items.valid()) {
+                continue;
+            }
+            for (const auto other : bag->items) {
+                if (other && IsAlike(item, other)) {
+                    in_vault += other->quantity;
+                }
+            }
+        }
+        uint32_t in_materials = 0;
+        if (item->GetIsMaterial()) {
+            if (const auto bag = GW::Items::GetBag(GW::Constants::Bag::Material_Storage); bag && bag->items.valid()) {
+                for (const auto other : bag->items) {
+                    if (other && other->model_id == item->model_id) {
+                        in_materials += other->quantity;
+                    }
+                }
+            }
+        }
+        std::wstring lines;
+        if (in_vault) {
+            lines += Literal(Grouped(in_vault) + L" in the vault");
+        }
+        if (in_materials) {
+            if (!lines.empty()) {
+                lines += NewLine();
+            }
+            lines += Literal(Grouped(in_materials) + L" in Material Storage");
+        }
+        if (!lines.empty()) {
+            AppendSection(description, Coloured(lines, IM_COL32(170, 170, 170, 255)));
+        }
+    }
+
     // ---- salvage materials ----
 
     void AppendSalvageInfo(const GW::Item* item, std::wstring& description)
@@ -558,12 +626,15 @@ namespace {
     {
         GW::Hook::EnterHook();
         description_original(item_id, flags, quantity, unknown, out_name, out_description);
-        if (out_description && (options.show_salvage_info || options.show_quest_info || options.show_prices)) {
+        if (out_description && (options.show_salvage_info || options.show_quest_info || options.show_prices || options.show_stored)) {
             if (*out_description != built_description.data()) {
                 built_description.assign(*out_description ? *out_description : L"");
             }
             const auto item = GW::Items::GetItemById(item_id);
             if (item) {
+                if (options.show_stored) {
+                    AppendStoredInfo(item, built_description);
+                }
                 if (options.show_salvage_info) {
                     AppendSalvageInfo(item, built_description);
                 }
@@ -1760,6 +1831,9 @@ std::wstring ItemTools::TooltipExtras(const GW::Item* item)
     if (!item) {
         return description;
     }
+    if (options.show_stored) {
+        AppendStoredInfo(item, description);
+    }
     if (options.show_salvage_info) {
         AppendSalvageInfo(item, description);
     }
@@ -1933,6 +2007,7 @@ void ItemTools::DrawPage()
     EndCard();
 
     BeginCard("Tooltip extras", ICON_FA_TAG);
+    Toggle("How many are in the vault", &options.show_stored, "How many of the item are in your vault, and in Material Storage, counted as you hover it.");
     Toggle("Salvage materials", &options.show_salvage_info, "Which materials an item gives when salvaged.");
     if (options.show_salvage_info) {
         ColorRow("Salvage text color", &options.salvage_color.value);

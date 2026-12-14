@@ -25,6 +25,7 @@ public:
         bool show_salvage_info = true;
         Colors::SettingColor salvage_color = IM_COL32(190, 190, 190, 255);
         bool show_quest_info = true;
+        bool show_stored = true;
         Colors::SettingColor quest_color = IM_COL32(255, 214, 74, 255);
         bool show_prices = true;
         Colors::SettingColor price_color = IM_COL32(225, 225, 225, 255);

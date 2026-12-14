@@ -492,18 +492,6 @@ namespace {
         if (item->customized && *item->customized && text.find("Customized") == std::string::npos) {
             say("Customized for " + Text::Utf8(item->customized), TIP_WHITE);
         }
-        if (item->GetIsMaterial()) {
-            if (const auto storage = GW::Items::GetBag(GW::Constants::Bag::Material_Storage); storage && storage->items.valid()) {
-                uint32_t kept = 0;
-                for (const auto other : storage->items) {
-                    if (other && other->model_id == item->model_id) {
-                        kept += other->quantity;
-                    }
-                }
-                gap = 8.f;
-                say(std::to_string(kept) + " in Material Storage", TIP_GREY);
-            }
-        }
         AddGameText(panel.lines, DecodedRaw(extras), 10.f);
         // gold is not sold: its name already says how much there is
         if (item->value && item->type != GW::Constants::ItemType::Gold_Coin) {
