@@ -1,5 +1,6 @@
 #include "../core/Common.h"
 #include "../core/GwTooltip.h"
+#include "../core/PartyMembers.h"
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Context/WorldContext.h>
@@ -327,6 +328,7 @@ namespace {
         int rank = -1;
         float total = 0.f; // how long it lasts in all, 0 when it does not run out
         int count = 0;     // minions you control, the one thing here that stacks
+        int change = 0;    // morale, percent over or under: an entry of its own, of no skill
     };
 
     std::vector<Shown> CollectEffects()
@@ -385,34 +387,47 @@ namespace {
                 }
             }
         }
+        if (const int change = Party::MoraleOf(GW::Agents::GetControlledCharacterId()) - 100) {
+            Shown entry;
+            entry.kind = change > 0 ? EffectIcon::Kind::Boon : EffectIcon::Kind::Condition;
+            entry.change = change;
+            shown.push_back(entry);
+        }
         std::ranges::stable_sort(shown, {}, &Shown::kind); // boons first, then hexes and conditions
         return shown;
     }
 
-    // Rows of icons above the right half, filling upwards
-    void DrawEffects(ImDrawList* draw_list, const ImVec2& bottom_left, const float width, const float scale)
+    // Three rows of cells above the right half, as Guild Wars 2 has them: what harms nearest the bar, lasting help over
+    // it and brief help on top. Each row has its own place and is one line that grows to the right, so that nothing in
+    // one row ever moves another up or down.
+    void DrawEffects(ImDrawList* draw_list, const ImVec2& bottom_left, const float scale)
     {
         const auto effects = CollectEffects();
-        const auto icon_width = 30.f * scale;
-        const auto icon_height = 31.5f * scale;
-        const auto gap = 5.f * scale;
-        const auto per_row = std::max(1, static_cast<int>((width + gap) / (icon_width + gap)));
-        for (size_t i = 0; i < effects.size(); i++) {
-            const auto& effect = effects[i];
-            const auto column = static_cast<float>(i % per_row);
-            const auto row = static_cast<float>(i / per_row);
-            const ImVec2 min{bottom_left.x + column * (icon_width + gap), bottom_left.y - icon_height - row * (icon_height + gap)};
-            const ImVec2 max{min.x + icon_width, min.y + icon_height};
+        const auto cell = std::round(33.f * scale);
+        int placed[3] = {};
+        for (const auto& effect : effects) {
+            const auto group = EffectIcon::RowOf(effect.kind, effect.total);
+            const auto column = static_cast<float>(placed[static_cast<int>(group)]++);
+            const auto row = group == EffectIcon::Row::Harm ? 0.f : group == EffectIcon::Row::Lasting ? 1.f : 2.f; // counted up from the bar
+            const ImVec2 min{std::round(bottom_left.x + column * cell), std::round(bottom_left.y - (row + 1.f) * cell)};
+            const ImVec2 max{min.x + cell, min.y + cell};
             auto tint = IM_COL32_WHITE;
             if (effect.remaining > 0.f && effect.remaining < 3.f) {
                 const auto wave = 0.5f + 0.5f * std::cos(static_cast<float>(ImGui::GetTime()) * 5.5f);
                 tint = IM_COL32(255, 255, 255, static_cast<int>(80.f + 175.f * wave));
             }
-            EffectIcon::Draw(draw_list, {effect.skill_id, effect.kind, effect.remaining, effect.total, effect.count}, min, max, scale, true, tint);
+            EffectIcon::Draw(draw_list,
+                             {effect.skill_id, effect.kind, effect.remaining, effect.total, effect.count, effect.change ? EffectIcon::MoralePicture(effect.change) : nullptr, effect.change,
+                              group == EffectIcon::Row::Lasting},
+                             min, max, true, tint);
             if (effect.upkeep_id) {
                 draw_list->AddCircleFilled({min.x + 6.f * scale, min.y + 9.f * scale}, 3.f * scale, IM_COL32(255, 226, 120, 255));
             }
             if (Hovering(min, max)) {
+                if (effect.change) {
+                    GwTooltip::Tip(EffectIcon::MoraleWords(effect.change), effect.change);
+                    continue;
+                }
                 if (effect.count > 0) {
                     GwTooltip::Tip("Controlling %d minion%s", effect.count, effect.count == 1 ? "" : "s");
                     continue;
@@ -490,7 +505,7 @@ void ActionBar::Draw(IDirect3DDevice9*)
         }
     }
     if (options.show_effects) {
-        DrawEffects(draw_list, {right_x, slot_top - 14.f * scale}, half_width, scale);
+        DrawEffects(draw_list, {right_x, slot_top - 14.f * scale}, scale);
     }
 }
 

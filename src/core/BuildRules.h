@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 // What a build may be: which attributes a pair of professions has, what their ranks cost, and what may go on a bar of
@@ -40,6 +41,13 @@ namespace BuildRules {
     bool IsPrimaryAttribute(uint32_t attribute);
     // Those that points can be put into: all of the primary profession's, and the secondary's but for its primary attribute
     std::vector<uint32_t> Trainable(uint32_t primary, uint32_t secondary);
+
+    // The attribute of a profession that someone has the most ranks in; its primary attribute while they have none, and
+    // NO_ATTRIBUTE for no profession
+    uint32_t Strongest(uint32_t profession, const std::function<uint32_t(uint32_t attribute)>& rank_of);
+    // Where an attribute's painting ("banner") or hexagon ("emblem") is under assets: Guild Wars 2's specialization art,
+    // or this project's own for Assassin, Ritualist, Paragon and Dervish, which Guild Wars 2 has nothing for
+    std::string ArtOf(const char* piece, uint32_t attribute);
 
     // Points a rank costs from nothing
     int CostOf(uint8_t rank);

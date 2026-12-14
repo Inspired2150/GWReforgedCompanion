@@ -9,10 +9,12 @@
 #include "features/DamageMeter.h"
 #include "features/ExperienceBar.h"
 #include "features/FogOfWar.h"
+#include "features/FriendsWindow.h"
 #include "features/FrameProbe.h"
 #include "features/InventoryWindow.h"
 #include "features/ItemTools.h"
 #include "features/LootBeams.h"
+#include "features/MenuBar.h"
 #include "features/Minimap.h"
 #include "features/MissionMap.h"
 #include "features/Navigation.h"
@@ -46,6 +48,8 @@ namespace {
             Features::Add(&DamageMeter::Instance());
             Features::Add(&Minimap::Instance());
             Features::Add(&InventoryWindow::Instance());
+            Features::Add(&FriendsWindow::Instance());
+            Features::Add(&MenuBar::Instance());
             Features::Add(&BuildPage::Instance());
             Features::Add(&QuestPage::Instance());
             Features::Add(&TrainingPage::Instance());

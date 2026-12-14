@@ -1,6 +1,7 @@
 #include "Common.h"
 
 #include <GWCA/Constants/Constants.h>
+#include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Hero.h>
 #include <GWCA/GameEntities/Party.h>
@@ -13,6 +14,25 @@
 #include "Textures.h"
 
 namespace Party {
+    int MoraleOf(const uint32_t agent_id)
+    {
+        const auto world = GW::GetWorldContext();
+        if (!world || !agent_id) {
+            return 100;
+        }
+        uint32_t morale = 0;
+        for (const auto& link : world->party_morale_related) {
+            if (link.party_member_info && link.party_member_info->agent_id == agent_id) {
+                morale = link.party_member_info->morale;
+                break;
+            }
+        }
+        if (!morale && agent_id == GW::Agents::GetControlledCharacterId()) {
+            morale = world->morale;
+        }
+        return morale >= 40 && morale <= 110 ? static_cast<int>(morale) : 100;
+    }
+
     std::vector<Member> Members()
     {
         std::vector<Member> members;

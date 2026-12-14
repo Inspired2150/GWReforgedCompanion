@@ -43,7 +43,6 @@ namespace {
     constexpr float OVERHANG = 1.1f; // the painted track runs a little past the bar before it has faded out
     constexpr float RING = 84.f;     // the boss mark, which sits over the right end of the bar
     constexpr float HEADROOM = 24.f; // how far it reaches above the name
-    constexpr float EFFECT_GAP = 5.f;
 
     using Kind = EffectIcon::Kind;
 
@@ -316,9 +315,10 @@ namespace {
         draw_list->AddImage(*fill_end, {solid_end, min.y}, {solid_end + end_width, bottom}, {0.f, 0.f}, {1.f, 1.f}, color);
     }
 
-    void DrawEffect(ImDrawList* draw_list, const Shown& effect, const ImVec2& min, const ImVec2& max, const float scale)
+    void DrawEffect(ImDrawList* draw_list, const Shown& effect, const ImVec2& min, const ImVec2& max)
     {
-        EffectIcon::Draw(draw_list, {effect.skill, effect.kind, effect.remaining, effect.total, 0}, min, max, scale, true);
+        const bool square = EffectIcon::RowOf(effect.kind, effect.total) == EffectIcon::Row::Lasting;
+        EffectIcon::Draw(draw_list, {effect.skill, effect.kind, effect.remaining, effect.total, 0, nullptr, 0, square}, min, max, true);
     }
 
     // The elite a boss is listed as carrying on this map, or else one it has been seen to use
@@ -449,17 +449,22 @@ void TargetFrame::Draw(IDirect3DDevice9*)
         }
         std::ranges::stable_sort(effects, {}, &Shown::kind); // what helps first, then what harms
     }
-    const auto icon_width = 20.f * scale;
-    const auto icon_height = 21.f * scale;
-    const auto gap = EFFECT_GAP * scale;
-    const auto per_row = std::max(1, static_cast<int>((width + gap) / (icon_width + gap)));
-    const auto rows = (static_cast<int>(effects.size()) + per_row - 1) / per_row;
+    // square cells that touch: brief help on the first row, lasting help under it, what harms under that. A row keeps
+    // its place while it is empty and is one line, so that nothing moves up or down as effects come and go.
+    const auto cell = std::round(23.f * scale);
+    int held[3] = {};
+    for (const auto& effect : effects) {
+        held[static_cast<int>(EffectIcon::RowOf(effect.kind, effect.total))]++;
+    }
+    const int rows = options.show_effects ? 3 : 0;
+    const auto widest = static_cast<float>(std::max({held[0], held[1], held[2]})) * cell;
     const auto name_text = target_name ? target_name->string() : std::string();
     const auto elite = EliteOf(target, name_text);
     const bool boss = options.show_boss_art && GameData::IsBoss(target);
     const bool elite_line = options.show_elite_skill && elite != GW::Constants::SkillID::No_Skill;
-    const auto effects_top = (elite_line ? 54.f : 36.f) * scale;
-    const auto height = effects_top + static_cast<float>(rows) * (icon_height + gap);
+    // the elite line's place is kept even while there is none: it can turn up mid-fight, and the effects must not move
+    const auto effects_top = (options.show_elite_skill ? 54.f : 36.f) * scale;
+    const auto height = effects_top + static_cast<float>(rows) * cell;
     const auto headroom = std::floor(HEADROOM * scale);
 
     ImGui::SetNextWindowPos({std::floor((display.x - width) / 2.f), std::floor(options.top * screen) - headroom}, options.docked ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
@@ -475,7 +480,7 @@ void TargetFrame::Draw(IDirect3DDevice9*)
     if (ImGui::Begin("Target Frame", nullptr, flags)) {
         const auto corner = ImGui::GetCursorScreenPos();
         const ImVec2 origin{corner.x, corner.y + headroom};
-        ImGui::Dummy({width + 80.f * scale, height + headroom});
+        ImGui::Dummy({std::max(width + 80.f * scale, widest), height + headroom});
         const auto draw_list = ImGui::GetWindowDrawList();
 
         const auto enemy = target->allegiance == GW::Constants::Allegiance::Enemy;
@@ -537,14 +542,15 @@ void TargetFrame::Draw(IDirect3DDevice9*)
             }
         }
 
-        for (size_t i = 0; i < effects.size(); i++) {
-            const auto column = static_cast<float>(static_cast<int>(i) % per_row);
-            const auto row = static_cast<float>(static_cast<int>(i) / per_row);
-            const ImVec2 min{origin.x + column * (icon_width + gap), origin.y + effects_top + row * (icon_height + gap)};
-            const ImVec2 max{min.x + icon_width, min.y + icon_height};
-            DrawEffect(draw_list, effects[i], min, max, scale);
+        int placed[3] = {};
+        for (const auto& effect : effects) {
+            const auto group = static_cast<int>(EffectIcon::RowOf(effect.kind, effect.total));
+            const int at = placed[group]++;
+            const ImVec2 min{std::round(origin.x + static_cast<float>(at) * cell), std::round(origin.y + effects_top + static_cast<float>(group) * cell)};
+            const ImVec2 max{min.x + cell, min.y + cell};
+            DrawEffect(draw_list, effect, min, max);
             if (ImGui::IsMouseHoveringRect(min, max, false)) {
-                SkillTooltip::Show(effects[i].skill, effects[i].rank, effects[i].remaining);
+                SkillTooltip::Show(effect.skill, effect.rank, effect.remaining);
             }
         }
     }

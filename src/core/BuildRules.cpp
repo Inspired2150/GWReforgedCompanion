@@ -1,6 +1,7 @@
 #include "BuildRules.h"
 
 #include <algorithm>
+#include <format>
 
 namespace {
     // by profession: Warrior 1, Ranger, Monk, Necromancer, Mesmer, Elementalist, Assassin, Ritualist, Paragon, Dervish 10
@@ -43,6 +44,31 @@ std::vector<uint32_t> BuildRules::Trainable(const uint32_t primary, const uint32
         }
     }
     return list;
+}
+
+uint32_t BuildRules::Strongest(const uint32_t profession, const std::function<uint32_t(uint32_t attribute)>& rank_of)
+{
+    uint32_t best = NO_ATTRIBUTE, best_score = 0, primary = NO_ATTRIBUTE;
+    for (const auto attribute : AttributesOf(profession)) {
+        const bool is_primary = IsPrimaryAttribute(attribute);
+        if (is_primary) {
+            primary = attribute;
+        }
+        // on equal ranks the other attribute says more about the build than the primary one
+        const auto rank = rank_of(attribute);
+        const auto score = rank ? rank * 2 + (is_primary ? 0 : 1) : 0;
+        if (score > best_score) {
+            best = attribute;
+            best_score = score;
+        }
+    }
+    return best != NO_ATTRIBUTE ? best : primary;
+}
+
+std::string BuildRules::ArtOf(const char* piece, const uint32_t attribute)
+{
+    const bool ours = attribute >= 29; // the Monk's are Guild Wars 2's Guardian, which is near enough
+    return std::format("{}/{}_{:02}.png", ours ? "gw1/attributes" : "gw2/buildpage", piece, attribute);
 }
 
 int BuildRules::CostOf(const uint8_t rank)

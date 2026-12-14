@@ -21,4 +21,6 @@ namespace Party {
     std::string HeroName(GW::Constants::HeroID id, const GW::HeroInfo* info);
     // A hero's own face, or for you the face of your profession; null while there is none
     IDirect3DTexture9** PortraitOf(const Member& member);
+    // Morale in percent: 100 is neither, under it is death penalty, over it a morale boost. 100 where none is listed.
+    int MoraleOf(uint32_t agent_id);
 }

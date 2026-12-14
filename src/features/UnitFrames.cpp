@@ -1,5 +1,6 @@
 #include "../core/Common.h"
 #include "../core/GwTooltip.h"
+#include "../core/PartyMembers.h"
 
 #include <fstream>
 
@@ -223,6 +224,7 @@ namespace {
         float remaining;
         int rank = -1;
         int count = 0; // minions under this one's control
+        int change = 0; // morale, percent over or under: an entry of its own, of no skill
     };
 
     // Three rows, as in Guild Wars 2: what is temporary, what lasts or has no timer, then what harms
@@ -232,7 +234,6 @@ namespace {
         std::vector<Aura> harms;
     };
 
-    constexpr float TEMPORARY_SECONDS = 60.f; // up to this long counts as temporary
     constexpr size_t MAX_PER_ROW = 32;
 
     ImU32 Scale(const ImU32 color, const float factor)
@@ -416,6 +417,17 @@ namespace {
         }
     }
 
+    void AddMorale(Auras& auras, const uint32_t agent_id)
+    {
+        const int change = Party::MoraleOf(agent_id) - 100;
+        if (change > 0 && settings.show_boons) {
+            auras.lasting.push_back({GW::Constants::SkillID::No_Skill, EffectIcon::Kind::Boon, 0.f, -1, 0, change});
+        }
+        else if (change < 0) {
+            auras.harms.push_back({GW::Constants::SkillID::No_Skill, EffectIcon::Kind::Condition, 0.f, -1, 0, change});
+        }
+    }
+
     Auras CollectAuras(const uint32_t agent_id)
     {
         Auras auras;
@@ -423,6 +435,7 @@ namespace {
         const auto effects = GW::Effects::GetAgentEffects(agent_id);
         if (!effects) {
             AddMinions(auras, agent_id);
+            AddMorale(auras, agent_id);
             return auras;
         }
         for (const auto& effect : *effects) {
@@ -439,17 +452,22 @@ namespace {
                 hexes.push_back({effect.skill_id, EffectIcon::Kind::Hex, remaining, rank});
             }
             else if (settings.show_boons) {
-                const bool temporary = effect.duration > 0.f && effect.duration <= TEMPORARY_SECONDS;
+                const bool temporary = effect.duration > 0.f && effect.duration < EffectIcon::BRIEF_SECONDS;
                 (temporary ? auras.temporary : auras.lasting).push_back({effect.skill_id, EffectIcon::KindOf(skill), remaining, rank});
             }
         }
         auras.harms.insert(auras.harms.end(), hexes.begin(), hexes.end());
         AddMinions(auras, agent_id);
+        AddMorale(auras, agent_id);
         return auras;
     }
 
     void AuraTooltip(const Aura& aura)
     {
+        if (aura.change) {
+            GwTooltip::Tip(EffectIcon::MoraleWords(aura.change), aura.change);
+            return;
+        }
         if (aura.count > 0) {
             GwTooltip::Tip("Controlling %d minion%s", aura.count, aura.count == 1 ? "" : "s");
             return;
@@ -469,9 +487,10 @@ namespace {
         return IM_COL32(255, 255, 255, static_cast<int>(70.f + 185.f * wave));
     }
 
-    void DrawAuraIcon(ImDrawList* draw_list, const ImVec2& min, const float size, const Aura& aura)
+    void DrawAuraIcon(ImDrawList* draw_list, const ImVec2& min, const float cell, const Aura& aura, const bool lasting)
     {
-        EffectIcon::Draw(draw_list, {aura.skill_id, aura.kind, aura.remaining, 0.f, aura.count}, min, {min.x + size * 0.96f, min.y + size}, size / 20.f, false, AuraTint(aura), false);
+        EffectIcon::Draw(draw_list, {aura.skill_id, aura.kind, aura.remaining, 0.f, aura.count, aura.change ? EffectIcon::MoralePicture(aura.change) : nullptr, aura.change, lasting}, min,
+                         {min.x + cell, min.y + cell}, false, AuraTint(aura));
     }
 
     // How many icons wide the three rows are, which is how much room the frame has to leave
@@ -493,9 +512,11 @@ namespace {
         for (size_t row = 0; row < 3; row++) {
             for (size_t column = 0; column < rows[row]->size() && column < MAX_PER_ROW; column++) {
                 const auto& aura = (*rows[row])[column];
-                const ImVec2 min{origin.x + static_cast<float>(column) * (size + gap), origin.y + static_cast<float>(row) * (size + gap)};
-                DrawAuraIcon(draw_list, min, size, aura);
-                if (mouse.x >= min.x && mouse.x <= min.x + size && mouse.y >= min.y && mouse.y <= min.y + size) {
+                // square cells that touch, as Guild Wars 2's
+                const float cell = size + gap;
+                const ImVec2 min{origin.x + static_cast<float>(column) * cell, origin.y + static_cast<float>(row) * cell};
+                DrawAuraIcon(draw_list, min, cell, aura, row == 1);
+                if (mouse.x >= min.x && mouse.x < min.x + cell && mouse.y >= min.y && mouse.y < min.y + cell) {
                     AuraTooltip(aura);
                 }
             }

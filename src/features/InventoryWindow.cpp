@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../core/BuildRules.h"
 #include "../core/FigureCapture.h"
 #include "../core/WorldSnapshot.h"
 
@@ -910,6 +911,21 @@ namespace {
     constexpr uint32_t CONTAINER_SLOT_HASHES[] = {2152194659u, 3361535250u, 3038158957u, 1965343311u};
 
     void Later(ULONGLONG milliseconds, std::function<void()> action);
+
+    // The painting of the attribute someone is strongest in, to lie behind them. The game only says the ranks of those in
+    // the party; with none to go by (agent 0) it is the profession's primary attribute.
+    IDirect3DTexture9* CallingArt(const uint32_t agent_id, const uint32_t profession)
+    {
+        const auto attributes = agent_id ? GW::PartyMgr::GetAgentAttributes(agent_id) : nullptr;
+        const auto attribute = BuildRules::Strongest(profession, [attributes](const uint32_t id) -> uint32_t {
+            return attributes && attributes[id].level <= 24 ? attributes[id].level : 0;
+        });
+        if (attribute == BuildRules::NO_ATTRIBUTE) {
+            return nullptr;
+        }
+        const auto art = Textures::FromAsset(BuildRules::ArtOf("banner", attribute));
+        return art ? *art : nullptr;
+    }
 
     GW::UI::Frame* ContainerControl(const uint32_t hash)
     {
@@ -3602,7 +3618,7 @@ namespace {
         // two small buttons at the right, as in Guild Wars 2: a box with an arrow (send the materials to the vault) and four squares (sort)
         {
             constexpr float cy = 57.f;
-            const auto button = [&](const float cx, const char* art, const std::string& tip, const std::function<void()>& action) {
+            const auto button = [&](const float cx, const char* art, const std::string& tip, const std::function<void()>& action, const std::string& also_tip = {}, const std::function<void()>& also = {}) {
                 const auto centre = view.At(cx, cy);
                 const float half = 13.f * u;
                 const bool hover = Over({centre.x - half, centre.y - half}, {centre.x + half, centre.y + half});
@@ -3611,9 +3627,12 @@ namespace {
                     draw_list->AddImage(picture, {centre.x - half - grow, centre.y - half - grow}, {centre.x + half + grow, centre.y + half + grow}, {0.f, 0.f}, {1.f, 1.f}, hover ? IM_COL32(255, 255, 255, 255) : IM_COL32(236, 232, 222, 235));
                 }
                 if (hover && !drag.active) {
-                    Hint(tip);
+                    Hint(tip, also ? std::vector<std::string>{also_tip} : std::vector<std::string>{});
                     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                         action();
+                    }
+                    else if (also && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                        also();
                     }
                 }
             };
@@ -3648,11 +3667,19 @@ namespace {
                     }
                 }
             }
-            button(WIDTH - 54.f, "btn_deposit.png", "Send every material to the vault", [] {
-                if (!ItemTools::DepositMaterials()) {
-                    Toast("The vault is not in reach: open it at the chest.");
-                }
-            });
+            button(
+                WIDTH - 54.f, "btn_deposit.png", "Send every material to the vault",
+                [] {
+                    if (!ItemTools::DepositMaterials()) {
+                        Toast("The vault is not in reach: open it at the chest.");
+                    }
+                },
+                "Right-click: send every trophy",
+                [] {
+                    if (!ItemTools::DepositTrophies()) {
+                        Toast("The vault is not in reach: open it at the chest.");
+                    }
+                });
             button(WIDTH - 24.f, "btn_sort.png", SortActive() ? "Stop sorting" : "Sort the bags", [&] {
                 std::vector<SortPlace> sort_places;
                 for (int index = 0; index < 4; index++) {
@@ -4522,6 +4549,20 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 draw_list->AddRectFilled(cell_min, cell_max, over ? IM_COL32(92, 76, 48, 255) : IM_COL32(34, 31, 28, 235));
                 const std::string shown = HeroName(hero.hero_id, &hero);
                 const Member as_member{0, hero.hero_id, static_cast<uint32_t>(hero.primary)};
+                // across the card, the painting of their profession's primary attribute, darkened where the words lie
+                if (const auto calling = CallingArt(0, as_member.profession)) {
+                    draw_list->AddImage(calling, cell_min, cell_max);
+                    constexpr float stops[][2] = {{0.f, 0.f}, {36.f, 60.f}, {52.f, 165.f}, {110.f, 150.f}, {PICK_WIDE - 4.f, 40.f}};
+                    for (size_t stop = 1; stop < std::size(stops); stop++) {
+                        const auto from = IM_COL32(0, 0, 0, static_cast<int>(stops[stop - 1][1]));
+                        const auto to = IM_COL32(0, 0, 0, static_cast<int>(stops[stop][1]));
+                        draw_list->AddRectFilledMultiColor(P(x + stops[stop - 1][0], y), P(x + stops[stop][0], y + PICK_TALL - 2.f), from, to, to, from);
+                    }
+                    if (over) {
+                        draw_list->AddRectFilled(cell_min, cell_max, IM_COL32(255, 232, 180, 34));
+                    }
+                    draw_list->AddRect(cell_min, cell_max, over ? IM_COL32(236, 208, 140, 255) : IM_COL32(70, 60, 44, 255));
+                }
                 if (const auto portrait = PortraitOf(as_member); portrait && *portrait) {
                     draw_list->AddImage(*portrait, P(x + 2.f, y + 2.f), P(x + 42.f, y + 42.f), {0.18f, 0.08f}, {0.82f, 0.66f});
                 }
@@ -4608,6 +4649,11 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 continue;
             }
             const auto& member = members[i];
+            // behind the face, what they are: the colour and mark of the attribute they are strongest in (the right of its
+            // painting, where no second face is)
+            if (const auto calling = CallingArt(member.agent_id, member.profession)) {
+                draw_list->AddImage(calling, P(x + 1.f, 107.f), P(x + 64.f, 136.f), {0.42f, 0.f}, {1.f, 1.f}, chosen ? IM_COL32_WHITE : IM_COL32(184, 184, 184, 255));
+            }
             if (const auto portrait = PortraitOf(member); portrait && *portrait) {
                 // the face: the middle of the picture's upper part
                 draw_list->AddImage(*portrait, P(x + 2.f, 107.f), P(x + 63.f, 136.f), {0.18f, 0.16f}, {0.82f, 0.43f}, chosen ? IM_COL32_WHITE : IM_COL32(168, 168, 168, 255));

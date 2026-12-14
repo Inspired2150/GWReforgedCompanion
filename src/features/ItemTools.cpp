@@ -2003,7 +2003,7 @@ namespace {
                         ImGui::TextDisabled("This item has changed.");
                     }
                     else {
-                        ImGui::TextUnformatted("Mark this valuable or unidentified item as junk?");
+                        ImGui::TextUnformatted("Mark this valuable item as junk?");
                         if (ImGui::Button("Mark as Junk", size)) {
                             const auto owner = GW::PlayerMgr::GetPlayerName();
                             if (owner && *owner) {
@@ -2076,6 +2076,9 @@ namespace {
                         }
                         else if (item->type == ItemType::Dye) {
                             bulk(ICON_FA_LAYER_GROUP "  Deposit all dyes", true, [](const GW::Item* other) { return other->type == ItemType::Dye; });
+                        }
+                        if (item->type == ItemType::Trophy) {
+                            bulk(ICON_FA_LAYER_GROUP "  Deposit all trophies", true, [](const GW::Item* other) { return other->type == ItemType::Trophy; });
                         }
                     }
                     else if (storage_item) {
@@ -2361,6 +2364,15 @@ bool ItemTools::DepositMaterials()
     return true;
 }
 
+bool ItemTools::DepositTrophies()
+{
+    if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Outpost || !GW::Items::CanAccessXunlaiChest()) {
+        return false;
+    }
+    GW::GameThread::Enqueue([] { QueueBulk([] { return InInventory([](const GW::Item* other) { return other->type == GW::Constants::ItemType::Trophy; }); }, true); });
+    return true;
+}
+
 void ItemTools::OpenMenu(const GW::Item* item)
 {
     if (item && options.right_click_menu && MenuAllowed()) {
@@ -2486,7 +2498,8 @@ const char* ItemTools::ToggleJunk(const GW::Item* item)
     if (junk.erase(item->item_id)) {
         return nullptr;
     }
-    if (options.confirm_junk && (IsGreen(item) || IsGold(item) || CanBeIdentified(item))) {
+    // Only gold and green are asked about. Not "unidentified": the game counts ordinary white weapons and armour so.
+    if (options.confirm_junk && (IsGreen(item) || IsGold(item))) {
         BeginMenu(item);
         menu.confirm_junk = true;
         return nullptr;
@@ -2533,7 +2546,7 @@ void ItemTools::DrawPage()
     if (options.junk_enabled) {
         Toggle("Show junk markers", &options.junk_markers);
         Toggle("Show junk value in Bags", &options.junk_summary);
-        Toggle("Confirm valuable items", &options.confirm_junk, "Ask before marking gold, green or unidentified items.");
+        Toggle("Confirm valuable items", &options.confirm_junk, "Ask before marking gold or green items.");
         Toggle("Automatically sell junk at merchants", &options.sell_junk, "Keeps your current tab. If the merchant needs the Sell tab, open it to continue. Close the window to stop.");
         Note("Search for junk to review marked stacks. Marks last for this session.");
         if (!junk.empty() && GwUi::Button("Clear all junk marks")) {

@@ -99,6 +99,14 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
   `junk` to review your marks, or click the junk total in Bags. Right-click that total to clear all marks.
   Marks last for the current session. **Items → Junk Management** lets you turn on automatic selling when you
   open a merchant. It is off by default and leaves your chosen tab open.
+- The friends list (N) is laid out like Guild Wars 2's Contacts window: your status, your friends with where they are,
+  and your ignore list. Type a name and press the plus to add someone, double-click a friend to whisper, and right-click
+  for invite, ignore and remove.
+- The game's "Menu" button becomes Guild Wars 2's row of menu icons: the gear opens the game's menu as before, and the
+  others open contacts, hero, bags, build, training, quests, party search, guild and the world map.
+- Right-click a trophy for **Deposit all trophies**, or right-click the deposit button on the Bags window.
+- Effects stand in Guild Wars 2's three rows: buffs under 30 seconds as pennants, longer ones as squares, and conditions, hexes
+  and death penalty as shields underneath. Death penalty and morale boost show their percentage.
 - A small grid of dots beside the minimap shows how full your bags are.
 - The vault is one resizable window for all your storage panes. You can search it, drag items between it and your bags,
   deposit and withdraw gold, drag materials out, and sort everything by kind.
@@ -118,6 +126,8 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
 - A **Training** page in the Hero window takes the place of the game's Hero window (H), after Guild Wars 2's Training
   panel: level, skill points and experience over your factions, titles and unlocked skills, the chosen one in a large
   ring. A title's tick box shows it under your name.
+- The Hero window's party tabs and add-hero list show each one's profession as a painting behind them, and Assassin,
+  Ritualist, Paragon and Dervish attributes have paintings of their own.
 - A right-click menu on any item: deposit or withdraw it and everything like it, open its wiki page, destroy it, or
   identify or salvage everything of a quality with a kit.
 

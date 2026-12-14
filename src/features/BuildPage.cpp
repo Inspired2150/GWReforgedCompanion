@@ -59,14 +59,15 @@ namespace {
         return attribute < BuildRules::ATTRIBUTES ? names[attribute] : "";
     }
 
-    // ---- the art: Guild Wars 2's Build page's, and a specialization's banner and emblem for each attribute ----
+    // ---- the art: Guild Wars 2's Build page's, and a banner and emblem for each attribute ----
 
     IDirect3DTexture9* Art(const std::string& name)
     {
         static std::map<std::string, IDirect3DTexture9**> cache;
         auto& entry = cache[name];
         if (!entry) {
-            entry = Textures::FromAsset("gw2/buildpage/" + name);
+            // a name with a folder is a path of its own (the attribute art), else one of the page's pieces
+            entry = Textures::FromAsset(name.find('/') == std::string::npos ? "gw2/buildpage/" + name : name);
         }
         return entry ? *entry : nullptr;
     }
@@ -409,7 +410,7 @@ namespace {
         constexpr float PICTURE = 448.f / 120.f;
         const auto uv0 = wide > PICTURE ? ImVec2{0.f, 0.5f - PICTURE / wide / 2.f} : ImVec2{0.f, 0.f};
         const auto uv1 = wide > PICTURE ? ImVec2{1.f, 0.5f + PICTURE / wide / 2.f} : ImVec2{wide / PICTURE, 1.f};
-        Image(place, std::format("banner_{:02}.png", attribute), x0, y0, x1, y1, IM_COL32(brightness, brightness, brightness, 255), uv0, uv1);
+        Image(place, BuildRules::ArtOf("banner", attribute), x0, y0, x1, y1, IM_COL32(brightness, brightness, brightness, 255), uv0, uv1);
         constexpr ImU32 clear = IM_COL32(0, 0, 0, 0);
         constexpr ImU32 dark = IM_COL32(0, 0, 0, 170);
         const float mid = std::min(x1, dark_from + (x1 - dark_from) * 0.35f);
@@ -976,7 +977,7 @@ namespace {
             Rim(place, X, y, END, y + tall, IM_COL32(0, 0, 0, 220));
             const float middle = y + tall / 2.f;
             const float emblem = std::min(44.f, tall - 8.f);
-            Image(place, std::format("emblem_{:02}.png", id), X + 4.f, middle - emblem / 2.f, X + 4.f + emblem, middle + emblem / 2.f);
+            Image(place, BuildRules::ArtOf("emblem", id), X + 4.f, middle - emblem / 2.f, X + 4.f + emblem, middle + emblem / 2.f);
             Write(place, X + 54.f, middle - 17.f, 14.f, WHITE, AttributeName(id));
             for (int mark = 0; mark < BuildRules::HIGHEST; mark++) {
                 const float mx = X + 58.f + 8.8f * static_cast<float>(mark);
