@@ -13,6 +13,7 @@
 #include <GWCA/Managers/ItemMgr.h>
 #include <GWCA/Managers/MemoryMgr.h>
 #include <GWCA/Managers/MapMgr.h>
+#include <GWCA/Managers/MerchantMgr.h>
 #include <GWCA/Managers/PlayerMgr.h>
 #include <GWCA/Managers/QuestMgr.h>
 #include <GWCA/Managers/UIMgr.h>
@@ -1508,6 +1509,7 @@ namespace {
     }
 
     std::unordered_map<uint32_t, JunkMark> junk;
+    std::mutex junk_mutex;
     std::wstring junk_owner;
 
     bool CanMark(const GW::Item* item)
@@ -1546,6 +1548,193 @@ namespace {
             return !CanMark(item) || entry.second != MarkOf(item)
                 || GW::Items::GetItemBySlot(item->bag, item->slot + 1) != item;
         });
+    }
+
+    // Merchant callbacks and the sale queue run on the game thread. Snapshot only
+    // marks that existed when the merchant opened, then recheck before each sale.
+    using Trade = GW::Merchant::TransactionType;
+    enum class SaleStep { Idle, Ready, WaitingQuote, Quoted, Selling, Complete, Failed };
+    struct JunkSale {
+        SaleStep step = SaleStep::Idle;
+        std::deque<std::pair<uint32_t, JunkMark>> items;
+        uint32_t frame = 0, price = 0, sold = 0, earned = 0;
+        ULONGLONG since = 0;
+        bool submitting = false;
+    };
+    JunkSale sale;
+    bool merchant_open = false;
+
+    void EndSale(const char* reason)
+    {
+        if (sale.step == SaleStep::Idle) {
+            return;
+        }
+        Log::Log("junk: step %u, sold %u for %u, %s", static_cast<unsigned>(sale.step), sale.sold, sale.earned, reason);
+        std::scoped_lock lock(batch_mutex);
+        if (sale.sold) {
+            Say(std::format("Sold {} junk stack{} for {} gold. {}", sale.sold, sale.sold == 1 ? "" : "s", sale.earned, reason));
+        }
+        else if (*reason) {
+            Say(reason);
+        }
+        sale = {};
+    }
+
+    void OnMerchant(GW::HookStatus* status, const GW::UI::UIMessage message, void* param, void*)
+    {
+        using Msg = GW::UI::UIMessage;
+        namespace Packet = GW::UI::UIPacket;
+        if (message == Msg::kMapChange) {
+            merchant_open = false;
+            sale = {};
+            return;
+        }
+        if (message == Msg::kVendorWindow && param) {
+            const auto type = static_cast<Packet::kVendorWindow*>(param)->transaction_type;
+            Log::Log("junk: vendor type %u", static_cast<unsigned>(type));
+            if (type != Trade::MerchantBuy && type != Trade::MerchantSell) {
+                merchant_open = false;
+                sale = {};
+                return;
+            }
+            if (merchant_open || status->blocked || !options.sell_junk || !options.junk_enabled) {
+                return;
+            }
+            merchant_open = true;
+            std::scoped_lock lock(junk_mutex);
+            for (const auto& entry : junk) {
+                sale.items.push_back(entry);
+            }
+            if (!sale.items.empty()) {
+                sale.step = SaleStep::Ready;
+                sale.since = GetTickCount64();
+            }
+            return;
+        }
+        if (message == Msg::kSendMerchantTransactItem && param) {
+            const auto tx = static_cast<Packet::kSendMerchantTransactItem*>(param);
+            Log::Log("junk: transaction type %u count %u gold %u", static_cast<unsigned>(tx->type), tx->give.item_count, tx->gold_recv);
+            if (sale.submitting) {
+                // TransactItems acts on the game's pending selection. Refuse any
+                // outgoing transaction that doesn't match the marked stack.
+                if (sale.step != SaleStep::Selling || tx->type != Trade::MerchantSell || tx->give.item_count != 1
+                    || !tx->give.item_ids || tx->give.item_ids[0] != sale.items.front().first || tx->gold_recv != sale.price
+                    || tx->recv.item_count || status->blocked) {
+                    status->blocked = true;
+                    sale.step = SaleStep::Failed;
+                }
+                return;
+            }
+        }
+        if (sale.step == SaleStep::Idle) {
+            return;
+        }
+        if (message == Msg::kVendorQuote && param) {
+            const auto quote = static_cast<Packet::kVendorQuote*>(param);
+            Log::Log("junk: quote item %u price %u", quote->item_id, quote->price);
+            sale.step = sale.step == SaleStep::WaitingQuote && !status->blocked && quote->item_id == sale.items.front().first
+                            && quote->price == sale.price ? SaleStep::Quoted : SaleStep::Failed;
+        }
+        else if (message == Msg::kVendorTransComplete) {
+            sale.step = sale.step == SaleStep::Selling ? SaleStep::Complete : SaleStep::Failed;
+        }
+        else if (message == Msg::kSendMerchantRequestQuote && param) {
+            const auto request = static_cast<Packet::kSendMerchantRequestQuote*>(param);
+            if (sale.step != SaleStep::WaitingQuote || request->type != Trade::MerchantSell || request->item_id != sale.items.front().first) {
+                sale.step = SaleStep::Failed;
+            }
+        }
+        else if (message == Msg::kVendorError || message == Msg::kSendMerchantTransactItem) {
+            sale.step = SaleStep::Failed;
+        }
+    }
+
+    void StepSale()
+    {
+        if (!merchant_open) {
+            return;
+        }
+        const auto now = GetTickCount64();
+        const auto vendor = GW::UI::GetFrameByLabel(L"Vendor");
+        if (!vendor || !vendor->IsCreated() || vendor->IsBeingDestroyed() || !vendor->IsVisible()) {
+            if (!sale.frame && now - sale.since < 750) {
+                return;
+            }
+            merchant_open = false;
+            EndSale("Merchant closed.");
+            return;
+        }
+        if (sale.step == SaleStep::Idle) {
+            return;
+        }
+        if ((sale.frame && sale.frame != vendor->frame_id) || !options.sell_junk || !options.junk_enabled || regather) {
+            EndSale("Junk sale stopped.");
+            return;
+        }
+        sale.frame = vendor->frame_id;
+        if (sale.step == SaleStep::Failed || now - sale.since > 4000) {
+            EndSale("Junk sale stopped. Check the merchant window.");
+            return;
+        }
+        const auto& [id, mark] = sale.items.front();
+        const auto item = GW::Items::GetItemById(id);
+        const bool present = item && item->bag && GW::Items::GetItemBySlot(item->bag, item->slot + 1) == item;
+        if (sale.step == SaleStep::Complete && !present) {
+            ++sale.sold;
+            sale.earned += sale.price;
+            sale.items.pop_front();
+            if (sale.items.empty()) {
+                EndSale("");
+                return;
+            }
+            sale.step = SaleStep::Ready;
+            sale.since = now;
+            return;
+        }
+        if (sale.step != SaleStep::Ready && sale.step != SaleStep::Quoted) {
+            return;
+        }
+        if (sale.step == SaleStep::Ready && now - sale.since < 500) {
+            return;
+        }
+        bool busy;
+        {
+            std::scoped_lock lock(batch_mutex);
+            busy = batch.job != Job::None;
+        }
+        const auto owner = GW::PlayerMgr::GetPlayerName();
+        bool marked;
+        {
+            std::scoped_lock lock(junk_mutex);
+            const auto it = junk.find(id);
+            marked = owner && junk_owner == owner && it != junk.end() && it->second == mark;
+        }
+        if (busy || !marked || !present || !CanMark(item) || mark != MarkOf(item) || !mark.quantity) {
+            EndSale("Inventory changed. Junk sale stopped.");
+            return;
+        }
+        sale.price = static_cast<uint32_t>(mark.value) * mark.quantity;
+        if (sale.price > 100000u || GW::Items::GetGoldAmountOnCharacter() > 100000u - sale.price) {
+            EndSale("Not enough room for the gold.");
+            return;
+        }
+        sale.since = now;
+        if (sale.step == SaleStep::Ready) {
+            sale.step = SaleStep::WaitingQuote;
+            Log::Log("junk: requesting sale quote for %u, expected %u", id, sale.price);
+            if (!GW::Merchant::RequestQuote(Trade::MerchantSell, id)) {
+                EndSale("Merchant quote unavailable.");
+            }
+        }
+        else {
+            sale.step = SaleStep::Selling;
+            sale.submitting = true;
+            const bool sent = GW::Merchant::TransactItems();
+            sale.submitting = false;
+            if (!sent) {
+                EndSale("Merchant sale unavailable.");
+            }
+        }
     }
 
     struct MenuItem {
@@ -1677,6 +1866,7 @@ namespace {
                         if (ImGui::Button("Mark as Junk", size)) {
                             const auto owner = GW::PlayerMgr::GetPlayerName();
                             if (owner && *owner) {
+                                std::scoped_lock lock(junk_mutex);
                                 junk_owner = owner;
                                 junk[item_id] = menu.stack;
                             }
@@ -1694,7 +1884,7 @@ namespace {
                     return;
                 }
                 if (CanMark(item) && !menu.confirm_destroy) {
-                    const auto label = ItemTools::IsJunk(item) ? ICON_FA_TAG "  Unmark Junk" : ICON_FA_TAG "  Mark as Junk";
+                    const auto label = ItemTools::IsJunk(item) ? ICON_FA_TRASH "  Unmark Junk" : ICON_FA_TRASH "  Mark as Junk";
                     if (ImGui::Button(label, size)) {
                         ItemTools::ToggleJunk(item);
                         done = !menu.confirm_junk;
@@ -2040,6 +2230,11 @@ void ItemTools::OpenMenu(const GW::Item* item)
 void ItemTools::Init()
 {
     Settings::Register("Items", &options);
+    using Msg = GW::UI::UIMessage;
+    for (const auto message : {Msg::kVendorWindow, Msg::kVendorQuote, Msg::kVendorError, Msg::kVendorTransComplete,
+                               Msg::kSendMerchantRequestQuote, Msg::kSendMerchantTransactItem, Msg::kMapChange}) {
+        GW::UI::RegisterUIMessageCallback(&kit_hook_entry, message, OnMerchant);
+    }
     CompanionWindow::RegisterPage("Items", ICON_FA_BOX_OPEN, "Right-click menu and tooltip extras for items", [this] { DrawPage(); }, 30.f);
 
     for (const auto message : {GW::UI::UIMessage::kPreStartSalvage, GW::UI::UIMessage::kSalvageItem, GW::UI::UIMessage::kIdentifyItem}) {
@@ -2070,8 +2265,11 @@ void ItemTools::Shutdown()
 void ItemTools::Update(float)
 {
     if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
+        merchant_open = false;
+        sale = {};
         return;
     }
+    StepSale();
     StepBatch();
     StepMoves();
     FlushCapturedTexts();
@@ -2116,6 +2314,7 @@ void ItemTools::Update(float)
 
 bool ItemTools::IsJunk(const GW::Item* item)
 {
+    std::scoped_lock lock(junk_mutex);
     if (!item || junk.empty()) {
         return false;
     }
@@ -2125,7 +2324,11 @@ bool ItemTools::IsJunk(const GW::Item* item)
 
 bool ItemTools::ShowJunkMarkers() { return options.junk_enabled && options.junk_markers; }
 bool ItemTools::ShowJunkSummary() { return options.junk_enabled && options.junk_summary; }
-void ItemTools::ClearJunk() { junk.clear(); }
+void ItemTools::ClearJunk()
+{
+    std::scoped_lock lock(junk_mutex);
+    junk.clear();
+}
 
 const char* ItemTools::ToggleJunk(const GW::Item* item)
 {
@@ -2135,6 +2338,7 @@ const char* ItemTools::ToggleJunk(const GW::Item* item)
     if (!CanMark(item)) {
         return "Protected item or no merchant value.";
     }
+    std::scoped_lock lock(junk_mutex);
     RefreshJunk();
     if (junk.erase(item->item_id)) {
         return nullptr;
@@ -2155,7 +2359,10 @@ const char* ItemTools::ToggleJunk(const GW::Item* item)
 
 void ItemTools::Draw(IDirect3DDevice9*)
 {
-    RefreshJunk();
+    {
+        std::scoped_lock lock(junk_mutex);
+        RefreshJunk();
+    }
     if (options.right_click_menu && MenuAllowed() && !ImGui::GetIO().WantCaptureMouse) {
         if (const auto hovered = GW::Items::GetHoveredItem()) {
             const auto display = ImGui::GetIO().DisplaySize;
@@ -2178,13 +2385,14 @@ void ItemTools::DrawPage()
     Toggle("Guild Wars Wiki entry", &options.wiki_link);
     EndCard();
 
-    BeginCard("Junk Management", ICON_FA_TAG);
+    BeginCard("Junk Management", ICON_FA_TRASH);
     Toggle("Enable junk marking", &options.junk_enabled, "Alt-click a stack or use its menu. Disabling this clears all marks.");
     if (options.junk_enabled) {
         Toggle("Show junk markers", &options.junk_markers);
         Toggle("Show junk value in Bags", &options.junk_summary);
         Toggle("Confirm valuable items", &options.confirm_junk, "Ask before marking gold, green or unidentified items.");
-        Note("Search for junk to review marked stacks. Marks last for this session. Nothing is sold automatically.");
+        Toggle("Automatically sell junk at merchants", &options.sell_junk, "Experimental. Opening a merchant sells marked stacks with a matching quote. Close the window to stop.");
+        Note("Search for junk to review marked stacks. Marks last for this session.");
         if (!junk.empty() && GwUi::Button("Clear all junk marks")) {
             ClearJunk();
         }

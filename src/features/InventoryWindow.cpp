@@ -609,12 +609,14 @@ namespace {
             draw_list->AddRect(min, max, coloured ? ((quality & 0x00FFFFFFu) | (150u << IM_COL32_A_SHIFT)) : (item ? IM_COL32(118, 104, 78, 255) : IM_COL32(84, 74, 54, 255)), 0.f, 0, 1.f);
         }
         if (spot.kind == Spot::BagSlot && ItemTools::ShowJunkMarkers() && ItemTools::IsJunk(item)) {
-            const float tag_size = 14.f * view.u;
-            const ImVec2 at{min.x + 3.f * view.u, max.y - tag_size - 3.f * view.u};
-            if (const auto brush = Art("brush_blob.png")) {
-                draw_list->AddImage(brush, {min.x, at.y - 2.f * view.u}, {min.x + 25.f * view.u, max.y}, {0, 0}, {1, 1}, IM_COL32(15, 11, 8, 225));
-            }
-            Shadow(draw_list, Fonts::Main(), tag_size, at, IM_COL32(220, 216, 205, 255), ICON_FA_TAG);
+            // Shade the artwork, leaving the rarity rim and stack count clear.
+            const auto shade = IM_COL32(5, 4, 3, 112);
+            const auto shadow = IM_COL32(5, 4, 3, 190);
+            draw_list->AddRectFilledMultiColor({min.x + 1.f, min.y + 1.f}, {max.x - 1.f, max.y - 1.f},
+                                               shade, IM_COL32(5, 4, 3, 48), shade, shadow);
+            const float icon_size = 12.f * view.u;
+            const ImVec2 at{min.x + 4.f * view.u, max.y - icon_size - 4.f * view.u};
+            Shadow(draw_list, Fonts::Main(), icon_size, at, IM_COL32(181, 174, 161, 255), ICON_FA_TRASH);
         }
         if (highlight) {
             if (const auto gold = Art("slot_gold.png")) {
@@ -3661,7 +3663,7 @@ namespace {
                     const float x = footer ? 53.f : 135.f;
                     const float y = footer ? text_y : 49.f;
                     const bool hover = !drag.active && Over(view.At(x - 3.f, y - 4.f), view.At(x + width + 40.f, y + 19.f));
-                    Shadow(draw_list, Fonts::Main(), 14.f * u, view.At(x, y), CREAM, ICON_FA_TAG);
+                    Shadow(draw_list, Fonts::Main(), 13.f * u, view.At(x, y), hover ? CREAM : IM_COL32(181, 174, 161, 255), ICON_FA_TRASH);
                     Shadow(draw_list, font, 14.f * u, view.At(x + 19.f, y), hover ? GOLD : CREAM, label.c_str());
                     if (const auto coin = Art("coin_gold.png")) {
                         draw_list->AddImage(coin, view.At(x + width + 22.f, y), view.At(x + width + 37.f, y + 15.f));

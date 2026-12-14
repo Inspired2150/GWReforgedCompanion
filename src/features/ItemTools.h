@@ -26,6 +26,7 @@ public:
         bool junk_markers = true;
         bool junk_summary = true;
         bool confirm_junk = true;
+        bool sell_junk = false;
         bool show_salvage_info = true;
         Colors::SettingColor salvage_color = IM_COL32(190, 190, 190, 255);
         bool show_quest_info = true;
@@ -48,7 +49,7 @@ public:
     // Opens the right-click menu for an item, as it would be on the game's own slots; for places that draw items themselves
     static void OpenMenu(const GW::Item* item);
 
-    // Render thread only. Marks apply to a particular carried stack for this session.
+    // Marks apply to a particular carried stack for this session.
     static bool IsJunk(const GW::Item* item);
     static bool ShowJunkMarkers();
     static bool ShowJunkSummary();
