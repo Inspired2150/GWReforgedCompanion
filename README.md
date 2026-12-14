@@ -92,6 +92,9 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
   a sort, a size you can drag both ways, a row for your kits and keys, your equipment pack as a section of its own, and your gold and faction points along the bottom.
   A button identifies everything at once. Double-click an identification or salvage kit, and then click the item to use it on. Drag an item out of the bags onto
   the world to drop it, or, in a town where it cannot be dropped, to destroy it after a prompt.
+- Your backpack, belt pouch, bags and equipment pack wear Guild Wars 2's bag icons, by how many places each holds.
+  Drag a carried bag onto its slot or double-click it to equip it, right-click a worn one to take it off once it is empty,
+  and double-click a rune of holding, then click the bag to upgrade.
 - Alt-click a stack in Bags or Inventory, or use its right-click menu, to mark or unmark it as junk. Search for
   `junk` to review your marks, or click the junk total in Bags. Right-click that total to clear all marks.
   Marks last for the current session. **Items → Junk Management** lets you turn on automatic selling when you
