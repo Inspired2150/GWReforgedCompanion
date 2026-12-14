@@ -958,17 +958,17 @@ namespace {
 
     // Vertical focal points in 120-unit banner coordinates, indexed by attribute.
     constexpr float focus_y_by_attribute[] = {
-        33, 45, 80, 46, // Mesmer
+        33, 45, 52, 46, // Mesmer
         44, 21, 26, 40, // Necromancer
         36, 52, 45, 36, 57, // Elementalist
         55, 30, 18, 44, // Monk
-        66, 29, 90, 45, 34, // Warrior
-        37, 49, 94, 58, // Ranger
+        43, 48, 57, 55, 34, // Warrior
+        37, 49, 83, 58, // Ranger
         60, 60, 60, // unused IDs 26-28
         87, 36, 38, 58, // daggers, venom, shadow, communion
         82, 36, 53, 65, // water, lightning, eye, urn
         34, 42, 47, 39, // Paragon
-        94, 32, 84, 42, // Dervish
+        94, 32, 74, 42, // Dervish
     };
     static_assert(std::size(focus_y_by_attribute) == BuildRules::ATTRIBUTES);
 
