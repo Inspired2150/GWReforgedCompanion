@@ -594,10 +594,6 @@ namespace {
             }
             const auto money = Literal(Money(price) + (by_ten ? L" per 10" : L""));
             lines += Literal(subject) + kSeparator + (price > options.high_price_threshold ? Coloured(money, options.high_price_color.value) : money);
-            if (by_ten && item->quantity >= 10) {
-                const auto lots = item->quantity / 10u;
-                lines += NewLine() + Literal(L"about " + Money(price * lots) + L" for " + std::to_wstring(lots * 10) + L" of these");
-            }
         }
         if (!lines.empty()) {
             AppendSection(description, Coloured(lines, options.price_color.value));
@@ -642,7 +638,7 @@ namespace {
     {
         GW::Hook::EnterHook();
         description_original(item_id, flags, quantity, unknown, out_name, out_description);
-        if (out_description && (options.show_salvage_info || options.show_quest_info || options.show_prices || options.show_stored)) {
+        if (out_description && (options.show_salvage_info || options.show_quest_info || options.show_trader_prices || options.show_stored)) {
             if (*out_description != built_description.data()) {
                 built_description.assign(*out_description ? *out_description : L"");
             }
@@ -654,7 +650,7 @@ namespace {
                 if (options.show_salvage_info) {
                     AppendSalvageInfo(item, built_description);
                 }
-                if (options.show_prices) {
+                if (options.show_trader_prices) {
                     AppendPriceInfo(item, built_description);
                 }
                 if (options.show_quest_info) {
@@ -1853,7 +1849,7 @@ std::wstring ItemTools::TooltipExtras(const GW::Item* item)
     if (options.show_salvage_info) {
         AppendSalvageInfo(item, description);
     }
-    if (options.show_prices) {
+    if (options.show_trader_prices) {
         AppendPriceInfo(item, description);
     }
     if (options.show_quest_info) {
@@ -1948,7 +1944,7 @@ void ItemTools::Update(float)
     StepBatch();
     StepMoves();
     FlushCapturedTexts();
-    if (options.show_prices) {
+    if (options.show_trader_prices) {
         Prices::Update();
         if (Prices::TakeChanged()) {
             if (const auto hovered = GW::Items::GetHoveredItem()) {
@@ -2028,8 +2024,8 @@ void ItemTools::DrawPage()
     if (options.show_salvage_info) {
         ColorRow("Salvage text color", &options.salvage_color.value);
     }
-    Toggle("Trader prices", &options.show_prices, "What a trader pays for runes, insignias, dyes and materials, from the shared price list at kamadan.gwtoolbox.com. Only the list is requested; nothing about you or your game is sent.");
-    if (options.show_prices) {
+    Toggle("Trader prices", &options.show_trader_prices, "What a trader pays for runes, insignias, dyes and materials, from the shared price list at kamadan.gwtoolbox.com. Only the list is requested; nothing about you or your game is sent.");
+    if (options.show_trader_prices) {
         ColorRow("Price text color", &options.price_color.value);
         ColorRow("High price color", &options.high_price_color.value);
         SliderInt("High price from", reinterpret_cast<int*>(&options.high_price_threshold), 100, 50000, "%d gold", "Prices above this are shown in the high price color.");

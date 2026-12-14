@@ -27,7 +27,7 @@ public:
         bool show_quest_info = true;
         bool show_stored = true;
         Colors::SettingColor quest_color = IM_COL32(255, 214, 74, 255);
-        bool show_prices = true;
+        bool show_trader_prices = false; // off: the tooltip's coins, what a merchant pays, are enough for most
         Colors::SettingColor price_color = IM_COL32(225, 225, 225, 255);
         Colors::SettingColor high_price_color = IM_COL32(255, 204, 92, 255);
         uint32_t high_price_threshold = 1000;
