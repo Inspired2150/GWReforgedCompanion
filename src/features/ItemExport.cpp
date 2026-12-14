@@ -7,6 +7,7 @@
 #include <GWCA/Managers/GameThreadMgr.h>
 #include <GWCA/Managers/ItemMgr.h>
 #include <GWCA/Managers/MapMgr.h>
+#include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/PlayerMgr.h>
 #include <GWCA/Managers/SkillbarMgr.h>
 
@@ -14,7 +15,9 @@
 
 #include "../core/EncString.h"
 #include "../core/Log.h"
+#include "../core/PartyMembers.h"
 #include "../core/Paths.h"
+#include "../core/Prices.h"
 #include "../core/Text.h"
 #include "ItemExport.h"
 #include "ItemTools.h"
@@ -29,8 +32,17 @@ namespace {
 
     struct Line {
         Words name;
-        Words attribute;   // the one the item requires a rank of
-        Words description; // in a full export
+        Words attribute; // the one the item requires a rank of
+        // told only in the long form
+        Words description;
+        Words salvage;
+        std::string kind;
+        std::string dye;
+        uint32_t value = 0; // what a merchant pays for one
+        uint32_t trader = 0;
+        std::string trader_of; // which of its upgrades the trader's price is for
+        bool by_ten = false;
+
         uint32_t quantity = 1;
         uint32_t requires_rank = 0;
         std::string marks; // rarity and the like
@@ -47,6 +59,7 @@ namespace {
         uint32_t carried_gold = 0;
         uint32_t vault_gold = 0;
         bool vault_seen = false;
+        bool full = true;
         ULONGLONG asked = 0;
     };
     std::optional<Export> pending; // game thread
@@ -64,6 +77,19 @@ namespace {
     void Say(const std::wstring& words)
     {
         GW::Chat::WriteChat(GW::Chat::Channel::CHANNEL_MODERATOR, words.c_str(), L"GW Companion");
+    }
+
+    std::string Dyes(const GW::DyeInfo& dye)
+    {
+        constexpr const char* names[] = {"", "", "Blue", "Green", "Purple", "Red", "Yellow", "Brown", "Orange", "Silver", "Black", "Gray", "White", "Pink"};
+        std::string out;
+        for (const auto colour : {dye.dye1, dye.dye2, dye.dye3, dye.dye4}) {
+            const auto number = static_cast<size_t>(colour);
+            if (number < std::size(names) && *names[number]) {
+                out += (out.empty() ? "" : ", ") + std::string(names[number]);
+            }
+        }
+        return out;
     }
 
     Line LineOf(const GW::Item& item, const bool full)
@@ -99,13 +125,27 @@ namespace {
         }
         if (full) {
             line.description = Ask(item.info_string);
+            const auto salvage = ItemTools::SalvageText(&item);
+            line.salvage = Ask(salvage.c_str());
+            line.kind = ItemTools::TypeName(item.type);
+            line.value = item.value;
+            line.dye = Dyes(item.dye);
+            std::string priced;
+            line.trader = Prices::ForItem(&item, &priced);
+            if (item.type != GW::Constants::ItemType::Materials_Zcoins) {
+                line.trader_of = priced;
+            }
+            for (uint32_t i = 0; item.type == GW::Constants::ItemType::Materials_Zcoins && item.mod_struct && i < item.mod_struct_size; i++) {
+                if (item.mod_struct[i].identifier() == 0x2508) {
+                    line.by_ten = item.mod_struct[i].arg1() <= 11; // the common materials are traded ten at a time
+                }
+            }
         }
         return line;
     }
 
-    void AddBag(Export& made, const Bag id, const std::string& title, const bool full)
+    void AddFrom(Export& made, const GW::Bag* bag, const std::string& title, const bool full)
     {
-        const auto bag = GW::Items::GetBag(id);
         if (!bag || !bag->items.valid()) {
             return;
         }
@@ -120,6 +160,8 @@ namespace {
         }
     }
 
+    void AddBag(Export& made, const Bag id, const std::string& title, const bool full) { AddFrom(made, GW::Items::GetBag(id), title, full); }
+
     // game thread
     void Gather(const bool full)
     {
@@ -132,6 +174,7 @@ namespace {
             return;
         }
         Export made;
+        made.full = full;
         made.asked = GetTickCount64();
         if (const auto name = GW::PlayerMgr::GetPlayerName()) {
             made.who = Text::Utf8(name);
@@ -150,12 +193,35 @@ namespace {
             AddBag(made, id, std::format("Vault, pane {}", pane + 1), full);
         }
         AddBag(made, Bag::Material_Storage, "Vault, materials", full);
+        // what your heroes wear: the game holds it for those in your party
+        const auto party = GW::PartyMgr::GetPartyInfo();
+        for (const auto& member : Party::Members()) {
+            if (member.hero_id == GW::Constants::HeroID::NoHero || !party) {
+                continue;
+            }
+            if (const auto held = GW::Items::GetHeroInventory(member.hero_id)) {
+                AddFrom(made, held->equipped_items, "Worn by " + Party::HeroName(member.hero_id, GW::PartyMgr::GetHeroInfo(member.hero_id)), full);
+            }
+        }
         pending = std::move(made);
     }
 
     bool Waiting(const Words& words) { return words && words->IsDecoding(); }
 
     std::string Said(const Words& words) { return words ? words->string() : std::string(); }
+
+    void Indented(std::ofstream& file, const std::string& text)
+    {
+        for (size_t from = 0; from <= text.size();) {
+            const auto to = std::min(text.find('\n', from), text.size());
+            auto line = text.substr(from, to - from);
+            std::erase(line, '\r');
+            if (line.find_first_not_of(' ') != std::string::npos) {
+                file << "    " << line << "\r\n";
+            }
+            from = to + 1;
+        }
+    }
 
     // What the game could not be heard on in time is written as such, not left out
     void Write(Export& made)
@@ -182,7 +248,11 @@ namespace {
         if (!made.vault_seen) {
             file << "\r\nThe vault is not here: the game had not loaded it. Open the Xunlai chest once and export again.\r\n";
         }
+        if (made.full) {
+            file << "Heroes not in your party are not listed. \"Value\" is what a merchant pays.\r\n";
+        }
         size_t items = 0;
+        uint64_t worth = 0;
         for (auto& section : made.sections) {
             file << "\r\n== " << section.title << " ==\r\n";
             for (auto& line : section.lines) {
@@ -193,22 +263,52 @@ namespace {
                 if (line.quantity > 1) {
                     name = std::format("{} x {}", line.quantity, name);
                 }
-                auto marks = line.marks;
-                if (const auto attribute = Said(line.attribute); !attribute.empty()) {
-                    marks += std::format("{}q{} {}", marks.empty() ? "" : ", ", line.requires_rank, attribute);
-                }
-                file << name << (marks.empty() ? "" : "  [" + marks + "]") << "\r\n";
-                if (const auto description = Said(line.description); !description.empty()) {
-                    for (size_t from = 0; from <= description.size();) {
-                        const auto to = std::min(description.find('\n', from), description.size());
-                        if (to > from) {
-                            file << "    " << description.substr(from, to - from) << "\r\n";
-                        }
-                        from = to + 1;
+                const auto attribute = Said(line.attribute);
+                if (!made.full) {
+                    auto marks = line.marks;
+                    if (!attribute.empty()) {
+                        marks += std::format("{}q{} {}", marks.empty() ? "" : ", ", line.requires_rank, attribute);
                     }
+                    file << name << (marks.empty() ? "" : "  [" + marks + "]") << "\r\n";
+                }
+                else {
+                    file << name << "\r\n";
+                    std::string about = line.kind;
+                    if (!line.marks.empty()) {
+                        about += (about.empty() ? "" : " | ") + line.marks;
+                    }
+                    if (!about.empty()) {
+                        file << "    " << about << "\r\n";
+                    }
+                    if (!attribute.empty()) {
+                        file << std::format("    Requires {} {}\r\n", line.requires_rank, attribute);
+                    }
+                    if (!line.dye.empty()) {
+                        file << "    Dye: " << line.dye << "\r\n";
+                    }
+                    Indented(file, Said(line.description));
+                    Indented(file, Said(line.salvage));
+                    if (line.trader) {
+                        file << "    " << (line.trader_of.empty() ? "Trader pays " : line.trader_of + ": trader pays ") << line.trader << " gold" << (line.by_ten ? " per 10" : "") << "\r\n";
+                    }
+                    if (line.value) {
+                        if (line.quantity > 1) {
+                            file << std::format("    Value: {} gold each, {} gold in all\r\n", line.value, static_cast<uint64_t>(line.value) * line.quantity);
+                        }
+                        else {
+                            file << std::format("    Value: {} gold\r\n", line.value);
+                        }
+                    }
+                    else {
+                        file << "    Value: none\r\n";
+                    }
+                    worth += static_cast<uint64_t>(line.value) * line.quantity;
                 }
                 items++;
             }
+        }
+        if (made.full) {
+            file << std::format("\r\n{} items, worth {} gold to a merchant\r\n", items, worth);
         }
         file.close();
         Log::Log("item export: %zu items written", items);
@@ -217,7 +317,8 @@ namespace {
 
     void __cdecl OnCommand(GW::HookStatus*, const wchar_t*, const int argc, const LPWSTR* argv)
     {
-        ItemExport::Request(argc > 1 && _wcsicmp(argv[1], L"full") == 0);
+        // everything, unless only the list is asked for
+        ItemExport::Request(argc < 2 || _wcsicmp(argv[1], L"short") != 0);
     }
 } // namespace
 
@@ -237,9 +338,9 @@ void ItemExport::Update(float)
         return;
     }
     const bool waiting = std::ranges::any_of(pending->sections, [](const Section& section) {
-        return std::ranges::any_of(section.lines, [](const Line& line) { return Waiting(line.name) || Waiting(line.attribute) || Waiting(line.description); });
+        return std::ranges::any_of(section.lines, [](const Line& line) { return Waiting(line.name) || Waiting(line.attribute) || Waiting(line.description) || Waiting(line.salvage); });
     });
-    if (waiting && GetTickCount64() - pending->asked < 5000) {
+    if (waiting && GetTickCount64() - pending->asked < 15000) {
         return;
     }
     Write(*pending);

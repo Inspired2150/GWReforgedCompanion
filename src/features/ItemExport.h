@@ -2,8 +2,9 @@
 
 #include "../core/Feature.h"
 
-// Writes what is in your bags, on you and in the vault to a text file, for keeping or for showing to others. Typed in
-// the game's chat as /export (/export full adds each item's description), or asked for from the Items page.
+// Writes what is in your bags, on you, on your heroes and in the vault to a text file, for keeping or for showing to
+// others. Typed in the game's chat as /export (each item with all that is known of it) or /export short (a list), or
+// asked for from the Items page.
 class ItemExport : public Feature {
 public:
     static ItemExport& Instance()

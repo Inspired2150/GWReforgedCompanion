@@ -98,8 +98,8 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
 - Searching your bags, vault or hero's item list finds more than names: kind (`trophy`, `sword`, `armor`), rarity or its colour
   (`gold`, `purple`), anything the item's text says, what it salvages into (`iron`), and `q9` for "Requires 9". Every word has to match;
   `-word` leaves items out and `"quoted words"` are matched as one piece. The kind and rarity words are English.
-- **`/export`** in the game's chat writes your bags, worn gear and vault to a text file (`/export full` with each item's
-  description).
+- **`/export`** in the game's chat writes your bags, vault and worn gear, your heroes' included, to a text file with each
+  item's stats and value (`/export short` for just a list).
 - A **Build** page in the Hero window takes the place of the game's Skills and Attributes window (K): your saved builds (the
   game's own template files), the bar, attributes and every skill of your two professions, with search and filters, for you or
   any hero picked in the tabs. Loading a build says which of its skills you do not have. Builds change in towns and outposts,

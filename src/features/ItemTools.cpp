@@ -1817,6 +1817,47 @@ bool ItemTools::IsIdentificationKit(const GW::Item* item) { return item && ::IsI
 bool ItemTools::IsSalvageKit(const GW::Item* item) { return item && ::IsSalvageKit(item); }
 bool ItemTools::CanBeIdentified(const GW::Item* item) { return item && ::CanBeIdentified(item); }
 GW::Item* ItemTools::KitInBags(const uint32_t kit_id) { return ::KitInBags(kit_id); }
+const char* ItemTools::TypeName(const GW::Constants::ItemType type)
+{
+    using GW::Constants::ItemType;
+    switch (type) {
+        case ItemType::Salvage: return "Salvage Item";
+        case ItemType::Axe: return "Axe";
+        case ItemType::Bag: return "Bag";
+        case ItemType::Boots: return "Foot Armor";
+        case ItemType::Bow: return "Bow";
+        case ItemType::Bundle: return "Bundle";
+        case ItemType::Chestpiece: return "Chest Armor";
+        case ItemType::Rune_Mod: return "Upgrade Component";
+        case ItemType::Usable: return "Consumable";
+        case ItemType::Dye: return "Dye";
+        case ItemType::Materials_Zcoins: return "Material";
+        case ItemType::Offhand: return "Focus";
+        case ItemType::Gloves: return "Hand Armor";
+        case ItemType::Hammer: return "Hammer";
+        case ItemType::Headpiece: return "Head Armor";
+        case ItemType::Key: return "Key";
+        case ItemType::Leggings: return "Leg Armor";
+        case ItemType::Quest_Item: return "Quest Item";
+        case ItemType::Wand: return "Wand";
+        case ItemType::Shield: return "Shield";
+        case ItemType::Staff: return "Staff";
+        case ItemType::Sword: return "Sword";
+        case ItemType::Kit: return "Kit";
+        case ItemType::Trophy: return "Trophy";
+        case ItemType::Scroll: return "Scroll";
+        case ItemType::Daggers: return "Daggers";
+        case ItemType::Present: return "Present";
+        case ItemType::Minipet: return "Miniature";
+        case ItemType::Scythe: return "Scythe";
+        case ItemType::Spear: return "Spear";
+        case ItemType::Storybook: return "Book";
+        case ItemType::Costume: return "Costume";
+        case ItemType::Costume_Headpiece: return "Costume Headpiece";
+        default: return "";
+    }
+}
+
 // the names the item tooltips use, as the wiki has them
 const char* ItemTools::RarityWord(const GW::Item* item)
 {
@@ -2008,13 +2049,13 @@ void ItemTools::DrawPage()
     EndCard();
 
     BeginCard("Export to a text file", ICON_FA_FILE_ALT);
-    Note("Your bags, what you wear and every vault pane, written to Documents\\GWReforgedCompanion\\exports. The same as typing /export in the game's chat, or /export full for each item's description too.");
+    Note("Your bags, what you and your heroes wear and every vault pane, written to Documents\\GWReforgedCompanion\\exports. The same as typing /export in the game's chat, or /export short for just a list.");
     if (GwUi::Button(ICON_FA_FILE_ALT "  Export my items")) {
-        ItemExport::Request(false);
+        ItemExport::Request(true);
     }
     ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_FILE_ALT "  With descriptions")) {
-        ItemExport::Request(true);
+    if (ImGui::Button(ICON_FA_FILE_ALT "  Just a list")) {
+        ItemExport::Request(false);
     }
     EndCard();
 

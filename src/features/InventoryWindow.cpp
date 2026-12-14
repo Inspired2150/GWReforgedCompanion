@@ -351,46 +351,6 @@ namespace {
     };
     ItemText AddItemText(std::vector<GwTooltip::Line>& lines, const GW::Item* item, const std::string& raw);
 
-    const char* TypeName(const GW::Constants::ItemType type)
-    {
-        using GW::Constants::ItemType;
-        switch (type) {
-            case ItemType::Salvage: return "Salvage Item";
-            case ItemType::Axe: return "Axe";
-            case ItemType::Bag: return "Bag";
-            case ItemType::Boots: return "Foot Armor";
-            case ItemType::Bow: return "Bow";
-            case ItemType::Bundle: return "Bundle";
-            case ItemType::Chestpiece: return "Chest Armor";
-            case ItemType::Rune_Mod: return "Upgrade Component";
-            case ItemType::Usable: return "Consumable";
-            case ItemType::Dye: return "Dye";
-            case ItemType::Materials_Zcoins: return "Material";
-            case ItemType::Offhand: return "Focus";
-            case ItemType::Gloves: return "Hand Armor";
-            case ItemType::Hammer: return "Hammer";
-            case ItemType::Headpiece: return "Head Armor";
-            case ItemType::Key: return "Key";
-            case ItemType::Leggings: return "Leg Armor";
-            case ItemType::Quest_Item: return "Quest Item";
-            case ItemType::Wand: return "Wand";
-            case ItemType::Shield: return "Shield";
-            case ItemType::Staff: return "Staff";
-            case ItemType::Sword: return "Sword";
-            case ItemType::Kit: return "Kit";
-            case ItemType::Trophy: return "Trophy";
-            case ItemType::Scroll: return "Scroll";
-            case ItemType::Daggers: return "Daggers";
-            case ItemType::Present: return "Present";
-            case ItemType::Minipet: return "Miniature";
-            case ItemType::Scythe: return "Scythe";
-            case ItemType::Spear: return "Spear";
-            case ItemType::Storybook: return "Book";
-            case ItemType::Costume: return "Costume";
-            case ItemType::Costume_Headpiece: return "Costume Headpiece";
-            default: return "";
-        }
-    }
 
     bool IsArmourPiece(const GW::Item* item)
     {
@@ -480,7 +440,7 @@ namespace {
         if (const auto rarity = RarityName(quality, gear)) {
             say(rarity, quality);
         }
-        say(TypeName(item->type), TIP_WHITE);
+        say(ItemTools::TypeName(item->type), TIP_WHITE);
         if (read.two_handed) {
             say("(Two-Handed)", TIP_GREY);
         }
