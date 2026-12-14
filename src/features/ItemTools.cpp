@@ -1677,37 +1677,20 @@ namespace {
             && row->child_offset_id == item->item_id && !row->IsDisabled() ? row : nullptr;
     }
 
-    // Both the list and the detail panel use item tooltips. Read only the
-    // dedicated item payload, never the description or a price as an ID.
-    uint32_t MerchantTooltipId(const GW::UI::Frame* frame)
-    {
-        if (!frame || !frame->IsCreated() || frame->IsBeingDestroyed()) {
-            return 0;
-        }
-        const auto tip = frame->tooltip_info;
-        if (!tip || !tip->payload) {
-            return 0;
-        }
-        if (tip->payload_len < sizeof(uint32_t) || (tip->bit_field & 0xfu) != static_cast<uint32_t>(GW::UI::TooltipType::Item)) {
-            Log::Log("junk: tooltip child %u flags 0x%X length %u", frame->child_offset_id, tip->bit_field, tip->payload_len);
-            return 0;
-        }
-        return *tip->payload;
-    }
-
+    // Both merchant item icons have the same frame hash and an eight-byte
+    // payload. The tooltip flags are 0x1000 here, not a TooltipType enum.
     uint32_t MerchantItemId(GW::UI::Frame* panel)
     {
-        uint32_t id = MerchantTooltipId(panel);
-        for (const auto offset : {0u, 1u, 2u, 3u}) {
-            const auto part = GW::UI::GetChildFrame(panel, offset);
-            if (const auto candidate = MerchantTooltipId(part)) {
-                if (id && id != candidate) {
-                    return UINT32_MAX;
-                }
-                id = candidate;
-            }
+        const auto icon = GW::UI::GetChildFrame(panel, 0);
+        if (!icon || !icon->IsCreated() || icon->IsBeingDestroyed() || icon->relation.frame_hash_id != 1820256588u) {
+            return 0;
         }
-        return id;
+        const auto tip = icon->tooltip_info;
+        if (!tip || !tip->payload || tip->payload_len != 2 * sizeof(uint32_t)) {
+            return 0;
+        }
+        Log::Log("junk: merchant icon parent %u payload %u/%u", panel->child_offset_id, tip->payload[0], tip->payload[1]);
+        return tip->payload[0];
     }
 
     bool SellSelectionMatches(GW::UI::Frame* page, GW::UI::Frame* row)
@@ -1732,7 +1715,7 @@ namespace {
         const auto wanted = row->child_offset_id;
         Log::Log("junk: row %u selection %u (read %d), row tooltip %u detail tooltip %u",
                  wanted, selected, has_selection, row_id, detail_id);
-        return wanted && detail_id == wanted && (!row_id || row_id == wanted) && (!has_selection || selected == wanted);
+        return wanted && row_id == wanted && detail_id == wanted && (!has_selection || selected == wanted);
     }
 
     void WaitForSell(const ULONGLONG now)
