@@ -2542,6 +2542,44 @@ namespace {
         }
     }
 
+    // Whether a pane of the vault is yours. The game's figure for it is a count, material storage among it (6 for five
+    // panes), not a flag for each. A pane with something in it is yours whatever the count says.
+    bool PaneOwned(const GW::Inventory* inventory, const int pane, const GW::Bag* bag)
+    {
+        if (!bag || !bag->items.valid() || bag->items.size() == 0) {
+            return false;
+        }
+        for (const auto item : bag->items) {
+            if (item) {
+                return true;
+            }
+        }
+        const auto count = static_cast<int>(inventory->storage_panes_unlocked);
+        return pane == 0 || count == 0 || pane < count - 1;
+    }
+
+    // What the game holds about the panes, written when it changes: to check the reading of its count
+    void LogPanes(GW::Inventory* inventory)
+    {
+        std::string line = std::format("bank window: the game counts {} panes;", static_cast<unsigned>(inventory->storage_panes_unlocked));
+        for (int pane = 0; pane < 14; pane++) {
+            const auto bag = StorageByPane(inventory, pane);
+            if (!bag || !bag->items.valid()) {
+                continue;
+            }
+            size_t held = 0;
+            for (const auto item : bag->items) {
+                held += item != nullptr;
+            }
+            line += std::format(" {}:{}/{}", pane + 1, held, bag->items.size());
+        }
+        static std::string told;
+        if (told != line) {
+            told = line;
+            Log::Log("%s", line.c_str());
+        }
+    }
+
     void DrawBank()
     {
         bank_open.store(false);
@@ -2718,14 +2756,7 @@ namespace {
             std::vector<SortPlace> places;
             for (int pane = 0; pane < 14; pane++) {
                 const auto bag = StorageByPane(inventory, pane);
-                if (!bag || !bag->items.valid() || bag->items.size() == 0) {
-                    continue;
-                }
-                bool any = false;
-                for (const auto held : bag->items) {
-                    any = any || held != nullptr;
-                }
-                if (pane > 0 && !any && inventory->storage_panes_unlocked != 0 && !(inventory->storage_panes_unlocked & (1u << pane))) {
+                if (!PaneOwned(inventory, pane, bag)) {
                     continue;
                 }
                 for (uint32_t slot = 0; slot < bag->items.size(); slot++) {
@@ -2853,22 +2884,11 @@ namespace {
         }
         else {
             // every pane as one grid of places, as if the vault were a single bag; a pane that is not bought has none
-            static bool logged_panes = false;
-            if (!logged_panes) {
-                logged_panes = true;
-                Log::Log("bank window: panes unlocked 0x%X", static_cast<unsigned>(inventory->storage_panes_unlocked));
-            }
+            LogPanes(inventory);
             int position = 0;
             for (int pane = 0; pane < 14; pane++) {
                 const auto bag = StorageByPane(inventory, pane);
-                if (!bag || !bag->items.valid() || bag->items.size() == 0) {
-                    continue;
-                }
-                bool any = false;
-                for (const auto item : bag->items) {
-                    any = any || item != nullptr;
-                }
-                if (pane > 0 && !any && inventory->storage_panes_unlocked != 0 && !(inventory->storage_panes_unlocked & (1u << pane))) {
+                if (!PaneOwned(inventory, pane, bag)) {
                     continue;
                 }
                 for (int slot = 0; slot < static_cast<int>(bag->items.size()); slot++, position++) {
