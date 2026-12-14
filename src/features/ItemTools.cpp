@@ -250,13 +250,14 @@ namespace {
 
     // ---- how many you have put away ----
 
-    // Two weapons or pieces of armour are one kind only when they are alike in every way, not just in what they are called
+    // Things that stack are one kind by their name. The others, weapons, armour and upgrades among them, share a base name
+    // between very different things (the inscriptions, the runes of a profession): those must be alike in every way.
     bool IsAlike(const GW::Item* a, const GW::Item* b)
     {
         if (!IsSameItem(a, b)) {
             return false;
         }
-        if (!IsWeapon(a) && !IsArmor(a)) {
+        if (a->GetIsStackable()) {
             return true;
         }
         return a->complete_name_enc && b->complete_name_enc && wcscmp(a->complete_name_enc, b->complete_name_enc) == 0 && a->mod_struct_size == b->mod_struct_size &&
