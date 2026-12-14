@@ -62,6 +62,32 @@ The icon rows below the skill descriptions are in development and are not includ
 | --- | --- |
 | ![Call of Haste showing a 30-second duration and 33% movement speed bonus](docs/screenshots/call-of-haste.png) | ![Signet of Clumsiness showing interruption, conditional damage, knockdown and adjacent range](docs/screenshots/signet-of-clumsiness.png) |
 
+### Inventory (I)
+
+| Your character | A hero |
+| --- | --- |
+| ![Character inventory and equipment](docs/screenshots/hero-window-character.jpg) | ![Hero inventory and equipment](docs/screenshots/hero-window.jpg) |
+
+### Combat and exploration
+
+| Pet bar, energy and action bar | Unit frames |
+| --- | --- |
+| ![Pet bar and action bar](docs/screenshots/pet-bar-and-action-bar.png) | ![Unit frames](docs/screenshots/unit-frames.png) |
+| **Target frame** | **Quest tracker** |
+| ![Target frame](docs/screenshots/target-frame.png) | ![Quest tracker](docs/screenshots/quest-tracker.png) |
+| **Damage meter** | **Damage meter breakdown** |
+| ![Damage meter](docs/screenshots/damage-meter.png) | ![Damage meter breakdown](docs/screenshots/damage-meter-tooltip.png) |
+| **Minimap** | **Fast travel wheel** |
+| ![Minimap](docs/screenshots/minimap.png) | ![Fast travel wheel](docs/screenshots/travel-wheel.png) |
+
+### Vault
+
+![Vault](docs/screenshots/vault.png)
+
+### Mission map
+
+![Mission map with fog of war](docs/screenshots/mission-map-fog-of-war.jpg)
+
 ## What you get
 
 **Your party and the fight**
