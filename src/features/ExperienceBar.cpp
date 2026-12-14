@@ -4,6 +4,7 @@
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/Managers/MapMgr.h>
+#include <GWCA/Managers/UIMgr.h>
 
 #include "../core/Experience.h"
 #include "../core/Settings.h"
@@ -24,6 +25,26 @@ namespace {
             count += static_cast<uint32_t>(std::popcount(bits));
         }
         return count;
+    }
+
+    // The game's own experience bar (the game calls it "LevelProgress"). Hidden on screen only, as the game's other bars
+    // are: your interface settings are not touched, and it comes back when ours is switched off or unloaded.
+    bool game_bar_hidden = false;
+
+    void SetGameBarHidden(const bool hidden)
+    {
+        const auto frame = GW::UI::GetFrameByLabel(L"LevelProgress");
+        if (!frame || !frame->IsCreated()) {
+            return;
+        }
+        if (hidden && frame->IsVisible()) {
+            GW::UI::SetFrameVisible(frame, false);
+            game_bar_hidden = true;
+        }
+        else if (!hidden && game_bar_hidden) {
+            GW::UI::SetFrameVisible(frame, true);
+            game_bar_hidden = false;
+        }
     }
 
     // Text with a one-pixel shadow so it reads over any scenery
@@ -140,6 +161,19 @@ void ExperienceBar::Init()
     CompanionWindow::RegisterPage("Experience Bar", ICON_FA_STAR, "A Guild Wars 2 style experience bar along the bottom of the screen", [this] { DrawPage(); }, 15.f);
 }
 
+// every frame: the game shows its bar again on its own
+void ExperienceBar::Update(float)
+{
+    if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Loading) {
+        SetGameBarHidden(options.visible && options.hide_game_bar);
+    }
+}
+
+void ExperienceBar::Shutdown()
+{
+    SetGameBarHidden(false);
+}
+
 void ExperienceBar::Draw(IDirect3DDevice9*)
 {
     visible = options.visible;
@@ -223,6 +257,7 @@ void ExperienceBar::DrawPage()
     BeginCard("Experience bar", ICON_FA_STAR);
     Toggle("Show experience bar", &options.visible);
     SliderFloat("Size", &options.size, 0.5f, 2.f, "%.2f", "1 is the size the bar has in Guild Wars 2 on a 1080p screen; it grows with the height of your screen.");
+    Toggle("Hide the game's own experience bar", &options.hide_game_bar, "Takes the original off the screen while this one is switched on.");
     Note("The bar runs along the whole bottom edge of the screen, as it does in Guild Wars 2.");
     EndCard();
 

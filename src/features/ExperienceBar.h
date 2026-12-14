@@ -23,11 +23,14 @@ public:
         int badge_value = 0; // 0 skill points earned in total, 1 skill points available, 2 skills unlocked
         bool show_label = true;
         bool show_ticks = false; // no longer used: the bar is one bar
+        bool hide_game_bar = true; // the game's own experience bar is put out of sight while this one shows
         Colors::SettingColor fill_color = IM_COL32(255, 255, 255, 255); // tints the bar's gold texture (white: as it is)
         Colors::SettingColor track_color = IM_COL32(52, 50, 38, 235);
     };
 
     void Init() override;
+    void Update(float delta) override;
+    void Shutdown() override;
     void Draw(IDirect3DDevice9*) override;
 
 private:
