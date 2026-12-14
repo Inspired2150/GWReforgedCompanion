@@ -1677,13 +1677,44 @@ namespace {
             && row->child_offset_id == item->item_id && !row->IsDisabled() ? row : nullptr;
     }
 
+    // Both the list and the detail panel use item tooltips. Read only the
+    // dedicated item payload, never the description or a price as an ID.
+    uint32_t MerchantTooltipId(const GW::UI::Frame* frame)
+    {
+        if (!frame || !frame->IsCreated() || frame->IsBeingDestroyed()) {
+            return 0;
+        }
+        const auto tip = frame->tooltip_info;
+        if (!tip || !tip->payload) {
+            return 0;
+        }
+        if (tip->payload_len < sizeof(uint32_t) || (tip->bit_field & 0xfu) != static_cast<uint32_t>(GW::UI::TooltipType::Item)) {
+            Log::Log("junk: tooltip child %u flags 0x%X length %u", frame->child_offset_id, tip->bit_field, tip->payload_len);
+            return 0;
+        }
+        return *tip->payload;
+    }
+
+    uint32_t MerchantItemId(GW::UI::Frame* panel)
+    {
+        uint32_t id = MerchantTooltipId(panel);
+        for (const auto offset : {0u, 1u, 2u, 3u}) {
+            const auto part = GW::UI::GetChildFrame(panel, offset);
+            if (const auto candidate = MerchantTooltipId(part)) {
+                if (id && id != candidate) {
+                    return UINT32_MAX;
+                }
+                id = candidate;
+            }
+        }
+        return id;
+    }
+
     bool SellSelectionMatches(GW::UI::Frame* page, GW::UI::Frame* row)
     {
         const auto group = static_cast<GW::ItemListFrame*>(row->relation.GetParent());
-        const auto name = GW::UI::GetChildFrame(row, 3);
-        const auto detail = GW::UI::GetChildFrame(page, 2, 3);
-        if (!group || !name || !detail || name->template_type != 7 || detail->template_type != 7
-            || name->relation.frame_hash_id != 3282622945u || detail->relation.frame_hash_id != 3282622945u) {
+        const auto detail = GW::UI::GetChildFrame(page, 2);
+        if (!group || !detail || detail->relation.frame_hash_id != 2704211171u) {
             return false;
         }
         uint32_t selected = 0;
@@ -1696,12 +1727,12 @@ namespace {
                 has_selection = static_cast<GW::ScrollableFrame*>(scroll)->GetSelectedValue(&selected);
             }
         }
-        const auto a = LabelOf(name);
-        const auto b = LabelOf(detail);
-        const bool matches = a && *a && b && wcscmp(a, b) == 0;
-        Log::Log("junk: row %u selection %u (read %d), detail matches %d, labels available %d/%d",
-                 row->child_offset_id, selected, has_selection, matches, a && *a, b && *b);
-        return has_selection && selected == row->child_offset_id && matches;
+        const auto row_id = MerchantItemId(row);
+        const auto detail_id = MerchantItemId(detail);
+        const auto wanted = row->child_offset_id;
+        Log::Log("junk: row %u selection %u (read %d), row tooltip %u detail tooltip %u",
+                 wanted, selected, has_selection, row_id, detail_id);
+        return wanted && detail_id == wanted && (!row_id || row_id == wanted) && (!has_selection || selected == wanted);
     }
 
     void WaitForSell(const ULONGLONG now)
