@@ -216,7 +216,9 @@ namespace {
             const auto to = std::min(text.find('\n', from), text.size());
             auto line = text.substr(from, to - from);
             std::erase(line, '\r');
-            if (line.find_first_not_of(' ') != std::string::npos) {
+            // the description has a value of its own, said here already (with a stack's sum)
+            const auto first = line.find_first_not_of(' ');
+            if (first != std::string::npos && line.compare(first, 6, "Value:") != 0) {
                 file << "    " << line << "\r\n";
             }
             from = to + 1;
