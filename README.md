@@ -32,7 +32,7 @@ choose **More info**, then **Run anyway**. Some antivirus programs dislike any p
   again. Your settings stay in `Documents\GWReforgedCompanion`.
 
 **Use at your own risk.** GW Companion reads and draws over a running game client, like other community tools do. It
-does not play the game for you, though it will sort your bags, or identify and salvage in bulk, when you ask it to. It
+can sort your bags, identify and salvage in bulk, and automatically sell items you mark as junk if you enable it. It
 is not endorsed by ArenaNet, and you are responsible for following the game's rules.
 
 ## What you get
@@ -92,6 +92,10 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
   a sort, a size you can drag both ways, a row for your kits and keys, your equipment pack as a section of its own, and your gold and faction points along the bottom.
   A button identifies everything at once. Double-click an identification or salvage kit, and then click the item to use it on. Drag an item out of the bags onto
   the world to drop it, or, in a town where it cannot be dropped, to destroy it after a prompt.
+- Alt-click a stack in Bags or Inventory, or use its right-click menu, to mark or unmark it as junk. Search for
+  `junk` to review your marks, or click the junk total in Bags. Right-click that total to clear all marks.
+  Marks last for the current session. **Items → Junk Management** lets you turn on automatic selling when you
+  open a merchant. It is off by default and leaves your chosen tab open.
 - A small grid of dots beside the minimap shows how full your bags are.
 - The vault is one resizable window for all your storage panes. You can search it, drag items between it and your bags,
   deposit and withdraw gold, drag materials out, and sort everything by kind.
