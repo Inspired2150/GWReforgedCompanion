@@ -404,16 +404,18 @@ namespace {
     }
 
     // An attribute's banner across a box, cropped to its shape, darkened from `dark_from` rightwards so that words read on it
-    void Banner(const Place& place, const uint32_t attribute, const float x0, const float y0, const float x1, const float y1, const float dark_from, const int brightness = 255)
+    void Banner(const Place& place, const uint32_t attribute, const float x0, const float y0, const float x1, const float y1, const float dark_from, const int brightness = 255, const float focus_y = 0.5f)
     {
         const float wide = (x1 - x0) / std::max(1.f, y1 - y0);
         constexpr float PICTURE = 448.f / 120.f;
-        const auto uv0 = wide > PICTURE ? ImVec2{0.f, 0.5f - PICTURE / wide / 2.f} : ImVec2{0.f, 0.f};
-        const auto uv1 = wide > PICTURE ? ImVec2{1.f, 0.5f + PICTURE / wide / 2.f} : ImVec2{wide / PICTURE, 1.f};
+        const float height = std::min(1.f, PICTURE / wide);
+        const float top = std::clamp(focus_y - height * 0.5f, 0.f, 1.f - height);
+        const ImVec2 uv0{0.f, top};
+        const ImVec2 uv1{std::min(1.f, wide / PICTURE), top + height};
         Image(place, BuildRules::ArtOf("banner", attribute), x0, y0, x1, y1, IM_COL32(brightness, brightness, brightness, 255), uv0, uv1);
         constexpr ImU32 clear = IM_COL32(0, 0, 0, 0);
         constexpr ImU32 dark = IM_COL32(0, 0, 0, 170);
-        const float mid = std::min(x1, dark_from + (x1 - dark_from) * 0.35f);
+        const float mid = std::min(x1, dark_from + (x1 - dark_from) * 0.25f);
         place.draw_list->AddRectFilledMultiColor(place.At(dark_from, y0), place.At(mid, y1), clear, dark, dark, clear);
         place.draw_list->AddRectFilled(place.At(mid, y0), place.At(x1, y1), dark);
     }
@@ -536,6 +538,8 @@ namespace {
         if (rank) {
             ImGui::TextDisabled("Lowering it gives back %d.", BuildRules::CostOf(static_cast<uint8_t>(rank)) - BuildRules::CostOf(static_cast<uint8_t>(rank - 1)));
         }
+        ImGui::Spacing();
+        ImGui::TextUnformatted(filter == Filter::Attribute && filter_attribute == attribute ? "Click to show all skills." : "Click to show this attribute's skills.");
         ImGui::PopTextWrapPos();
         GwTooltip::End();
     }
@@ -952,7 +956,42 @@ namespace {
         }
     }
 
-    constexpr float ATTRIBUTE_RIGHT = 669.f;
+    constexpr float ATTRIBUTE_RIGHT = BODY_LEFT + 344.f;
+
+    // Focal points in the 448 x 120 paintings. Keep the subject in view on shorter rows.
+    ImVec2 AttributeFocus(const uint32_t id)
+    {
+        static constexpr ImVec2 focus[] = {
+            {76, 82}, {65, 83}, {102, 39}, {87, 67}, // Mesmer
+            {79, 69}, {82, 76}, {81, 60}, {86, 79}, // Necromancer
+            {75, 66}, {66, 75}, {77, 78}, {64, 54}, {57, 78}, // Elementalist
+            {75, 60}, {80, 77}, {85, 68}, {75, 64}, // Monk
+            {72, 60}, {82, 61}, {73, 60}, {73, 57}, {79, 51}, // Warrior
+            {75, 79}, {84, 79}, {77, 74}, {74, 60}, // Ranger
+            {}, {}, {}, // unused IDs 26-28
+            {109, 87}, {115, 36}, {65, 38}, {111, 58}, // daggers, venom, shadow, communion
+            {119, 82}, {98, 36}, {110, 53}, {79, 65}, // water, lightning, eye, urn
+            {94, 34}, {72, 42}, {87, 47}, {102, 39}, // Paragon
+            {89, 94}, {109, 32}, {119, 84}, {104, 42}, // Dervish
+        };
+        static_assert(std::size(focus) == BuildRules::ATTRIBUTES);
+        return id < std::size(focus) ? focus[id] : ImVec2{75, 60};
+    }
+
+    // Only draw the bevel. The painting continues uninterrupted through the hexagon.
+    void AttributeGlass(const Place& place, const float x, const float y, const float radius, const bool selected)
+    {
+        const float w = radius * 0.866f;
+        const float h = radius * 0.5f;
+        const ImVec2 edge[] = {place.At(x, y - radius), place.At(x + w, y - h), place.At(x + w, y + h),
+                               place.At(x, y + radius), place.At(x - w, y + h), place.At(x - w, y - h)};
+        auto* draw = place.draw_list;
+        draw->AddPolyline(edge, 6, IM_COL32(0, 0, 0, 135), ImDrawFlags_Closed, 3.f * place.k);
+        draw->AddConvexPolyFilled(edge, 6, IM_COL32(255, 246, 212, selected ? 28 : 10));
+        draw->AddPolyline(edge, 6, selected ? GOLD : IM_COL32(255, 247, 214, 154), ImDrawFlags_Closed, 1.15f * place.k);
+        draw->AddLine(edge[5], edge[0], IM_COL32(255, 252, 237, 210), 1.6f * place.k);
+        draw->AddLine(edge[0], edge[1], IM_COL32(255, 252, 237, 184), 1.6f * place.k);
+    }
 
     // Each attribute as a specialization's lane: its painting, emblem and name, a rank of twelve marks, and - / +
     void DrawAttributes(Page& page)
@@ -965,7 +1004,10 @@ namespace {
         Write(place, ATTRIBUTE_RIGHT - 10.f - WidthOf(place, 13.f, unused), 290.f, 13.f, MUTED, unused);
 
         const auto list = BuildRules::Trainable(build.primary, build.secondary);
-        const float step = std::min(64.f, 436.f / static_cast<float>(std::max<size_t>(1, list.size())));
+        if (filter == Filter::Attribute && std::ranges::find(list, filter_attribute) == list.end()) {
+            filter = Filter::All;
+        }
+        const float step = std::min(94.f, 436.f / static_cast<float>(std::max<size_t>(1, list.size())));
         const float tall = step - 3.f;
         float y = 310.f;
         constexpr float X = BODY_LEFT + 3.f;
@@ -973,21 +1015,25 @@ namespace {
         for (const auto id : list) {
             const auto rank = build.ranks[id];
             const auto level = std::max(rank, page.reading.levels[id]);
-            Banner(place, id, X, y, END, y + tall, X + 30.f, rank ? 255 : 135);
-            Rim(place, X, y, END, y + tall, IM_COL32(0, 0, 0, 220));
+            ImGui::PushID(static_cast<int>(id));
+            if (Hit(place, "##about", X, y, END - 80.f, y + tall)) {
+                filter = filter == Filter::Attribute && filter_attribute == id ? Filter::All : Filter::Attribute;
+                filter_attribute = id;
+            }
+            const bool hovered = ImGui::IsItemHovered() && !ImGui::IsMouseDragging(ImGuiMouseButton_Left);
+            const bool selected = filter == Filter::Attribute && filter_attribute == id;
+            const auto focus = AttributeFocus(id);
+            Banner(place, id, X, y, END, y + tall, X + 83.f, rank || selected || hovered ? 255 : 170, focus.y / 120.f);
+            Rim(place, X, y, END, y + tall, selected ? GOLD : hovered ? CREAM : IM_COL32(0, 0, 0, 220), selected ? 2.f : 1.f);
             const float middle = y + tall / 2.f;
-            const float emblem = std::min(44.f, tall - 8.f);
-            Image(place, BuildRules::ArtOf("emblem", id), X + 4.f, middle - emblem / 2.f, X + 4.f + emblem, middle + emblem / 2.f);
-            Write(place, X + 54.f, middle - 17.f, 14.f, WHITE, AttributeName(id));
+            AttributeGlass(place, X + focus.x * (END - X) / 448.f, middle, tall * 0.405f, selected);
+            Write(place, X + 126.f, middle - 18.f, 15.f, WHITE, AttributeName(id));
             for (int mark = 0; mark < BuildRules::HIGHEST; mark++) {
-                const float mx = X + 58.f + 8.8f * static_cast<float>(mark);
+                const float mx = X + 131.f + 10.f * static_cast<float>(mark);
                 const float my = middle + 9.f;
                 place.draw_list->AddQuadFilled(place.At(mx, my - 5.f), place.At(mx + 3.6f, my), place.At(mx, my + 5.f), place.At(mx - 3.6f, my), mark < rank ? IM_COL32(232, 240, 196, 255) : IM_COL32(0, 0, 0, 190));
             }
-            ImGui::PushID(static_cast<int>(id));
-            // the painting, emblem and name tell what the attribute does; the buttons beside them have the mouse to themselves
-            Hit(place, "##about", X, y, END - 80.f, y + tall);
-            if (ImGui::IsItemHovered()) {
+            if (hovered) {
                 DescribeAttribute(id, rank, level);
             }
             auto lowered = build;
@@ -1008,7 +1054,7 @@ namespace {
         }
     }
 
-    constexpr float LIBRARY_LEFT = 674.f;
+    constexpr float LIBRARY_LEFT = ATTRIBUTE_RIGHT + 5.f;
 
     void DrawLibrary(Page& page)
     {
@@ -1031,16 +1077,6 @@ namespace {
         };
         if (chip("##all", "All", filter == Filter::All)) {
             filter = Filter::All;
-        }
-        for (const auto id : BuildRules::Trainable(build.primary, build.secondary)) {
-            // the first word is enough on a chip
-            const std::string name = AttributeName(id);
-            ImGui::PushID(static_cast<int>(id));
-            if (chip("##attribute", name.substr(0, name.find(' ')), filter == Filter::Attribute && filter_attribute == id)) {
-                filter = Filter::Attribute;
-                filter_attribute = id;
-            }
-            ImGui::PopID();
         }
         if (chip("##elite", "Elite", filter == Filter::Elite)) {
             filter = Filter::Elite;
