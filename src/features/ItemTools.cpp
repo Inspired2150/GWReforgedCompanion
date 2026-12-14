@@ -28,6 +28,7 @@
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "ItemTools.h"
+#include "ItemExport.h"
 
 namespace {
     ItemTools::Options options;
@@ -1733,6 +1734,7 @@ bool ItemTools::IsIdentificationKit(const GW::Item* item) { return item && ::IsI
 bool ItemTools::IsSalvageKit(const GW::Item* item) { return item && ::IsSalvageKit(item); }
 bool ItemTools::CanBeIdentified(const GW::Item* item) { return item && ::CanBeIdentified(item); }
 GW::Item* ItemTools::KitInBags(const uint32_t kit_id) { return ::KitInBags(kit_id); }
+const char* ItemTools::RarityWord(const GW::Item* item) { return !item ? "" : IsGreen(item) ? "green" : IsGold(item) ? "gold" : IsPurple(item) ? "purple" : IsBlue(item) ? "blue" : ""; }
 
 void ItemTools::IdentifyAll(const uint32_t kit_id)
 {
@@ -1905,6 +1907,17 @@ void ItemTools::DrawPage()
     Toggle("In outposts", &options.menu_in_outpost);
     Toggle("In explorable areas", &options.menu_in_explorable);
     Toggle("Guild Wars Wiki entry", &options.wiki_link);
+    EndCard();
+
+    BeginCard("Export to a text file", ICON_FA_FILE_ALT);
+    Note("Your bags, what you wear and every vault pane, written to Documents\\GWReforgedCompanion\\exports. The same as typing /export in the game's chat, or /export full for each item's description too.");
+    if (GwUi::Button(ICON_FA_FILE_ALT "  Export my items")) {
+        ItemExport::Request(false);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(ICON_FA_FILE_ALT "  With descriptions")) {
+        ItemExport::Request(true);
+    }
     EndCard();
 
     BeginCard("Tooltip extras", ICON_FA_TAG);
