@@ -1553,7 +1553,7 @@ namespace {
     // Merchant callbacks and the sale queue run on the game thread. Snapshot only
     // marks that existed when the merchant opened, then recheck before each sale.
     using Trade = GW::Merchant::TransactionType;
-    enum class SaleStep { Idle, Ready, OpeningSell, Selecting, Selling, Complete, Failed };
+    enum class SaleStep { Idle, Ready, WaitingForSell, Selecting, Selling, Complete, Failed };
     struct JunkSale {
         SaleStep step = SaleStep::Idle;
         std::deque<std::pair<uint32_t, JunkMark>> items;
@@ -1561,9 +1561,30 @@ namespace {
         uint32_t gold_before = 0;
         ULONGLONG since = 0;
         bool submitting = false;
+        bool background = false;
     };
     JunkSale sale;
     bool merchant_open = false;
+    GW::HookEntry merchant_click_entry;
+
+    // Keep diagnostics scoped to the merchant list so a normal manual selection
+    // can identify which control received it without a separate probe session.
+    void OnMerchantClick(GW::HookStatus*, const GW::UI::Frame* frame, GW::UI::UIMessage, void*, void*)
+    {
+        if (!merchant_open || !frame) {
+            return;
+        }
+        auto current = frame;
+        for (unsigned depth = 0; current && depth <= 7; ++depth) {
+            if (current->relation.frame_hash_id == 1872651312u) {
+                const auto parent = frame->relation.GetParent();
+                Log::Log("junk: Sell list click depth %u, frame %u child %u parent child %u", depth,
+                         frame->frame_id, frame->child_offset_id, parent ? parent->child_offset_id : 0u);
+                break;
+            }
+            current = current->relation.GetParent();
+        }
+    }
 
     void EndSale(const char* reason)
     {
@@ -1666,12 +1687,28 @@ namespace {
             return false;
         }
         uint32_t selected = 0;
-        const bool has_selection = group->GetSelectedValue(&selected);
+        bool has_selection = group->GetSelectedValue(&selected);
+        // Some list controls expose the selection on the enclosing scrollable
+        // frame. Never infer the item from the displayed name alone.
+        if (!has_selection) {
+            const auto scroll = GW::UI::GetChildFrame(page, 3, 2);
+            if (scroll && scroll->relation.frame_hash_id == 835947118u) {
+                has_selection = static_cast<GW::ScrollableFrame*>(scroll)->GetSelectedValue(&selected);
+            }
+        }
         const auto a = LabelOf(name);
         const auto b = LabelOf(detail);
         const bool matches = a && *a && b && wcscmp(a, b) == 0;
-        Log::Log("junk: row %u selection %u (read %d), detail matches %d", row->child_offset_id, selected, has_selection, matches);
+        Log::Log("junk: row %u selection %u (read %d), detail matches %d, labels available %d/%d",
+                 row->child_offset_id, selected, has_selection, matches, a && *a, b && *b);
         return has_selection && selected == row->child_offset_id && matches;
+    }
+
+    void WaitForSell(const ULONGLONG now)
+    {
+        Log::Log("junk: background selection unavailable, waiting for player to open Sell");
+        sale.step = SaleStep::WaitingForSell;
+        sale.since = now;
     }
 
     void StepSale()
@@ -1697,6 +1734,19 @@ namespace {
             return;
         }
         sale.frame = vendor->frame_id;
+        // The game announces both pages on open. Leave the player's tab alone.
+        // If the hidden list isn't ready, resume only when the player opens it.
+        const auto tabs = GW::UI::GetChildFrame(vendor, 0);
+        const auto page = tabs ? GW::UI::GetChildFrame(tabs, 1) : nullptr;
+        const bool loaded = page && page->IsCreated() && !page->IsBeingDestroyed();
+        if (sale.step == SaleStep::WaitingForSell) {
+            if (!loaded || !page->IsVisible()) {
+                return;
+            }
+            sale.step = SaleStep::Ready;
+            sale.since = now;
+            return;
+        }
         if (sale.step == SaleStep::Failed || now - sale.since > 4000) {
             EndSale("Junk sale stopped. Check the merchant window.");
             return;
@@ -1746,30 +1796,22 @@ namespace {
             EndSale("Not enough room for the gold.");
             return;
         }
-        // Both vendor messages arrive at open, even when Buy is the active page.
-        // The second tab button and its page are siblings under Vendor's tabs.
-        const auto tabs = GW::UI::GetChildFrame(vendor, 0);
-        const auto page = tabs ? GW::UI::GetChildFrame(tabs, 1) : nullptr;
-        const auto tab = tabs ? GW::UI::GetChildFrame(tabs, 0xfffffffeu) : nullptr;
-        if (!page || !tab || !tab->IsCreated() || !tab->IsVisible()) {
-            EndSale("Merchant Sell tab unavailable.");
+        if (!loaded) {
+            WaitForSell(now);
             return;
         }
-        if (!page->IsVisible()) {
-            if (sale.step == SaleStep::Ready) {
-                sale.step = SaleStep::OpeningSell;
-                sale.since = now;
-                Log::Log("junk: opening Sell for item %u", id);
-                if (!GW::UI::ButtonClick(tab)) {
-                    EndSale("Could not open the Sell tab.");
-                }
-            }
-            else if (sale.step != SaleStep::OpeningSell) {
-                EndSale("Left the Sell tab.");
-            }
+        if (sale.step == SaleStep::Selecting && sale.background == page->IsVisible()) {
+            EndSale("Merchant tab changed. Junk sale stopped.");
             return;
         }
         const auto row = SellRow(page, item);
+        const auto button = GW::UI::GetChildFrame(page, 1);
+        const bool can_sell = button && button->relation.frame_hash_id == 3461553848u && button->IsCreated()
+            && !button->IsBeingDestroyed() && button->IsVisible() && !button->IsDisabled();
+        if (!page->IsVisible() && (!row || !can_sell)) {
+            WaitForSell(now);
+            return;
+        }
         if (!row) {
             Log::Log("junk: no sell row for %u in bag %u", id, static_cast<unsigned>(item->bag->bag_id()));
             EndSale("Marked item missing from the Sell list.");
@@ -1777,21 +1819,37 @@ namespace {
         }
         if (sale.step != SaleStep::Selecting) {
             sale.step = SaleStep::Selecting;
+            sale.background = !page->IsVisible();
             sale.since = now;
-            Log::Log("junk: selecting item %u on row frame %u", id, row->frame_id);
-            if (!GW::UI::ButtonClick(row)) {
-                EndSale("Could not select the marked item.");
+            Log::Log("junk: selecting item %u on row frame %u, background %d", id, row->frame_id, sale.background);
+            // Try a single press directly on the row. The game supplies two
+            // local coordinates followed by button flags on a left press.
+            struct RowPress {
+                uint32_t button = 0, double_click = 0;
+                float x = 4.f, y = 4.f;
+                uint32_t flags[4] = {1, 1, 0, 0};
+            } click;
+            if (!GW::UI::SendFrameUIMessage(row, GW::UI::UIMessage::kMouseClick, &click)) {
+                if (sale.background) {
+                    WaitForSell(now);
+                }
+                else {
+                    EndSale("Could not select the marked item.");
+                }
             }
             return;
         }
-        const auto button = GW::UI::GetChildFrame(page, 1);
-        if (!button || button->relation.frame_hash_id != 3461553848u || !button->IsCreated()
-            || button->IsBeingDestroyed() || !button->IsVisible() || button->IsDisabled()) {
+        if (!can_sell) {
             EndSale("Merchant Sell button unavailable.");
             return;
         }
         if (!SellSelectionMatches(page, row)) {
-            EndSale("Could not verify the selected item. Nothing sold.");
+            if (sale.background) {
+                WaitForSell(now);
+            }
+            else {
+                EndSale("Could not verify the selected item. Junk sale stopped.");
+            }
             return;
         }
         sale.gold_before = GW::Items::GetGoldAmountOnCharacter();
@@ -2300,6 +2358,7 @@ void ItemTools::Init()
 {
     Settings::Register("Items", &options);
     using Msg = GW::UI::UIMessage;
+    GW::UI::RegisterFrameUIMessageCallback(&merchant_click_entry, Msg::kMouseClick, OnMerchantClick);
     for (const auto message : {Msg::kVendorWindow, Msg::kVendorQuote, Msg::kVendorError, Msg::kVendorTransComplete,
                                Msg::kSendMerchantRequestQuote, Msg::kSendMerchantTransactItem, Msg::kMapChange}) {
         GW::UI::RegisterUIMessageCallback(&kit_hook_entry, message, OnMerchant);
@@ -2325,6 +2384,7 @@ void ItemTools::Init()
 void ItemTools::Shutdown()
 {
     GW::UI::RemoveUIMessageCallback(&kit_hook_entry);
+    GW::UI::RemoveFrameUIMessageCallback(&merchant_click_entry);
     if (description_function) {
         GW::Hook::RemoveHook(description_function);
         description_function = nullptr;
@@ -2460,7 +2520,7 @@ void ItemTools::DrawPage()
         Toggle("Show junk markers", &options.junk_markers);
         Toggle("Show junk value in Bags", &options.junk_summary);
         Toggle("Confirm valuable items", &options.confirm_junk, "Ask before marking gold, green or unidentified items.");
-        Toggle("Automatically sell junk at merchants", &options.sell_junk, "Opens the Sell tab and selects marked items. Close the merchant window to stop.");
+        Toggle("Automatically sell junk at merchants", &options.sell_junk, "Keeps your current tab. If the merchant needs the Sell tab, open it to continue. Close the window to stop.");
         Note("Search for junk to review marked stacks. Marks last for this session.");
         if (!junk.empty() && GwUi::Button("Clear all junk marks")) {
             ClearJunk();
