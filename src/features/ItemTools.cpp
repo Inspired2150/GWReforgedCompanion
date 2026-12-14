@@ -1553,11 +1553,12 @@ namespace {
     // Merchant callbacks and the sale queue run on the game thread. Snapshot only
     // marks that existed when the merchant opened, then recheck before each sale.
     using Trade = GW::Merchant::TransactionType;
-    enum class SaleStep { Idle, Ready, WaitingQuote, Quoted, Selling, Complete, Failed };
+    enum class SaleStep { Idle, Ready, OpeningSell, Selecting, Selling, Complete, Failed };
     struct JunkSale {
         SaleStep step = SaleStep::Idle;
         std::deque<std::pair<uint32_t, JunkMark>> items;
         uint32_t frame = 0, price = 0, sold = 0, earned = 0;
+        uint32_t gold_before = 0;
         ULONGLONG since = 0;
         bool submitting = false;
     };
@@ -1615,8 +1616,7 @@ namespace {
             const auto tx = static_cast<Packet::kSendMerchantTransactItem*>(param);
             Log::Log("junk: transaction type %u count %u gold %u", static_cast<unsigned>(tx->type), tx->give.item_count, tx->gold_recv);
             if (sale.submitting) {
-                // TransactItems acts on the game's pending selection. Refuse any
-                // outgoing transaction that doesn't match the marked stack.
+                // Refuse any outgoing transaction that doesn't match the marked stack.
                 if (sale.step != SaleStep::Selling || tx->type != Trade::MerchantSell || tx->give.item_count != 1
                     || !tx->give.item_ids || tx->give.item_ids[0] != sale.items.front().first || tx->gold_recv != sale.price
                     || tx->recv.item_count || status->blocked) {
@@ -1629,24 +1629,49 @@ namespace {
         if (sale.step == SaleStep::Idle) {
             return;
         }
-        if (message == Msg::kVendorQuote && param) {
-            const auto quote = static_cast<Packet::kVendorQuote*>(param);
-            Log::Log("junk: quote item %u price %u", quote->item_id, quote->price);
-            sale.step = sale.step == SaleStep::WaitingQuote && !status->blocked && quote->item_id == sale.items.front().first
-                            && quote->price == sale.price ? SaleStep::Quoted : SaleStep::Failed;
-        }
-        else if (message == Msg::kVendorTransComplete) {
+        if (message == Msg::kVendorTransComplete) {
             sale.step = sale.step == SaleStep::Selling ? SaleStep::Complete : SaleStep::Failed;
         }
-        else if (message == Msg::kSendMerchantRequestQuote && param) {
-            const auto request = static_cast<Packet::kSendMerchantRequestQuote*>(param);
-            if (sale.step != SaleStep::WaitingQuote || request->type != Trade::MerchantSell || request->item_id != sale.items.front().first) {
-                sale.step = SaleStep::Failed;
-            }
-        }
-        else if (message == Msg::kVendorError || message == Msg::kSendMerchantTransactItem) {
+        else if (message == Msg::kVendorError || message == Msg::kSendMerchantTransactItem
+                 || message == Msg::kVendorQuote || message == Msg::kSendMerchantRequestQuote) {
             sale.step = SaleStep::Failed;
         }
+    }
+
+    // The merchant lists each bag separately. Row offsets are live item IDs,
+    // independent of sorting, scrolling and empty slots in the player's bags.
+    GW::UI::Frame* SellRow(GW::UI::Frame* page, const GW::Item* item)
+    {
+        const auto panel = GW::UI::GetChildFrame(page, 3);
+        if (!panel || panel->relation.frame_hash_id != 1872651312u) {
+            return nullptr;
+        }
+        const auto list = GW::UI::GetChildFrame(panel, 2, 0, 0);
+        if (!list) {
+            return nullptr;
+        }
+        const auto group = GW::UI::GetChildFrame(list, 7u + static_cast<uint32_t>(item->bag->bag_id()));
+        const auto row = group ? GW::UI::GetChildFrame(group, item->item_id) : nullptr;
+        return row && row->IsCreated() && !row->IsBeingDestroyed() && row->IsVisible()
+            && row->child_offset_id == item->item_id && !row->IsDisabled() ? row : nullptr;
+    }
+
+    bool SellSelectionMatches(GW::UI::Frame* page, GW::UI::Frame* row)
+    {
+        const auto group = static_cast<GW::ItemListFrame*>(row->relation.GetParent());
+        const auto name = GW::UI::GetChildFrame(row, 3);
+        const auto detail = GW::UI::GetChildFrame(page, 2, 3);
+        if (!group || !name || !detail || name->template_type != 7 || detail->template_type != 7
+            || name->relation.frame_hash_id != 3282622945u || detail->relation.frame_hash_id != 3282622945u) {
+            return false;
+        }
+        uint32_t selected = 0;
+        const bool has_selection = group->GetSelectedValue(&selected);
+        const auto a = LabelOf(name);
+        const auto b = LabelOf(detail);
+        const bool matches = a && *a && b && wcscmp(a, b) == 0;
+        Log::Log("junk: row %u selection %u (read %d), detail matches %d", row->child_offset_id, selected, has_selection, matches);
+        return has_selection && selected == row->child_offset_id && matches;
     }
 
     void StepSale()
@@ -1679,7 +1704,10 @@ namespace {
         const auto& [id, mark] = sale.items.front();
         const auto item = GW::Items::GetItemById(id);
         const bool present = item && item->bag && GW::Items::GetItemBySlot(item->bag, item->slot + 1) == item;
-        if (sale.step == SaleStep::Complete && !present) {
+        // A normal merchant can update the bags and purse separately. Wait for
+        // both before moving on, even if a completion message arrived first.
+        if ((sale.step == SaleStep::Selling || sale.step == SaleStep::Complete) && !present
+            && GW::Items::GetGoldAmountOnCharacter() == sale.gold_before + sale.price) {
             ++sale.sold;
             sale.earned += sale.price;
             sale.items.pop_front();
@@ -1691,10 +1719,10 @@ namespace {
             sale.since = now;
             return;
         }
-        if (sale.step != SaleStep::Ready && sale.step != SaleStep::Quoted) {
+        if (sale.step == SaleStep::Selling || sale.step == SaleStep::Complete) {
             return;
         }
-        if (sale.step == SaleStep::Ready && now - sale.since < 500) {
+        if (now - sale.since < (sale.step == SaleStep::Ready ? 500u : 250u)) {
             return;
         }
         bool busy;
@@ -1718,22 +1746,63 @@ namespace {
             EndSale("Not enough room for the gold.");
             return;
         }
-        sale.since = now;
-        if (sale.step == SaleStep::Ready) {
-            sale.step = SaleStep::WaitingQuote;
-            Log::Log("junk: requesting sale quote for %u, expected %u", id, sale.price);
-            if (!GW::Merchant::RequestQuote(Trade::MerchantSell, id)) {
-                EndSale("Merchant quote unavailable.");
-            }
+        // Both vendor messages arrive at open, even when Buy is the active page.
+        // The second tab button and its page are siblings under Vendor's tabs.
+        const auto tabs = GW::UI::GetChildFrame(vendor, 0);
+        const auto page = tabs ? GW::UI::GetChildFrame(tabs, 1) : nullptr;
+        const auto tab = tabs ? GW::UI::GetChildFrame(tabs, 0xfffffffeu) : nullptr;
+        if (!page || !tab || !tab->IsCreated() || !tab->IsVisible()) {
+            EndSale("Merchant Sell tab unavailable.");
+            return;
         }
-        else {
-            sale.step = SaleStep::Selling;
-            sale.submitting = true;
-            const bool sent = GW::Merchant::TransactItems();
-            sale.submitting = false;
-            if (!sent) {
-                EndSale("Merchant sale unavailable.");
+        if (!page->IsVisible()) {
+            if (sale.step == SaleStep::Ready) {
+                sale.step = SaleStep::OpeningSell;
+                sale.since = now;
+                Log::Log("junk: opening Sell for item %u", id);
+                if (!GW::UI::ButtonClick(tab)) {
+                    EndSale("Could not open the Sell tab.");
+                }
             }
+            else if (sale.step != SaleStep::OpeningSell) {
+                EndSale("Left the Sell tab.");
+            }
+            return;
+        }
+        const auto row = SellRow(page, item);
+        if (!row) {
+            Log::Log("junk: no sell row for %u in bag %u", id, static_cast<unsigned>(item->bag->bag_id()));
+            EndSale("Marked item missing from the Sell list.");
+            return;
+        }
+        if (sale.step != SaleStep::Selecting) {
+            sale.step = SaleStep::Selecting;
+            sale.since = now;
+            Log::Log("junk: selecting item %u on row frame %u", id, row->frame_id);
+            if (!GW::UI::ButtonClick(row)) {
+                EndSale("Could not select the marked item.");
+            }
+            return;
+        }
+        const auto button = GW::UI::GetChildFrame(page, 1);
+        if (!button || button->relation.frame_hash_id != 3461553848u || !button->IsCreated()
+            || button->IsBeingDestroyed() || !button->IsVisible() || button->IsDisabled()) {
+            EndSale("Merchant Sell button unavailable.");
+            return;
+        }
+        if (!SellSelectionMatches(page, row)) {
+            EndSale("Could not verify the selected item. Nothing sold.");
+            return;
+        }
+        sale.gold_before = GW::Items::GetGoldAmountOnCharacter();
+        sale.step = SaleStep::Selling;
+        sale.since = now;
+        sale.submitting = true;
+        Log::Log("junk: pressing Sell for item %u, expected %u gold", id, sale.price);
+        const bool sent = GW::UI::ButtonClick(button);
+        sale.submitting = false;
+        if (!sent) {
+            EndSale("Merchant sale unavailable.");
         }
     }
 
@@ -2391,7 +2460,7 @@ void ItemTools::DrawPage()
         Toggle("Show junk markers", &options.junk_markers);
         Toggle("Show junk value in Bags", &options.junk_summary);
         Toggle("Confirm valuable items", &options.confirm_junk, "Ask before marking gold, green or unidentified items.");
-        Toggle("Automatically sell junk at merchants", &options.sell_junk, "Experimental. Opening a merchant sells marked stacks with a matching quote. Close the window to stop.");
+        Toggle("Automatically sell junk at merchants", &options.sell_junk, "Opens the Sell tab and selects marked items. Close the merchant window to stop.");
         Note("Search for junk to review marked stacks. Marks last for this session.");
         if (!junk.empty() && GwUi::Button("Clear all junk marks")) {
             ClearJunk();
