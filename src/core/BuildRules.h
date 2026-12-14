@@ -45,8 +45,7 @@ namespace BuildRules {
     // The attribute of a profession that someone has the most ranks in; its primary attribute while they have none, and
     // NO_ATTRIBUTE for no profession
     uint32_t Strongest(uint32_t profession, const std::function<uint32_t(uint32_t attribute)>& rank_of);
-    // Where an attribute's painting ("banner") or hexagon ("emblem") is under assets: Guild Wars 2's specialization art,
-    // or this project's own for Assassin, Ritualist, Paragon and Dervish, which Guild Wars 2 has nothing for
+    // All professions have original banners. Older emblems are split between the two asset folders.
     std::string ArtOf(const char* piece, uint32_t attribute);
 
     // Points a rank costs from nothing

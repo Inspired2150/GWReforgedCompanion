@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <format>
+#include <string_view>
 
 namespace {
     // by profession: Warrior 1, Ranger, Monk, Necromancer, Mesmer, Elementalist, Assassin, Ritualist, Paragon, Dervish 10
@@ -67,7 +68,7 @@ uint32_t BuildRules::Strongest(const uint32_t profession, const std::function<ui
 
 std::string BuildRules::ArtOf(const char* piece, const uint32_t attribute)
 {
-    const bool ours = attribute >= 29; // the Monk's are Guild Wars 2's Guardian, which is near enough
+    const bool ours = attribute >= 29 || std::string_view(piece) == "banner";
     return std::format("{}/{}_{:02}.png", ours ? "gw1/attributes" : "gw2/buildpage", piece, attribute);
 }
 
