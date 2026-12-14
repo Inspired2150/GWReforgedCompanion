@@ -75,12 +75,12 @@ namespace {
         std::vector<std::string> marks;
         if (const std::string rarity = ItemTools::RarityWord(&item); !rarity.empty()) {
             marks.push_back(rarity);
-            if (ItemTools::CanBeIdentified(&item) && rarity != "green") {
+            if (ItemTools::CanBeIdentified(&item) && rarity != "Unique" && rarity != "Common") {
                 marks.emplace_back("unidentified");
             }
         }
-        if (item.customized) {
-            marks.emplace_back("customized");
+        if (item.customized && *item.customized) {
+            marks.push_back("customized for " + Text::Utf8(item.customized));
         }
         for (size_t i = 0; i < marks.size(); i++) {
             line.marks += (i ? ", " : "") + marks[i];
@@ -165,14 +165,18 @@ namespace {
         const auto folder = Paths::Data() / L"exports";
         std::error_code failed;
         std::filesystem::create_directories(folder, failed);
-        const auto path = folder / std::format(L"items {:04}-{:02}-{:02} {:02}{:02}{:02}.txt", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
+        // the character's name leads the file's, without anything a file name cannot hold
+        auto named = Text::Wide(made.who);
+        std::erase_if(named, [](const wchar_t c) { return c < 32 || wcschr(L"\\/:*?\"<>|", c); });
+        const auto path = folder / std::format(L"{} {:04}-{:02}-{:02} {:02}{:02}{:02}.txt", named.empty() ? L"items" : named, now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
         std::ofstream file(path, std::ios::binary);
         if (!file) {
             Say(L"The items could not be written to a file.");
             return;
         }
         file << "\xEF\xBB\xBF"; // so that Notepad reads the accents
-        file << "Guild Wars items" << (made.who.empty() ? "" : " of " + made.who) << "\r\n";
+        file << "Guild Wars items\r\n";
+        file << "Character: " << (made.who.empty() ? "(name not read)" : made.who) << "\r\n";
         file << std::format("Exported {:04}-{:02}-{:02} {:02}:{:02}\r\n\r\n", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute);
         file << std::format("Gold: {} carried, {} in the vault\r\n", made.carried_gold, made.vault_gold);
         if (!made.vault_seen) {

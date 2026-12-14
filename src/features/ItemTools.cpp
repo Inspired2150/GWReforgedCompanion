@@ -1734,7 +1734,19 @@ bool ItemTools::IsIdentificationKit(const GW::Item* item) { return item && ::IsI
 bool ItemTools::IsSalvageKit(const GW::Item* item) { return item && ::IsSalvageKit(item); }
 bool ItemTools::CanBeIdentified(const GW::Item* item) { return item && ::CanBeIdentified(item); }
 GW::Item* ItemTools::KitInBags(const uint32_t kit_id) { return ::KitInBags(kit_id); }
-const char* ItemTools::RarityWord(const GW::Item* item) { return !item ? "" : IsGreen(item) ? "green" : IsGold(item) ? "gold" : IsPurple(item) ? "purple" : IsBlue(item) ? "blue" : ""; }
+// the names the item tooltips use, as the wiki has them
+const char* ItemTools::RarityWord(const GW::Item* item)
+{
+    if (!item) {
+        return "";
+    }
+    return IsGreen(item)  ? "Unique"
+           : IsGold(item)   ? "Rare"
+           : IsPurple(item) ? "Uncommon"
+           : IsBlue(item)   ? "Magical"
+           : (IsWeapon(item) || IsArmor(item)) ? "Common"
+                                               : "";
+}
 
 void ItemTools::IdentifyAll(const uint32_t kit_id)
 {

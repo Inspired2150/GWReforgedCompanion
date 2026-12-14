@@ -51,7 +51,7 @@ public:
     static GW::Item* KitInBags(uint32_t kit_id);
     static bool CanBeIdentified(const GW::Item* item);
     static bool CanBeSalvaged(const GW::Item* item);
-    // "green", "gold", "purple" or "blue"; nothing for an ordinary one
+    // "Unique", "Rare", "Uncommon" or "Magical"; "Common" for an ordinary weapon or armour, nothing for other ordinary things
     static const char* RarityWord(const GW::Item* item);
 
     // Moves what an item is, as far as it goes, into the vault (a material to its own place first, then stacks, then free places) or into the bags
