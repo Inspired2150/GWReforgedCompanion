@@ -1,6 +1,6 @@
 # GW Companion
 
-![GW Companion in Ice Cliff Chasms with party frames, quest tracker, skill bar and minimap](docs/screenshots/overview.png)
+![GW Companion in North Kryta Province with party frames, quest tracker, skill bar and minimap](docs/screenshots/overview.png)
 
 GW Companion brings a Guild Wars 2-style interface to Guild Wars 1. Manage your party, edit builds, organise your
 bags and follow quests on the map. The overlay also includes a searchable vault and a damage meter.
