@@ -106,6 +106,7 @@ namespace {
     std::atomic<ULONGLONG> suspended_until = 0; // while it is later than now, the window leaves the screen to the game's own
     std::atomic<ULONGLONG> suspended_since = 0;
     std::atomic<bool> bags_open = false;  // our Bags window is up (the game's own key B toggles it)
+    std::atomic<bool> manage_native_bags = false;
     std::atomic<bool> bags_shown = false; // and was drawn this frame
     std::atomic<int> bags_rect[4] = {0, 0, 0, 0};
     std::atomic<bool> bank_open = false;
@@ -275,7 +276,7 @@ namespace {
     // ---- dragging: pick an item up on a slot, carry it, let go over another ----
 
     struct Spot {
-        enum Kind { None, BagSlot, BagTab, Equipment, WeaponSet, StorageSlot } kind = None;
+        enum Kind { None, BagSlot, BagTab, Equipment, WeaponSet, StorageSlot, BagEquipment } kind = None;
         int a = 0; // the bag, or the weapon set
         int b = 0; // the slot in the bag
     };
@@ -533,6 +534,9 @@ namespace {
     bool bags_style = false; // the places are drawn flat, as in Guild Wars 2's Inventory window: set while the Bags window draws them
 
     void Toast(const std::string& text);
+    void OpenBagManagement();
+    int bag_menu_request = -1;
+    void BagEquipmentMenu(int index);
     SlotResult Slot(ImDrawList* draw_list, const View& view, const float dx, const float dy, const float size, const GW::Item* item, bool highlight, const char* empty_label = nullptr, const Spot& spot = {}, const char* note = nullptr, const char* ghost = nullptr, const int count = -1)
     {
         SlotResult result;
@@ -648,7 +652,10 @@ namespace {
                     }
                 }
             }
-            if (item && result.right_clicked && !drag.active) {
+            if (spot.kind == Spot::BagEquipment && result.right_clicked && !drag.active) {
+                BagEquipmentMenu(spot.a);
+            }
+            else if (item && result.right_clicked && !drag.active) {
                 ItemTools::OpenMenu(item);
             }
             if (drag.active && spot.kind != Spot::None) {
@@ -715,12 +722,27 @@ namespace {
         GW::UI::SendUIMessage(GW::UI::UIMessage::kEquipItem, &packet);
     }
 
-    void UseOrEquip(const uint32_t item_id, const uint32_t agent_id)
+    void UseOrEquip(const uint32_t item_id, const uint32_t agent_id, const bool bags_only = false)
     {
-        GW::GameThread::Enqueue([item_id, agent_id] {
+        GW::GameThread::Enqueue([item_id, agent_id, bags_only] {
             const auto item = GW::Items::GetItemById(item_id);
             if (!item) {
                 return;
+            }
+            if (item->type == GW::Constants::ItemType::Bag) {
+                if (!item->bag_equipped && item->bag && item->bag->IsInventoryBag()
+                    && GW::Items::GetItemBySlot(item->bag, item->slot + 1) == item
+                    && !GW::Items::UseItem(item)) {
+                    Toast("Could not equip the bag. Check that a compatible slot is free.");
+                }
+                return;
+            }
+            if (item->type == GW::Constants::ItemType::Rune_Mod || item->type == GW::Constants::ItemType::Usable) {
+                const auto& name = Decoded(item->name_enc);
+                if (name == "Rune of Holding" || name == "Superior Rune of Holding" || name == "Rune of Belt Holding") {
+                    OpenBagManagement();
+                    return;
+                }
             }
             if (Equippable(item)) {
                 EquipTo(item, agent_id);
@@ -736,7 +758,10 @@ namespace {
                     GW::Items::UseItem(item);
                     break;
                 case ItemType::Rune_Mod:
-                    if (options.try_upgrades) {
+                    if (bags_only) {
+                        Toast("Open Inventory (I) to choose a piece, or right-click a bag and choose Manage bags in Guild Wars.");
+                    }
+                    else if (options.try_upgrades) {
                         // the game asks for the piece to upgrade: it is picked here, among the slots of this window
                         upgrade_mode.store(0xB);
                         upgrade_pending.store(item->item_id);
@@ -1708,6 +1733,74 @@ namespace {
         return nullptr;
     }
 
+    void OpenBagManagement()
+    {
+        manage_native_bags.store(true);
+        upgrade_pending.store(0);
+        kit_pending.store(0);
+    }
+
+    void UnequipBag(const uint32_t item_id, const int index, const int destination = -1, const int destination_slot = -1)
+    {
+        GW::GameThread::Enqueue([=] {
+            const auto inventory = GW::Items::GetInventory();
+            const auto bag = index > 0 && index < 5 ? BagByIndex(inventory, index) : nullptr;
+            const auto item = ItemOfBag(bag);
+            if (!item || item->item_id != item_id || !bag->items.valid()) {
+                return;
+            }
+            if (std::ranges::any_of(bag->items, [](const auto entry) { return entry != nullptr; })) {
+                Toast("Empty this bag before unequipping it.");
+                return;
+            }
+            for (int i = 0; i < 4; ++i) {
+                if (i == index || (destination >= 0 && i != destination)) {
+                    continue;
+                }
+                const auto target = BagByIndex(inventory, i);
+                if (!target || !target->items.valid()) {
+                    continue;
+                }
+                for (uint32_t slot = 0; slot < target->items.size(); ++slot) {
+                    if (!target->items[slot] && (destination_slot < 0 || slot == static_cast<uint32_t>(destination_slot))) {
+                        if (!GW::Items::MoveItem(item, target, slot)) {
+                            Toast("Could not remove the bag. Use Manage bags to try in Guild Wars.");
+                        }
+                        return;
+                    }
+                }
+            }
+            Toast("Choose an empty slot in another bag.");
+        });
+    }
+
+    void BagEquipmentMenu(const int index)
+    {
+        bag_menu_request = index;
+    }
+
+    void DrawBagEquipmentMenu()
+    {
+        static int index = 0;
+        if (bag_menu_request >= 0) {
+            index = bag_menu_request;
+            bag_menu_request = -1;
+            ImGui::OpenPopup("##bag_equipment");
+        }
+        GwUi::PushTheme();
+        if (ImGui::BeginPopup("##bag_equipment")) {
+            const auto item = index ? ItemOfBag(BagByIndex(GW::Items::GetInventory(), index)) : nullptr;
+            if (item && ImGui::MenuItem("Unequip bag")) {
+                UnequipBag(item->item_id, index);
+            }
+            if (ImGui::MenuItem("Manage bags in Guild Wars")) {
+                OpenBagManagement();
+            }
+            ImGui::EndPopup();
+        }
+        GwUi::PopTheme();
+    }
+
     void Later(const ULONGLONG milliseconds, std::function<void()> action)
     {
         std::scoped_lock lock(delayed_mutex);
@@ -1950,6 +2043,18 @@ namespace {
             return;
         }
         const auto item = GW::Items::GetItemById(item_id);
+        if (from.kind == Spot::BagEquipment) {
+            if (to.kind == Spot::BagSlot) {
+                UnequipBag(item_id, from.a, to.a, to.b);
+            }
+            return;
+        }
+        if (to.kind == Spot::BagEquipment) {
+            if (item && (item->type == GW::Constants::ItemType::Bag || item->type == GW::Constants::ItemType::Rune_Mod)) {
+                OpenBagManagement();
+            }
+            return;
+        }
         // let go over the world, outside all of these windows: dropped where it can be, destroyed (after asking) where it cannot
         if (item && to.kind == Spot::None) {
             const auto inside = [&mouse](const std::atomic<int> (&rect)[4], const bool shown) {
@@ -3158,26 +3263,12 @@ namespace {
                 all.push_back({index, bag});
             }
         }
-        static int only_bag = -1; // a bag chosen on the rail: only its places are shown
         static bool pack_folded = false;
         // the bags are one grid, as if a single bag; the equipment pack is a category of its own below it, under a bar with its name
         std::vector<BagRef> main_group;
         std::vector<BagRef> pack_group;
         for (const auto& entry : all) {
-            if (entry.index == 4) {
-                if (only_bag < 0 || only_bag == 4) {
-                    pack_group.push_back(entry);
-                }
-            }
-            else if (only_bag < 0 || only_bag == entry.index) {
-                main_group.push_back(entry);
-            }
-        }
-        if (main_group.empty() && pack_group.empty()) {
-            only_bag = -1;
-            for (const auto& entry : all) {
-                (entry.index == 4 ? pack_group : main_group).push_back(entry);
-            }
+            (entry.index == 4 ? pack_group : main_group).push_back(entry);
         }
         size_t places = 0;
         size_t used = 0;
@@ -3401,49 +3492,14 @@ namespace {
             });
         }
 
-        // the rail of bags: tiles of 36 with a grey rim, forty apart; chosen, a bag shows only its own places. A bag the
-        // character does not have shows as locked.
+        // Equipped containers on the rail can be managed without filtering the grid.
         for (int index = 0; index < 5; index++) {
-            const auto bag = BagByIndex(inventory, index);
-            const bool there = bag && bag->items.valid() && bag->items.size() > 0;
-            const float ty = 53.f + static_cast<float>(index) * 40.f;
-            const auto tile_min = view.At(2.f, ty);
-            const auto tile_max = view.At(38.f, ty + 36.f);
-            const auto bag_item = index == 0 || !there ? nullptr : ItemOfBag(bag);
-            const bool chosen = only_bag == index;
-            draw_list->AddRectFilled(tile_min, tile_max, IM_COL32(8, 8, 10, 255));
-            if (!there) {
-                if (const auto picture = Art("tile_lock.png")) {
-                    draw_list->AddImage(picture, tile_min, tile_max);
-                }
-            }
-            else if (bag_item) {
-                if (const auto icon = ItemIcon(bag_item); icon && *icon) {
-                    draw_list->AddImage(*icon, {tile_min.x + 2.f, tile_min.y + 2.f}, {tile_max.x - 2.f, tile_max.y - 2.f});
-                }
-            }
-            else if (const auto picture = Art("ghost_bag.png")) {
-                draw_list->AddImage(picture, {tile_min.x + 3.f, tile_min.y + 3.f}, {tile_max.x - 3.f, tile_max.y - 3.f}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 244, 224, 235));
-            }
-            draw_list->AddRect(tile_min, tile_max, chosen ? GOLD : IM_COL32(86, 84, 86, 255), 0.f, 0, std::max(1.f, std::round(1.5f * u)));
-            if (Over(tile_min, tile_max) && !drag.active) {
-                draw_list->AddRect(tile_min, tile_max, IM_COL32(236, 208, 140, 200), 0.f, 0, 1.f);
-                constexpr const char* names[5] = {"Backpack", "Belt pouch", "Bag 1", "Bag 2", "Equipment pack"};
-                if (!there) {
-                    Hint(names[index], {"No bag here yet."});
-                    continue;
-                }
-                std::string name = names[index];
-                if (bag_item) {
-                    if (const auto& named = Decoded(bag_item->complete_name_enc); !named.empty()) {
-                        name = named;
-                    }
-                }
-                const auto icon = bag_item ? ItemIcon(bag_item) : nullptr;
-                Hint(name, {std::to_string(bag->items.size()) + " slots", chosen ? "Click to show every bag" : "Click to show only this bag"}, bag_item ? ItemTools::RarityColor(bag_item) : TIP_WHITE, icon ? *icon : nullptr);
-                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                    only_bag = chosen ? -1 : index;
-                }
+            constexpr const char* names[] = {"Backpack", "Belt pouch", "Bag 1", "Bag 2", "Equipment pack"};
+            const auto item = index ? ItemOfBag(BagByIndex(inventory, index)) : nullptr;
+            const auto result = Slot(draw_list, view, 2.f, 53.f + static_cast<float>(index) * 40.f, 36.f, item, false,
+                                     names[index], Spot{Spot::BagEquipment, index, 0}, "Right-click to manage bags.", "ghost_bag.png");
+            if (result.double_clicked && !item) {
+                OpenBagManagement();
             }
         }
 
@@ -3528,14 +3584,14 @@ namespace {
                     const auto result = Slot(draw_list, view, gx, gy, CELL, item, false, nullptr, Spot{Spot::BagSlot, bag_index, static_cast<int>(slot)});
                     if (item && result.double_clicked) {
                         drag = {};
-                        if (bank_open.load()) {
+                        if (bank_open.load() && item->type != GW::Constants::ItemType::Bag) {
                             MoveToVault(item->item_id);
                         }
-                        else if ((item->type == GW::Constants::ItemType::Rune_Mod || item->type == GW::Constants::ItemType::Dye) && !window_open.load()) {
+                        else if (item->type == GW::Constants::ItemType::Dye && !window_open.load()) {
                             Toast("Open the inventory window (I) first, then double-click it.");
                         }
                         else {
-                            UseOrEquip(item->item_id, agent_for_equip);
+                            UseOrEquip(item->item_id, agent_for_equip, !window_open.load());
                         }
                     }
                 }
@@ -3671,7 +3727,6 @@ namespace {
                     if (hover) {
                         Hint("Marked as Junk", {"Merchant value: " + Grouped(worth) + " gold", needle == "junk" ? "Click to show all items" : "Click to review marked stacks", "Right-click to clear all marks"});
                         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                            only_bag = -1;
                             strcpy_s(query, needle == "junk" ? "" : "junk");
                         }
                         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
@@ -3812,6 +3867,34 @@ void InventoryWindow::Update(float)
         }
     }
     StepSort();
+    if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
+        manage_native_bags.store(false);
+    }
+    static bool native_bags_opened = false;
+    if (manage_native_bags.load()) {
+        // Set up the original controls once. Leave them to the player after that.
+        if (!native_bags_opened) {
+            native_bags_opened = true;
+            if (!FindByHash(WINDOW_HASH)) {
+                PressKey(GW::UI::ControlAction_ToggleInventoryWindow);
+            }
+            GW::UI::Frame* bags = nullptr;
+            for (uint32_t id = 1; id < 4096 && !bags; ++id) {
+                const auto frame = GW::UI::GetFrameById(id);
+                if (frame && frame->IsCreated() && !frame->IsBeingDestroyed() && frame->relation.frame_hash_id == BAGS_HASH) {
+                    bags = frame;
+                }
+            }
+            if (bags) {
+                GW::UI::SetFrameVisible(bags, true);
+            }
+            else {
+                PressKey(GW::UI::ControlAction_ToggleAllBags);
+            }
+        }
+        return;
+    }
+    native_bags_opened = false;
     {
         // what the game keeps of the item on the cursor, written to the log whenever it changes: for working out how it takes a dye
         static uint32_t last[4] = {};
@@ -3931,9 +4014,27 @@ void InventoryWindow::Draw(IDirect3DDevice9* device)
 {
     hovered_drop = {};
     finish_pending = false;
+    if (manage_native_bags.load()) {
+        window_open.store(false);
+        bags_shown.store(false);
+        drag = {};
+        ImGui::SetNextWindowPos({ImGui::GetIO().DisplaySize.x * .5f, 20.f}, ImGuiCond_Always, {.5f, 0.f});
+        GwUi::PushTheme();
+        if (ImGui::Begin("##native_bag_controls", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize
+                         | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing)) {
+            ImGui::TextUnformatted("To upgrade a bag, double-click the rune, then click the bag.");
+            if (ImGui::Button("Return to Companion inventory")) {
+                manage_native_bags.store(false);
+            }
+        }
+        ImGui::End();
+        GwUi::PopTheme();
+        return;
+    }
     DrawInventory(device);
     DrawBank();
     DrawBags();
+    DrawBagEquipmentMenu();
     // a thing on the ground is described in the same tooltip as the things in the bags, in place of the game's own
     if (const auto item = GameTooltip::GroundItem(); item && !ImGui::GetIO().WantCaptureMouse && GW::Map::GetInstanceType() != GW::Constants::InstanceType::Loading) {
         ItemTooltip(item, nullptr, false, true);
@@ -4540,7 +4641,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             const auto result = Slot(draw_list, view, x - LEFT, y - TOP, 54.f, entry.item, false, nullptr, Spot{Spot::BagSlot, entry.bag, static_cast<int>(entry.slot)});
             if (result.double_clicked) {
                 drag = {};
-                if (bank_open.load()) {
+                if (bank_open.load() && entry.item->type != GW::Constants::ItemType::Bag) {
                     MoveToVault(entry.item->item_id);
                     continue;
                 }
@@ -4927,7 +5028,11 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     constexpr const char* bag_labels[4] = {"Belt pouch", "Bag 1", "Bag 2", "Equipment pack"};
     for (int i = 0; i < (is_hero ? 0 : 4); i++) {
         const auto item = ItemOfBag(BagByIndex(player_inventory, i + 1));
-        worn_slot(886.f + 49.f * static_cast<float>(i), 565.f, 44.f, item, false, bag_labels[i], Spot{}, nullptr, "ghost_bag.png");
+        const auto result = worn_slot(886.f + 49.f * static_cast<float>(i), 565.f, 44.f, item, false,
+                                      bag_labels[i], Spot{Spot::BagEquipment, i + 1, 0}, "Right-click to manage bags.", "ghost_bag.png");
+        if (result.double_clicked && !item) {
+            OpenBagManagement();
+        }
     }
     if (!is_hero) {
         worn_slot(911.f, 614.f, 44.f, FirstOfType(equipped, GW::Constants::ItemType::Costume), false, "Costume", Spot{Spot::Equipment, 10, 0}, nullptr, "ghost_costume_body.png");
@@ -5008,7 +5113,7 @@ void InventoryWindow::DrawPage()
     using namespace GwUi;
     BeginCard("Inventory window", ICON_FA_BOX_OPEN);
     Toggle("Replace the game's inventory window", &options.visible, "Draws a window of its own over the game's, in the manner of Guild Wars 2's Hero window. The game's window stays open underneath, which is where the character is drawn.");
-    Toggle("Replace the game's Bags window (B) with one window", &options.bags_window, "One window of all the bags, in the manner of Guild Wars 2's Inventory, with a search, a sort, and the bags down its left side: click one to show only that bag. Move it by its header. The game's own key (B) shows and hides it.");
+    Toggle("Replace the game's Bags window (B) with one window", &options.bags_window, "Shows all bags together. Right-click a bag icon for bag actions. Move the window by its header.");
     Toggle("Replace the game's Vault Box with one window", &options.bank_window, "All the panes of the vault in one scrolling window, with a search box: names, stats, kinds (trophy, sword), rarity (gold, purple) and salvage materials. Double-click an item to send it to the bags; drag items between the vault and the bags. The game's Vault Box stays open underneath.");
     Toggle("Drag it by its title bar", &options.drag_band, "The dotted strip in the title bar moves the window: it is the game's own title bar, lying under ours.");
     Toggle("Double-click an upgrade: choose the piece in this window", &options.try_upgrades, "Double-click a rune, insignia or inscription in the bags, then click the armour piece or weapon to give it to. The game then asks you to confirm in its own window, as it does when you do this in the game's bags.");
