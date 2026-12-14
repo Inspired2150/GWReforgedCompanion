@@ -10,6 +10,7 @@
 // Everything is drawn with ImGui draw lists on top of normal ImGui items, so hover, focus and input all behave as usual.
 
 #include "../core/Fonts.h"
+#include "../core/GwCheckBox.h"
 
 namespace GwUi {
     // The interface scale the player has chosen, for metrics that are not in text units
@@ -58,7 +59,6 @@ namespace GwUi {
         float inner_left = 0.f;
         float inner_right = 0.f;
         bool open = false;
-        ImDrawListSplitter splitter;
     };
 
     inline CardState& Card()
@@ -158,77 +158,35 @@ namespace GwUi {
         Diamond(draw_list, {mid, from.y + 0.5f}, 3.f, kGold);
     }
 
-    inline void PageHeader(const char* icon, const char* title, const char* subtitle)
+    inline void ShadowText(ImDrawList* draw, ImFont* font, float size, ImVec2 pos, ImU32 color, const char* text)
     {
-        const auto draw_list = ImGui::GetWindowDrawList();
-        const auto start = ImGui::GetCursorScreenPos();
-        const auto width = ImGui::GetContentRegionAvail().x;
-        ImGui::PushFont(Fonts::Main(), Fonts::Px(Fonts::Size::label));
-        const auto title_height = ImGui::GetTextLineHeight();
-        draw_list->AddText({start.x + 2.f, start.y + 1.f}, IM_COL32(0, 0, 0, 200), title);
-        draw_list->AddText({start.x, start.y}, kGold, title);
-        ImGui::PopFont();
-        if (icon) {
-            const auto title_width = [&] {
-                ImGui::PushFont(Fonts::Main(), Fonts::Px(Fonts::Size::label));
-                const auto size = ImGui::CalcTextSize(title);
-                ImGui::PopFont();
-                return size.x;
-            }();
-            draw_list->AddText({start.x + title_width + 12.f, start.y + title_height * 0.28f}, kGoldDim, icon);
-        }
-        draw_list->AddText({start.x + 1.f, start.y + title_height + 2.f}, kMuted, subtitle);
-        const auto rule_y = start.y + title_height + ImGui::GetTextLineHeight() + 12.f;
-        Ornament(draw_list, {start.x, rule_y}, width);
-        ImGui::Dummy({width, rule_y - start.y + 10.f});
+        draw->AddText(font, size, {pos.x + 1.f, pos.y + 1.f}, IM_COL32(0, 0, 0, 235), text);
+        draw->AddText(font, size, pos, color, text);
     }
 
-    inline void BeginCard(const char* title, const char* icon = nullptr)
+    inline void BeginCard(const char* title, const char* = nullptr)
     {
         auto& card = Card();
-        const auto draw_list = ImGui::GetWindowDrawList();
-        constexpr float padding = 9.f;
         CardTitle = title;
         card.min = ImGui::GetCursorScreenPos();
         card.width = ImGui::GetContentRegionAvail().x;
-        card.inner_left = card.min.x + padding;
-        card.inner_right = card.min.x + card.width - padding;
+        card.inner_left = card.min.x + 15.f * Scale();
+        card.inner_right = card.min.x + card.width - 8.f * Scale();
         card.open = true;
-        card.splitter.Split(draw_list, 2);
-        card.splitter.SetCurrentChannel(draw_list, 1);
-
         ImGui::BeginGroup();
-        ImGui::SetCursorScreenPos({card.inner_left, ImGui::GetCursorScreenPos().y});
-        const auto title_pos = ImGui::GetCursorScreenPos();
-        const auto heading_height = ImGui::GetTextLineHeight() + 6.f;
-        draw_list->AddRectFilledMultiColor(card.min, {card.min.x + card.width, card.min.y + heading_height},
-                                          IM_COL32(19, 17, 15, 235), IM_COL32(31, 26, 22, 125),
-                                          IM_COL32(27, 21, 17, 125), IM_COL32(19, 17, 15, 235));
-        float text_x = title_pos.x;
-        if (icon) {
-            draw_list->AddText({text_x, title_pos.y + 3.f}, kMuted, icon);
-            text_x += ImGui::CalcTextSize(icon).x + 6.f;
-        }
-        draw_list->AddText({text_x, title_pos.y + 3.f}, kCream, title);
-        ImGui::Dummy({card.inner_right - card.inner_left, heading_height});
+        const float size = ImGui::GetFontSize() + 1.f;
+        ShadowText(ImGui::GetWindowDrawList(), Fonts::QuestBold(), size, card.min, IM_COL32(255, 242, 211, 255), title);
+        ImGui::Dummy({card.width, size + 2.f});
     }
 
     inline void EndCard()
     {
         auto& card = Card();
-        if (!card.open) {
-            return;
+        if (card.open) {
+            card.open = false;
+            ImGui::EndGroup();
+            ImGui::Dummy({1.f, 11.f * Scale()});
         }
-        card.open = false;
-        const auto draw_list = ImGui::GetWindowDrawList();
-        ImGui::Dummy({card.width, 6.f});
-        ImGui::EndGroup();
-        const ImVec2 max{card.min.x + card.width, ImGui::GetItemRectMax().y};
-        card.splitter.SetCurrentChannel(draw_list, 0);
-        card.splitter.Merge(draw_list);
-        card.splitter.ClearFreeMemory();
-        ImGui::SetCursorScreenPos({card.min.x, max.y});
-        ImGui::Dummy({card.width, 4.f});
     }
 
     inline float RowWidth() { return Card().inner_right - Card().inner_left; }
@@ -270,8 +228,16 @@ namespace GwUi {
     {
         const auto row_start = ImGui::GetCursorScreenPos();
         ImGui::SetCursorScreenPos({Card().inner_left, row_start.y});
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
+        const float size = ImGui::GetFontSize();
+        const float length = Fonts::Quest()->CalcTextSizeA(size, FLT_MAX, 0.f, label).x;
+        const bool stacked = length + 8.f > ControlX() - Card().inner_left;
+        ShadowText(ImGui::GetWindowDrawList(), Fonts::Quest(), size,
+                   {Card().inner_left, row_start.y + ImGui::GetStyle().FramePadding.y}, IM_COL32(248, 245, 237, 255), label);
+        if (stacked) {
+            ImGui::Dummy({1.f, ImGui::GetFrameHeight()});
+            ImGui::SetCursorScreenPos({Card().inner_left, ImGui::GetCursorScreenPos().y});
+            return RowWidth();
+        }
         ImGui::SetCursorScreenPos({ControlX(), row_start.y});
         return Card().inner_right - ControlX();
     }
@@ -279,108 +245,72 @@ namespace GwUi {
     inline bool Toggle(const char* label, bool* value, const char* help = nullptr)
     {
         Row(label, help);
-        const auto draw_list = ImGui::GetWindowDrawList();
-        const auto start = ImGui::GetCursorScreenPos();
-        const auto row_height = ImGui::GetFrameHeight();
-        ImGui::PushID(label);
-        ImGui::SetCursorScreenPos({Card().inner_left, start.y});
-        const bool clicked = ImGui::InvisibleButton("##toggle", {RowWidth(), row_height});
-        const bool hovered = ImGui::IsItemHovered();
-        if (clicked) {
-            *value = !*value;
-        }
-        const auto text_size = ImGui::CalcTextSize(label);
-        const float side = row_height * 0.68f;
-        const ImVec2 box{Card().inner_left, start.y + (row_height - side) / 2.f};
-        const ImVec2 end{box.x + side, box.y + side};
-        draw_list->AddRectFilled(box, end, hovered ? IM_COL32(51, 42, 32, 255) : IM_COL32(15, 13, 12, 255));
-        draw_list->AddRect(box, end, hovered ? kGold : kMuted);
-        if (*value) {
-            const ImVec2 tick[] = {{box.x + side * .20f, box.y + side * .51f}, {box.x + side * .43f, box.y + side * .75f},
-                                   {box.x + side * .83f, box.y + side * .24f}};
-            draw_list->AddPolyline(tick, 3, kCream, 0, std::max(1.5f, side * .12f));
-        }
-        draw_list->AddText({end.x + 7.f, start.y + (row_height - text_size.y) / 2.f}, hovered ? kGold : kCream, label);
+        ImGui::SetCursorScreenPos({Card().inner_left, ImGui::GetCursorScreenPos().y});
+        const bool clicked = GwCheckBox::Draw(label, value, IM_COL32(248, 245, 237, 255), RowWidth());
         RowTooltip(help);
-        ImGui::PopID();
         return clicked;
     }
 
-    inline bool SliderFloat(const char* label, float* value, const float low, const float high, const char* format = "%.2f", const char* help = nullptr)
+    // Keep ImGui's slider input and keyboard behaviour, including Ctrl-click editing.
+    template <typename T>
+    inline bool SettingSlider(const char* label, T* value, T low, T high, ImGuiDataType type, const char* format, const char* help)
     {
         Row(label, help);
         ImGui::PushID(label);
-        const auto width = BeginRow(label);
-        ImGui::SetNextItemWidth(width);
-        const bool changed = ImGui::SliderFloat("##slider", value, low, high, format);
+        const float width = BeginRow(label);
+        const auto start = ImGui::GetCursorScreenPos();
+        const float height = ImGui::GetFrameHeight();
+        const float number = std::min(width * .36f, 68.f * Scale());
+        const float left = start.x + number + 6.f;
+        const float right = start.x + width;
+        const float y = std::floor(start.y + height * .5f);
+        const auto draw = ImGui::GetWindowDrawList();
+        const auto id = ImGui::GetID("##slider");
+        const bool editing = ImGui::TempInputIsActive(id) || ImGui::GetIO().KeyCtrl;
+        if (!editing) {
+            draw->AddLine({left, y}, {right, y}, IM_COL32(232, 224, 206, 210), 1.5f);
+            for (float x : {left, right}) {
+                draw->AddLine({x, y - height * .34f}, {x, y + height * .34f}, kCream, 2.f);
+            }
+            for (auto color : {ImGuiCol_FrameBg, ImGuiCol_FrameBgActive, ImGuiCol_FrameBgHovered, ImGuiCol_Border, ImGuiCol_Text}) {
+                ImGui::PushStyleColor(color, 0);
+            }
+            ImGui::PushStyleColor(ImGuiCol_SliderGrab, IM_COL32(220, 207, 165, 255));
+            ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, IM_COL32(255, 247, 215, 255));
+        }
+        ImGui::SetCursorScreenPos({left, start.y});
+        ImGui::SetNextItemWidth(right - left);
+        const bool changed = ImGui::SliderScalar("##slider", type, value, &low, &high, format);
+        if (!editing) {
+            ImGui::PopStyleColor(7);
+        }
+        char text[64]{};
+        ImGui::DataTypeFormatString(text, IM_ARRAYSIZE(text), type, value, format);
+        const auto extent = ImGui::CalcTextSize(text);
+        draw->AddRectFilled(start, {start.x + number, start.y + height}, IM_COL32(8, 7, 6, 212));
+        draw->AddRect(start, {start.x + number, start.y + height}, IM_COL32(181, 165, 131, 105));
+        draw->AddText({start.x + (number - extent.x) * .5f, start.y + (height - extent.y) * .5f}, kCream, text);
         RowTooltip(help);
         ImGui::PopID();
         return changed;
     }
 
-    inline bool SliderInt(const char* label, int* value, const int low, const int high, const char* format = "%d", const char* help = nullptr)
+    inline bool SliderFloat(const char* label, float* value, float low, float high, const char* format = "%.2f", const char* help = nullptr)
     {
-        Row(label, help);
-        ImGui::PushID(label);
-        const auto width = BeginRow(label);
-        ImGui::SetNextItemWidth(width);
-        const bool changed = ImGui::SliderInt("##slider", value, low, high, format);
-        RowTooltip(help);
-        ImGui::PopID();
-        return changed;
+        return SettingSlider(label, value, low, high, ImGuiDataType_Float, format, help);
     }
 
-    // Segmented control for a few options, a drop-down for many
+    inline bool SliderInt(const char* label, int* value, int low, int high, const char* format = "%d", const char* help = nullptr)
+    {
+        return SettingSlider(label, value, low, high, ImGuiDataType_S32, format, help);
+    }
+
     inline bool Choice(const char* label, int* value, const char* const* names, const int count, const char* help = nullptr)
     {
         Row(label, help);
         ImGui::PushID(label);
-        const auto start = ImGui::GetCursorScreenPos();
-        const auto width = BeginRow(label);
-        bool changed = false;
-        float widest = 0.f;
-        for (int i = 0; i < count; i++) {
-            widest = std::max(widest, ImGui::CalcTextSize(names[i]).x);
-        }
-        if (count <= 3 && widest + 20.f < width / static_cast<float>(count)) {
-            const auto draw_list = ImGui::GetWindowDrawList();
-            const auto height = ImGui::GetFrameHeight();
-            const auto segment = width / static_cast<float>(count);
-            for (int i = 0; i < count; i++) {
-                const ImVec2 min{ControlX() + segment * static_cast<float>(i), start.y};
-                const ImVec2 max{min.x + segment, start.y + height};
-                ImGui::SetCursorScreenPos(min);
-                ImGui::PushID(i);
-                const bool pressed = ImGui::InvisibleButton("##segment", {segment, height});
-                const bool hovered = ImGui::IsItemHovered();
-                ImGui::PopID();
-                if (pressed && *value != i) {
-                    *value = i;
-                    changed = true;
-                }
-                const bool selected = *value == i;
-                const auto rounding = 4.f;
-                const auto corners = count == 1 ? ImDrawFlags_RoundCornersAll : i == 0 ? ImDrawFlags_RoundCornersLeft : i == count - 1 ? ImDrawFlags_RoundCornersRight : ImDrawFlags_RoundCornersNone;
-                draw_list->AddRectFilled(min, max, selected ? kGoldDim : (hovered ? IM_COL32(52, 45, 33, 255) : IM_COL32(26, 24, 21, 255)), rounding, corners);
-                draw_list->AddRect(min, max, selected ? kGold : kEdgeSoft, rounding, corners);
-                const auto size = ImGui::CalcTextSize(names[i]);
-                draw_list->AddText({min.x + (segment - size.x) / 2.f, min.y + (height - size.y) / 2.f}, selected ? IM_COL32(20, 16, 10, 255) : kCream, names[i]);
-            }
-            ImGui::SetCursorScreenPos({Card().inner_left, start.y + height});
-            ImGui::Dummy({1.f, ImGui::GetStyle().ItemSpacing.y - 2.f});
-        }
-        else {
-            ImGui::SetNextItemWidth(width);
-            if (ImGui::BeginCombo("##choice", names[std::clamp(*value, 0, count - 1)])) {
-                for (int i = 0; i < count; i++) {
-                    if (ImGui::Selectable(names[i], *value == i)) {
-                        *value = i;
-                        changed = true;
-                    }
-                }
-                ImGui::EndCombo();
-            }
-        }
+        ImGui::SetNextItemWidth(BeginRow(label));
+        const bool changed = ImGui::Combo("##choice", value, names, count);
         RowTooltip(help);
         ImGui::PopID();
         return changed;
@@ -436,7 +366,7 @@ namespace GwUi {
     inline void Note(const char* text)
     {
         ImGui::SetCursorScreenPos({Card().inner_left, ImGui::GetCursorScreenPos().y});
-        ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(213, 207, 191, 255));
         ImGui::PushTextWrapPos(Card().inner_right - ImGui::GetWindowPos().x + ImGui::GetScrollX());
         ImGui::TextUnformatted(text);
         ImGui::PopTextWrapPos();

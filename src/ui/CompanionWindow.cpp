@@ -32,10 +32,6 @@ namespace {
 
     CompanionWindow::Options settings;
     int selected_page = 0;
-    constexpr float SIDEBAR_WIDTH = 214.f;
-    constexpr float NAV_ITEM_HEIGHT = 30.f; // the list of pages grows with the features, so its rows are kept close
-    constexpr float NAV_TOP = 130.f;        // under the brand and the search box
-
     // ---- the search over every page's settings ----
     char search[64] = "";
     std::vector<GwUi::Setting> found; // every setting there is, noted when the words change
@@ -117,7 +113,7 @@ namespace {
     void DrawResults()
     {
         const auto matches = Matching();
-        GwUi::PageHeader(ICON_FA_SEARCH, "Search", matches.empty() ? "No setting matches. Try fewer or other words." : "Click a setting to go to it.");
+        ImGui::TextUnformatted(matches.empty() ? "No setting matches. Try fewer or other words." : "Click a setting to go to it.");
         const auto draw_list = ImGui::GetWindowDrawList();
         const auto line = ImGui::GetTextLineHeight();
         const GwUi::Setting* chosen = nullptr;
@@ -144,52 +140,43 @@ namespace {
         }
     }
 
-    void DrawBrand(ImDrawList* draw_list, const ImVec2& origin)
+    void DrawNavigation()
     {
-        const ImVec2 title_pos{origin.x + 22.f, origin.y + 20.f};
-        GwUi::Diamond(draw_list, {title_pos.x + 4.f, title_pos.y + 11.f}, 5.f, GwUi::kGold);
-        ImGui::PushFont(Fonts::Main(), Fonts::Px(Fonts::Size::header1));
-        draw_list->AddText({title_pos.x + 18.f, title_pos.y}, GwUi::kGold, "GW Companion");
-        const auto line = ImGui::GetTextLineHeight();
-        ImGui::PopFont();
-        draw_list->AddText({title_pos.x + 18.f, title_pos.y + line + 2.f}, GwUi::kMuted, "Extras for Guild Wars");
-        GwUi::Ornament(draw_list, {origin.x + 16.f, origin.y + 78.f}, SIDEBAR_WIDTH - 32.f);
-    }
-
-    void DrawNavigation(ImDrawList* draw_list, const ImVec2& origin)
-    {
-        auto& pages = Pages();
-        auto y = origin.y + NAV_TOP;
-        // closer together when the window is too short for them all
-        const auto step = std::min(NAV_ITEM_HEIGHT + 2.f, (ImGui::GetWindowSize().y - NAV_TOP - 8.f) / static_cast<float>(std::max<size_t>(1, pages.size())));
-        const auto height = step - 2.f;
-        for (int i = 0; i < static_cast<int>(pages.size()); i++) {
+        const auto& pages = Pages();
+        const auto draw = ImGui::GetWindowDrawList();
+        const float u = GwUi::Scale();
+        const float height = 28.f * u;
+        static int previous = -1;
+        for (int i = 0; i < static_cast<int>(pages.size()); ++i) {
             const auto& page = pages[static_cast<size_t>(i)];
-            const ImVec2 min{origin.x + 10.f, y};
-            const ImVec2 max{origin.x + SIDEBAR_WIDTH - 10.f, y + height};
-            ImGui::SetCursorScreenPos(min);
             ImGui::PushID(i);
-            if (ImGui::InvisibleButton("##nav", {max.x - min.x, height})) {
+            const auto at = ImGui::GetCursorScreenPos();
+            if (ImGui::InvisibleButton("##nav", {ImGui::GetContentRegionAvail().x, height})) {
                 selected_page = i;
-                search[0] = '\0';
+                search[0] = 0;
             }
             const bool hovered = ImGui::IsItemHovered();
-            ImGui::PopID();
-            const bool selected = selected_page == i;
-            if (selected) {
-                draw_list->AddRectFilledMultiColor(min, max, IM_COL32(88, 59, 40, 230), IM_COL32(58, 42, 33, 130), IM_COL32(38, 29, 24, 95), IM_COL32(63, 43, 32, 235));
-                draw_list->AddLine({min.x, max.y}, {max.x, max.y}, IM_COL32(159, 122, 87, 100));
+            const bool selected = selected_page == i && !search[0];
+            if (selected && previous != i) {
+                if (!ImGui::IsItemVisible()) {
+                    ImGui::SetScrollHereY();
+                }
+                previous = i;
             }
-            else if (hovered) {
-                draw_list->AddRectFilled(min, max, IM_COL32(255, 235, 190, 14));
+            if (selected || hovered) {
+                const auto end = ImGui::GetItemRectMax();
+                const auto ink = selected ? IM_COL32(147, 66, 39, 195) : IM_COL32(157, 105, 66, 105);
+                draw->AddRectFilledMultiColor(at, end, ink, 0, 0, ink);
             }
-            const auto text_height = ImGui::GetTextLineHeight();
-            const auto text_y = min.y + (height - text_height) / 2.f;
             if (page.icon) {
-                draw_list->AddText({min.x + 14.f, text_y}, selected ? GwUi::kGold : GwUi::kMuted, page.icon);
+                GwUi::ShadowText(draw, Fonts::Main(), 16.f * u, {at.x + 9.f * u, at.y + 6.f * u}, GwUi::kCream, page.icon);
             }
-            draw_list->AddText({min.x + 42.f, text_y}, selected ? GwUi::kCream : (hovered ? GwUi::kGold : GwUi::kMuted), page.name.c_str());
-            y += step;
+            GwUi::ShadowText(draw, Fonts::Quest(), 15.f * u, {at.x + 34.f * u, at.y + 6.f * u},
+                             selected || hovered ? IM_COL32_WHITE : IM_COL32(222, 216, 202, 255), page.name.c_str());
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+                GwTooltip::Tip("%s", page.subtitle.c_str());
+            }
+            ImGui::PopID();
         }
     }
 
@@ -456,8 +443,10 @@ void CompanionWindow::DrawWindow()
 
     const auto display = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowPos({display.x / 2.f, display.y / 2.f}, ImGuiCond_FirstUseEver, {0.5f, 0.5f});
-    ImGui::SetNextWindowSize({960.f, 720.f}, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints({780.f, 480.f}, {FLT_MAX, FLT_MAX});
+    const auto u = GwUi::Scale();
+    const float sidebar = 190.f * u;
+    ImGui::SetNextWindowSize({860.f * u, 730.f * u}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints({760.f * u, 450.f * u}, {FLT_MAX, FLT_MAX});
     GwUi::PushTheme();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
@@ -466,51 +455,64 @@ void CompanionWindow::DrawWindow()
     ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, 0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {7.f, 3.f});
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8.f, 3.f});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8.f, 2.f});
     ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(13, 12, 11, 250));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(22, 18, 16, 236));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(11, 10, 9, 75));
+    ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(15, 13, 11, 235));
+    ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(141, 130, 110, 155));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, IM_COL32(148, 135, 101, 225));
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(247, 244, 236, 255));
     const auto flags = WindowFlags(ImGuiWindowFlags_NoScrollWithMouse);
     if (ImGui::Begin(Name(), nullptr, flags)) {
         const auto draw_list = ImGui::GetWindowDrawList();
         const auto origin = ImGui::GetWindowPos();
         const auto size = ImGui::GetWindowSize();
 
-        const ImVec2 content_min{origin.x + SIDEBAR_WIDTH, origin.y};
-        const ImVec2 end{origin.x + size.x, origin.y + size.y};
-        if (const auto paint = Textures::FromAsset("gw2/panel.png"); paint && *paint) {
-            draw_list->AddImage(*paint, content_min, end, {0, 0}, {1, 1}, IM_COL32(208, 161, 127, 165));
+        const auto at = [&](float x, float y) { return ImVec2{origin.x + x * u, origin.y + y * u}; };
+        const float w = size.x / u;
+        const float h = size.y / u;
+        const auto end = at(w, h);
+        const auto paint = [&](const char* path, ImVec2 a, ImVec2 b, ImVec2 uv0 = {0, 0}, ImVec2 uv1 = {1, 1}) {
+            if (const auto art = Textures::FromAsset(path); art && *art) {
+                draw_list->AddImage(*art, a, b, uv0, uv1);
+                return true;
+            }
+            return false;
+        };
+        if (!paint("gw2/options/backdrop.png", at(0, 28), end)) {
+            draw_list->AddRectFilled(origin, end, IM_COL32(45, 33, 24, 230));
         }
-        draw_list->AddRectFilledMultiColor(content_min, end, IM_COL32(99, 60, 35, 75), IM_COL32(68, 56, 49, 39),
-                                          IM_COL32(17, 15, 14, 110), IM_COL32(39, 27, 21, 65));
-        draw_list->AddRectFilled(origin, {content_min.x, end.y}, IM_COL32(12, 11, 11, 247));
-        draw_list->AddLine({origin.x + SIDEBAR_WIDTH, origin.y + 10.f}, {origin.x + SIDEBAR_WIDTH, origin.y + size.y - 10.f}, GwUi::kEdgeSoft);
-        DrawBrand(draw_list, origin);
-        ImGui::SetCursorScreenPos({origin.x + 10.f, origin.y + 94.f});
-        ImGui::SetNextItemWidth(SIDEBAR_WIDTH - 20.f);
+        draw_list->AddRectFilled(at(0, 43), at(190, h), IM_COL32(6, 6, 7, 207));
+        draw_list->AddLine(at(190, 43), at(190, h), IM_COL32(200, 187, 157, 110));
+        paint("gw2/inventory/title_bar.png", origin, at(w, 46), {0, 0}, {886.f / 1024.f, 54.f / 64.f});
+        paint("gw2/inventory/title_end.png", at(w - 86, 0), at(w, 46), {13.f / 128.f, 2.f / 64.f}, {112.f / 128.f, 55.f / 64.f});
+        paint("gw2/companion.png", at(3, 0), at(55, 52));
+        GwUi::ShadowText(draw_list, Fonts::Quest(), 25.f * u, at(61, 9), IM_COL32(255, 232, 175, 255), "GW Companion");
+        ImGui::SetCursorScreenPos(at(w - 239, 11));
+        ImGui::SetNextItemWidth(187.f * u);
         const bool entered = ImGui::InputTextWithHint("##settings_search", ICON_FA_SEARCH "  Search settings", search, sizeof(search), ImGuiInputTextFlags_EnterReturnsTrue);
-        DrawNavigation(draw_list, origin);
-
-        // Drag handle across the top, and the close button
-        const auto content_x = origin.x + SIDEBAR_WIDTH;
-        ImGui::SetCursorScreenPos({origin.x, origin.y});
-        ImGui::InvisibleButton("##drag", {size.x - 44.f, 20.f});
+        ImGui::SetCursorScreenPos(at(0, 57));
+        if (ImGui::BeginChild("##categories", {sidebar, size.y - 65.f * u})) {
+            DrawNavigation();
+        }
+        ImGui::EndChild();
+        const auto& page = pages[static_cast<size_t>(selected_page)];
+        GwUi::ShadowText(draw_list, Fonts::Quest(), 15.f * u, at(265, 15), IM_COL32_WHITE, search[0] ? "Search" : page.name.c_str());
+        ImGui::SetCursorScreenPos(origin);
+        ImGui::InvisibleButton("##drag", {(w - 245.f) * u, 43.f * u});
         if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.f) && !lock_move) {
             ImGui::SetWindowPos({origin.x + ImGui::GetIO().MouseDelta.x, origin.y + ImGui::GetIO().MouseDelta.y});
         }
-        ImGui::SetCursorScreenPos({origin.x + size.x - 36.f, origin.y + 8.f});
-        if (ImGui::InvisibleButton("##close", {26.f, 26.f})) {
+        ImGui::SetCursorScreenPos(at(w - 38, 9));
+        if (ImGui::InvisibleButton("##close", {27.f * u, 27.f * u})) {
             settings.open = false;
         }
-        const bool close_hovered = ImGui::IsItemHovered();
-        const auto close_size = ImGui::CalcTextSize(ICON_FA_TIMES);
-        draw_list->AddText({origin.x + size.x - 36.f + (26.f - close_size.x) / 2.f, origin.y + 8.f + (26.f - close_size.y) / 2.f}, close_hovered ? GwUi::kGold : GwUi::kMuted, ICON_FA_TIMES);
-
-        // The page
-        const auto& page = pages[static_cast<size_t>(selected_page)];
-        ImGui::SetCursorScreenPos({content_x + 16.f, origin.y + 18.f});
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
-        // the page ends left of the close button, so that its scrollbar is not under it
-        if (ImGui::BeginChild("##page", {size.x - SIDEBAR_WIDTH - 16.f - 42.f, size.y - 18.f - 16.f}, ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
+        if (!paint(ImGui::IsItemHovered() ? "gw2/inventory/close_hover.png" : "gw2/inventory/close.png", at(w - 38, 9), at(w - 11, 36))) {
+            draw_list->AddText(at(w - 32, 14), GwUi::kCream, ICON_FA_TIMES);
+        }
+        ImGui::SetCursorScreenPos(at(207, 57));
+        ImGui::PushID(search[0] ? -1 : selected_page);
+        if (ImGui::BeginChild("##page", {(w - 224.f) * u, (h - 75.f) * u})) {
             if (search[0]) {
                 // Enter goes to the first of them
                 if (const auto matches = Matching(); entered && !matches.empty()) {
@@ -521,18 +523,16 @@ void CompanionWindow::DrawWindow()
                 }
             }
             else {
-                GwUi::PageHeader(page.icon, page.name.c_str(), page.subtitle.c_str());
                 page.draw();
             }
             ImGui::Dummy({1.f, 8.f});
         }
         ImGui::EndChild();
-        ImGui::PopStyleVar();
-
-        draw_list->AddRect(origin, end, GwUi::kEdge);
+        ImGui::PopID();
+        draw_list->AddRect(origin, end, IM_COL32(12, 9, 7, 185));
     }
     ImGui::End();
-    ImGui::PopStyleColor(2);
+    ImGui::PopStyleColor(6);
     ImGui::PopStyleVar(8);
     GwUi::PopTheme();
 }

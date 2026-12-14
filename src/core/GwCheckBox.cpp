@@ -32,13 +32,13 @@ float GwCheckBox::Width(const char* label)
     return (BOX + GAP) * k + Fonts::Quest()->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.f, label, ImGui::FindRenderedTextEnd(label)).x;
 }
 
-bool GwCheckBox::Draw(const char* label, bool* value, const ImU32 colour)
+bool GwCheckBox::Draw(const char* label, bool* value, const ImU32 colour, const float row_width)
 {
     const auto k = Unit();
     const auto start = ImGui::GetCursorScreenPos();
     const auto size = ImGui::GetFontSize();
-    const auto height = std::max(size, BOX * k) + 4.f;
-    const bool clicked = ImGui::InvisibleButton(label, {Width(label), height});
+    const auto height = size + (row_width > 0.f ? 1.f : 4.f);
+    const bool clicked = ImGui::InvisibleButton(label, {row_width > 0.f ? row_width : Width(label), height});
     if (clicked) {
         *value = !*value;
     }
