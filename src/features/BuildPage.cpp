@@ -59,7 +59,7 @@ namespace {
         return attribute < BuildRules::ATTRIBUTES ? names[attribute] : "";
     }
 
-    // ---- the art: Guild Wars 2's Build page's, and a banner and emblem for each attribute ----
+    // ---- the art: Guild Wars 2's Build page and the attribute banners ----
 
     IDirect3DTexture9* Art(const std::string& name)
     {
@@ -345,7 +345,7 @@ namespace {
     char build_query[64] = "";
     bool all_professions = false;
     bool newest_first = false;
-    enum class Filter { All, Attribute, Elite, Missing };
+    enum class Filter { All, Attribute, Elite, Missing, Ranks };
     Filter filter = Filter::All;
     uint32_t filter_attribute = 0;
     std::map<uint32_t, Build> first_seen; // each one's build as the page found it, for Revert
@@ -956,134 +956,104 @@ namespace {
         }
     }
 
-    constexpr float ATTRIBUTE_RIGHT = BODY_LEFT + 344.f;
+    // Vertical focal points in the 448 x 120 paintings, indexed by attribute.
+    constexpr float focus_y_by_attribute[] = {
+        82, 83, 39, 67, // Mesmer
+        69, 76, 60, 79, // Necromancer
+        66, 75, 78, 54, 78, // Elementalist
+        60, 77, 68, 64, // Monk
+        60, 61, 60, 57, 51, // Warrior
+        79, 79, 74, 60, // Ranger
+        60, 60, 60, // unused IDs 26-28
+        87, 36, 38, 58, // daggers, venom, shadow, communion
+        82, 36, 53, 65, // water, lightning, eye, urn
+        34, 42, 47, 39, // Paragon
+        94, 32, 84, 42, // Dervish
+    };
+    static_assert(std::size(focus_y_by_attribute) == BuildRules::ATTRIBUTES);
 
-    // Focal points in the 448 x 120 paintings. Keep the subject in view on shorter rows.
-    ImVec2 AttributeFocus(const uint32_t id)
-    {
-        static constexpr ImVec2 focus[] = {
-            {76, 82}, {65, 83}, {102, 39}, {87, 67}, // Mesmer
-            {79, 69}, {82, 76}, {81, 60}, {86, 79}, // Necromancer
-            {75, 66}, {66, 75}, {77, 78}, {64, 54}, {57, 78}, // Elementalist
-            {75, 60}, {80, 77}, {85, 68}, {75, 64}, // Monk
-            {72, 60}, {82, 61}, {73, 60}, {73, 57}, {79, 51}, // Warrior
-            {75, 79}, {84, 79}, {77, 74}, {74, 60}, // Ranger
-            {}, {}, {}, // unused IDs 26-28
-            {109, 87}, {115, 36}, {65, 38}, {111, 58}, // daggers, venom, shadow, communion
-            {119, 82}, {98, 36}, {110, 53}, {79, 65}, // water, lightning, eye, urn
-            {94, 34}, {72, 42}, {87, 47}, {102, 39}, // Paragon
-            {89, 94}, {109, 32}, {119, 84}, {104, 42}, // Dervish
-        };
-        static_assert(std::size(focus) == BuildRules::ATTRIBUTES);
-        return id < std::size(focus) ? focus[id] : ImVec2{75, 60};
-    }
+    // Retain the ordering used for a click until the pointer leaves the rank controls.
+    struct RankEdit {
+        decltype(Build::ranks) ranks;
+        ImVec2 min, max;
+    };
+    std::optional<RankEdit> rank_edit;
 
-    // Only draw the bevel. The painting continues uninterrupted through the hexagon.
-    void AttributeGlass(const Place& place, const float x, const float y, const float radius, const bool selected)
+    void DrawAttribute(const Page& page, const Place& place, const uint32_t id, const float X, const float y, const float END, const float tall, const bool trainable)
     {
-        const float w = radius * 0.866f;
-        const float h = radius * 0.5f;
-        const ImVec2 edge[] = {place.At(x, y - radius), place.At(x + w, y - h), place.At(x + w, y + h),
-                               place.At(x, y + radius), place.At(x - w, y + h), place.At(x - w, y - h)};
-        auto* draw = place.draw_list;
-        draw->AddPolyline(edge, 6, IM_COL32(0, 0, 0, 135), ImDrawFlags_Closed, 3.f * place.k);
-        draw->AddConvexPolyFilled(edge, 6, IM_COL32(255, 246, 212, selected ? 28 : 10));
-        draw->AddPolyline(edge, 6, selected ? GOLD : IM_COL32(255, 247, 214, 154), ImDrawFlags_Closed, 1.15f * place.k);
-        draw->AddLine(edge[5], edge[0], IM_COL32(255, 252, 237, 210), 1.6f * place.k);
-        draw->AddLine(edge[0], edge[1], IM_COL32(255, 252, 237, 184), 1.6f * place.k);
-    }
-
-    // Each attribute as a specialization's lane: its painting, emblem and name, a rank of twelve marks, and - / +
-    void DrawAttributes(Page& page)
-    {
-        const auto& place = page.place;
+        Banner(place, id, X, y, END, y + tall, END - 386.f, 255, focus_y_by_attribute[id] / 120.f);
+        if (!trainable) {
+            // Secondary professions can supply skills from their primary attribute, but cannot buy ranks in it.
+            Write(place, END - 268.f, y + tall / 2.f - 10.f, 18.f, WHITE, AttributeName(id));
+            return;
+        }
         const auto& build = page.reading.build;
-        Plate(place, BODY_LEFT, 281.f, ATTRIBUTE_RIGHT, 748.f);
-        Write(place, BODY_LEFT + 10.f, 287.f, 16.f, WHITE, "Attributes");
-        const auto unused = std::format("{} unused", std::max(0, page.reading.budget - BuildRules::Spent(build)));
-        Write(place, ATTRIBUTE_RIGHT - 10.f - WidthOf(place, 13.f, unused), 290.f, 13.f, MUTED, unused);
-
-        const auto list = BuildRules::Trainable(build.primary, build.secondary);
-        if (filter == Filter::Attribute && std::ranges::find(list, filter_attribute) == list.end()) {
-            filter = Filter::All;
+        const auto rank = build.ranks[id];
+        const auto level = std::max(rank, page.reading.levels[id]);
+        ImGui::PushID(static_cast<int>(id));
+        if (Hit(place, "##about", X, y, END - 80.f, y + tall)) {
+            filter = filter == Filter::Attribute && filter_attribute == id ? Filter::All : Filter::Attribute;
+            filter_attribute = id;
         }
-        const float step = std::min(94.f, 436.f / static_cast<float>(std::max<size_t>(1, list.size())));
-        const float tall = step - 3.f;
-        float y = 310.f;
-        constexpr float X = BODY_LEFT + 3.f;
-        constexpr float END = ATTRIBUTE_RIGHT - 3.f;
-        for (const auto id : list) {
-            const auto rank = build.ranks[id];
-            const auto level = std::max(rank, page.reading.levels[id]);
-            ImGui::PushID(static_cast<int>(id));
-            if (Hit(place, "##about", X, y, END - 80.f, y + tall)) {
-                filter = filter == Filter::Attribute && filter_attribute == id ? Filter::All : Filter::Attribute;
-                filter_attribute = id;
-            }
-            const bool hovered = ImGui::IsItemHovered() && !ImGui::IsMouseDragging(ImGuiMouseButton_Left);
-            const bool selected = filter == Filter::Attribute && filter_attribute == id;
-            const auto focus = AttributeFocus(id);
-            Banner(place, id, X, y, END, y + tall, X + 83.f, rank || selected || hovered ? 255 : 170, focus.y / 120.f);
-            Rim(place, X, y, END, y + tall, selected ? GOLD : hovered ? CREAM : IM_COL32(0, 0, 0, 220), selected ? 2.f : 1.f);
-            const float middle = y + tall / 2.f;
-            AttributeGlass(place, X + focus.x * (END - X) / 448.f, middle, tall * 0.405f, selected);
-            Write(place, X + 126.f, middle - 18.f, 15.f, WHITE, AttributeName(id));
-            for (int mark = 0; mark < BuildRules::HIGHEST; mark++) {
-                const float mx = X + 131.f + 10.f * static_cast<float>(mark);
-                const float my = middle + 9.f;
-                place.draw_list->AddQuadFilled(place.At(mx, my - 5.f), place.At(mx + 3.6f, my), place.At(mx, my + 5.f), place.At(mx - 3.6f, my), mark < rank ? IM_COL32(232, 240, 196, 255) : IM_COL32(0, 0, 0, 190));
-            }
-            if (hovered) {
-                DescribeAttribute(id, rank, level);
-            }
-            auto lowered = build;
-            auto raised = build;
-            const bool can_lower = page.editable && BuildRules::Lower(lowered, id);
-            const bool can_raise = page.editable && BuildRules::Raise(raised, id, page.reading.budget);
-            if (Button(place, "##less", END - 75.f, middle - 11.f, 20.f, 22.f, "-", false, can_lower)) {
-                Apply(page.agent, lowered);
-            }
-            // the rank it works at, green where runes and the like add to what was bought
-            const auto figure = std::to_string(level);
-            Write(place, END - 39.f - WidthOf(place, 17.f, figure) / 2.f, middle - 10.f, 17.f, level > rank ? GREEN : WHITE, figure);
-            if (Button(place, "##more", END - 23.f, middle - 11.f, 20.f, 22.f, "+", false, can_raise)) {
-                Apply(page.agent, raised);
-            }
-            ImGui::PopID();
-            y += step;
+        const bool hovered = ImGui::IsItemHovered() && !ImGui::IsMouseDragging(ImGuiMouseButton_Left);
+        const bool selected = filter == Filter::Attribute && filter_attribute == id;
+        Rim(place, X, y, END, y + tall, selected ? GOLD : hovered ? CREAM : IM_COL32(0, 0, 0, 220));
+        const float middle = y + tall / 2.f;
+        Write(place, END - 268.f, middle - 20.f, 18.f, WHITE, AttributeName(id));
+        for (int mark = 0; mark < BuildRules::HIGHEST; mark++) {
+            const float mx = END - 263.f + 13.f * static_cast<float>(mark);
+            const float my = middle + 11.f;
+            place.draw_list->AddQuadFilled(place.At(mx, my - 5.f), place.At(mx + 3.6f, my), place.At(mx, my + 5.f), place.At(mx - 3.6f, my), mark < rank ? IM_COL32(232, 240, 196, 255) : IM_COL32(0, 0, 0, 190));
         }
+        if (hovered) {
+            DescribeAttribute(id, rank, level);
+        }
+        auto lowered = build;
+        auto raised = build;
+        const bool can_lower = page.editable && BuildRules::Lower(lowered, id);
+        const bool can_raise = page.editable && BuildRules::Raise(raised, id, page.reading.budget);
+        const bool less = Button(place, "##less", END - 75.f, middle - 11.f, 20.f, 22.f, "-", false, can_lower);
+        // the rank it works at, green where runes and the like add to what was bought
+        const auto figure = std::to_string(level);
+        Write(place, END - 39.f - WidthOf(place, 17.f, figure) / 2.f, middle - 10.f, 17.f, level > rank ? GREEN : WHITE, figure);
+        const bool more = Button(place, "##more", END - 23.f, middle - 11.f, 20.f, 22.f, "+", false, can_raise);
+        if (less || more) {
+            if (!rank_edit) {
+                rank_edit = RankEdit{build.ranks, place.At(END - 80.f, middle - 14.f), place.At(END, middle + 14.f)};
+            }
+            Apply(page.agent, less ? lowered : raised);
+        }
+        ImGui::PopID();
     }
-
-    constexpr float LIBRARY_LEFT = ATTRIBUTE_RIGHT + 5.f;
 
     void DrawLibrary(Page& page)
     {
         const auto& place = page.place;
         const auto& build = page.reading.build;
-        Plate(place, LIBRARY_LEFT, 281.f, BODY_RIGHT, 748.f);
-        TextBox(place, "##skill_search", "Search skills: name, interrupt, elite...", skill_query, sizeof(skill_query), LIBRARY_LEFT + 7.f, 287.f, BODY_RIGHT - LIBRARY_LEFT - 14.f);
-
-        float x = LIBRARY_LEFT + 7.f;
-        float y = 316.f;
-        const auto chip = [&](const char* id, const std::string& label, const bool lit) {
-            const float width = WidthOf(place, 14.f, label) + 14.f;
-            if (x + width > BODY_RIGHT - 6.f) {
-                x = LIBRARY_LEFT + 7.f;
-                y += 27.f;
-            }
-            const bool clicked = Button(place, id, x, y, width, 24.f, label, lit);
-            x += width + 3.f;
-            return clicked;
-        };
-        if (chip("##all", "All", filter == Filter::All)) {
+        Plate(place, BODY_LEFT, 281.f, BODY_RIGHT, 748.f);
+        const auto trainable = BuildRules::Trainable(build.primary, build.secondary);
+        if (filter == Filter::Attribute && std::ranges::find(trainable, filter_attribute) == trainable.end()) {
             filter = Filter::All;
         }
-        if (chip("##elite", "Elite", filter == Filter::Elite)) {
-            filter = Filter::Elite;
+        TextBox(place, "##skill_search", "Search skills: name, interrupt, elite...", skill_query, sizeof(skill_query), BODY_LEFT + 6.f, 287.f, 250.f);
+        if (ImGui::IsItemEdited() && filter == Filter::Ranks) {
+            filter = Filter::All;
         }
-        if (chip("##missing", "Missing", filter == Filter::Missing)) {
-            filter = Filter::Missing;
-        }
+        float x = BODY_LEFT + 262.f;
+        const auto chip = [&](const char* label, const Filter mode) {
+            const float width = WidthOf(place, 14.f, label) + 16.f;
+            if (Button(place, label, x, 287.f, width, 24.f, label, filter == mode)) {
+                filter = mode;
+            }
+            x += width + 4.f;
+        };
+        chip("All", Filter::All);
+        chip("Elite", Filter::Elite);
+        chip("Missing", Filter::Missing);
+        chip("Ranks only", Filter::Ranks);
+        const auto unused = std::format("{} unused points", std::max(0, page.reading.budget - BuildRules::Spent(build)));
+        Write(place, BODY_RIGHT - 10.f - WidthOf(place, 14.f, unused), 292.f, 14.f, CREAM, unused);
+        const bool ranks_only = filter == Filter::Ranks;
 
         // the groups: each attribute of the two professions, what of theirs has none, and what belongs to no profession
         struct Group {
@@ -1107,6 +1077,9 @@ namespace {
         const auto query = ItemSearch::Parse(skill_query);
         const bool missing = filter == Filter::Missing;
         for (const auto& skill : Catalogue()) {
+            if (ranks_only) {
+                break;
+            }
             if (skill.profession && skill.profession != build.primary && skill.profession != build.secondary) {
                 continue;
             }
@@ -1127,20 +1100,30 @@ namespace {
         constexpr float BOTTOM = 745.f;
         constexpr float CELL = 43.f;
         constexpr float STRIDE = 48.f;
-        const float left = LIBRARY_LEFT + 4.f;
+        const float left = BODY_LEFT + 4.f;
         const float right = BODY_RIGHT - 3.f;
         const int across = static_cast<int>((right - left - 16.f) / STRIDE);
-        const float top = y + 30.f;
+        constexpr float top = 316.f;
         const auto from = place.At(left, top);
         const auto to = place.At(right, BOTTOM);
         ImGui::SetCursorScreenPos(from);
         if (ImGui::BeginChild("##library", {to.x - from.x, to.y - from.y}, ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground)) {
             // another look or another search starts at the top
             static std::string last;
-            if (const auto now = std::format("{} {} {} {}", page.agent, static_cast<int>(filter), filter_attribute, skill_query); now != last) {
+            if (const auto now = std::format("{} {} {} {} {} {}", page.agent, build.primary, build.secondary, static_cast<int>(filter), filter_attribute, skill_query); now != last) {
                 last = now;
+                rank_edit.reset();
                 ImGui::SetScrollY(0.f);
             }
+            if (rank_edit && (!ImGui::IsMouseHoveringRect(rank_edit->min, rank_edit->max) || ImGui::GetIO().MouseWheel != 0.f)) {
+                rank_edit.reset();
+            }
+            const auto& ranks = rank_edit ? rank_edit->ranks : build.ranks;
+            // Rank costs increase monotonically. Equal allocations retain profession order.
+            const auto allocation = [&ranks](const Group& group) -> int {
+                return group.attribute < ranks.size() ? ranks[group.attribute] : -1;
+            };
+            std::ranges::stable_sort(groups, std::greater{}, allocation);
             const auto start = ImGui::GetCursorScreenPos();
             auto inner = place;
             inner.draw_list = ImGui::GetWindowDrawList();
@@ -1148,23 +1131,26 @@ namespace {
             const float view_top = from.y - 60.f * place.k;
             const float view_bottom = to.y + 60.f * place.k;
             float row = top;
-            size_t total = 0;
             for (const auto& group : groups) {
-                if (group.skills.empty()) {
+                const bool can_train = std::ranges::find(trainable, group.attribute) != trainable.end();
+                // A character can spend points even before learning a skill from this line.
+                if (group.skills.empty() && !(can_train && (ranks_only || (filter == Filter::All && query.empty())))) {
                     continue;
                 }
                 const float head = right - 12.f;
                 if (group.attribute < BuildRules::ATTRIBUTES) {
-                    Banner(inner, group.attribute, left + 2.f, row, head, row + 30.f, left + 60.f);
+                    const float height = ranks_only ? 42.f : 104.f;
+                    DrawAttribute(page, inner, group.attribute, left + 2.f, row, head, height, can_train);
+                    row += height + 5.f;
                 }
                 else {
                     Fill(inner, left + 2.f, row, head, row + 30.f, IM_COL32(44, 40, 34, 235));
+                    Write(inner, left + 12.f, row + 7.f, 15.f, WHITE, group.title);
+                    row += 34.f;
                 }
-                Rim(inner, left + 2.f, row, head, row + 30.f, IM_COL32(0, 0, 0, 220));
-                Write(inner, left + 12.f, row + 7.f, 15.f, WHITE, group.title);
-                const auto count = std::to_string(group.skills.size());
-                Write(inner, head - 8.f - WidthOf(inner, 13.f, count), row + 8.f, 13.f, CREAM, count);
-                row += 34.f;
+                if (group.skills.empty()) {
+                    continue;
+                }
                 for (size_t i = 0; i < group.skills.size(); i++) {
                     const auto& skill = *group.skills[i];
                     const float sx = left + 4.f + STRIDE * static_cast<float>(static_cast<int>(i) % across);
@@ -1212,9 +1198,8 @@ namespace {
                     }
                 }
                 row += STRIDE * static_cast<float>((static_cast<int>(group.skills.size()) + across - 1) / across) + 6.f;
-                total += group.skills.size();
             }
-            if (!total) {
+            if (row == top) {
                 Write(inner, left + 6.f, row + 8.f, 14.f, MUTED, missing ? "Nothing is missing here." : "No skill matches.");
             }
             ImGui::SetCursorScreenPos(start);
@@ -1363,7 +1348,6 @@ void BuildPage::DrawContent(const HeroFrame::Place& place, const uint32_t agent_
             }
             DrawHead(page, list);
             DrawBar(page);
-            DrawAttributes(page);
             DrawLibrary(page);
             DrawLacking(page);
             const auto& at = page.place;
