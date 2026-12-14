@@ -118,8 +118,8 @@ is not endorsed by ArenaNet, and you are responsible for following the game's ru
 - Skills, items, things lying on the ground and map icons get tooltips in the Guild Wars 2 style, which fade in above
   the cursor.
 - Item tooltips name the rarity and show runes, insignias and weapon upgrades the way Guild Wars 2 shows runes and
-  sigils, empty places included. They also list salvage materials, trader prices for runes, insignias, dyes and
-  materials, and which quest a quest item belongs to.
+  sigils, empty places included. They also say how many you have in the vault, list salvage materials and which quest a
+  quest item belongs to, and can show what traders pay for runes, insignias, dyes and materials.
 
 Everything is set up from the GW Companion window, which opens from its floating button.
 
@@ -127,8 +127,8 @@ Everything is set up from the GW Companion window, which opens from its floating
 
 Apart from the game's own connection, GW Companion makes three requests of its own. The first two can be switched off.
 
-- **Trader prices:** the public price list is fetched from `kamadan.gwtoolbox.com`, for item tooltips and for the loot
-  beams' price threshold (switch both off to stop it). Nothing about you or your game is sent.
+- **Trader prices:** the public price list is fetched from `kamadan.gwtoolbox.com`, for the loot beams' price
+  threshold and for trader prices in item tooltips, which are off unless you turn them on (switch both off to stop it). Nothing about you or your game is sent.
 - **Hall of Monuments:** your points are asked of `hom.guildwars2.com`, which sends your character's name.
 - **Updates:** the launcher asks `github.com` whether there is a newer release, and downloads it only when you press
   **Update**. Nothing about you is sent.
