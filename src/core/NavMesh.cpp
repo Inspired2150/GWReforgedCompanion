@@ -179,6 +179,27 @@ namespace {
         }
     }
 
+    // Score a passage where the shortest two legs from entry to goal would cross it.
+    // Charging for a trip to each midpoint makes wide, staggered rooms look like detours.
+    Point Crossing(const Link& link, const Point entry, const Point goal)
+    {
+        const auto a = link.left;
+        const auto b = link.right;
+        const float dx = b.x - a.x, dy = b.y - a.y;
+        const float length_squared = dx * dx + dy * dy;
+        if (length_squared == 0.f) {
+            return a;
+        }
+        // Absolute distances also cover a goal on the entry side: reflect it across
+        // the edge before intersecting. The common edge length cancels in the ratio.
+        const float from_edge = std::abs(Turn(a, b, entry));
+        const float to_edge = std::abs(Turn(a, b, goal));
+        const float sum = from_edge + to_edge;
+        const auto point = sum > 0.f ? Between(entry, goal, from_edge / sum) : entry;
+        const float along = ((point.x - a.x) * dx + (point.y - a.y) * dy) / length_squared;
+        return Between(a, b, std::clamp(along, 0.f, 1.f));
+    }
+
     bool Search(const Mesh& mesh, const int start, const Point from, const int target, const Point to, const std::vector<uint8_t>& closed, std::vector<std::pair<Point, Point>>& edges, std::vector<int>& went)
     {
         const auto count = mesh.trapezoids.size();
@@ -208,14 +229,14 @@ namespace {
                 if (done[next] || (mesh.trapezoids[next].plane != mesh.trapezoids[at].plane && plane < closed.size() && closed[plane])) {
                     continue;
                 }
-                const auto middle = Between(link.left, link.right, 0.5f);
-                const auto so_far = cost[at] + Distance(entry[at], middle);
+                const auto crossing = Crossing(link, entry[at], to);
+                const auto so_far = cost[at] + Distance(entry[at], crossing);
                 if (so_far < cost[next]) {
                     cost[next] = so_far;
                     parent[next] = at;
                     through[next] = &link;
-                    entry[next] = middle;
-                    open.push({so_far + Distance(middle, to), next});
+                    entry[next] = crossing;
+                    open.push({so_far + Distance(crossing, to), next});
                 }
             }
         }
