@@ -2,6 +2,7 @@
 
 #include "core/Feature.h"
 #include "features/BuildPage.h"
+#include "features/CombatText.h"
 #include "features/QuestPage.h"
 #include "features/TrainingPage.h"
 #include "features/ItemExport.h"
@@ -36,6 +37,7 @@ namespace {
             Features::Add(&FogOfWar::Instance());
             Features::Add(&Navigation::Instance());
             Features::Add(&NavigationTrail::Instance());
+            Features::Add(&CombatText::Instance());
             Features::Add(&WorldCompletion::Instance());
             Features::Add(&LootBeams::Instance());
             Features::Add(&MissionMap::Instance()); // covers the trail on the ground, but not the bars below
