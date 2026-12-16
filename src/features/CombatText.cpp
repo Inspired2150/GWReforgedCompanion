@@ -28,13 +28,15 @@ namespace {
         ImVec2 impact;
         bool critical;
         bool block;
+        uint32_t target;
+        bool awaiting_number = false;
 
         bool Stationary() const { return self || amount > 0; }
         float Lifetime() const { return options.lifetime * 1000.f; }
         float Offset() const { return (self ? (amount > 0 ? 34.f : 6.f) : -12.f) + row * 26.f; }
     };
 
-    GW::HookEntry entry, before_hit, after_hit, attack_entry;
+    GW::HookEntry entry, modifier_entry, attack_entry;
     // The overhead message names the defender. Track our attack targets separately
     // because a pet may be fighting a different enemy, or an arrow may still be in flight.
     std::map<uint32_t, ULONGLONG> attack_targets;
@@ -84,19 +86,8 @@ namespace {
                !_wcsicmp(text.c_str(), L"blocked") || !_wcsicmp(text.c_str(), L"blocked!");
     }
     using Modifier = GW::Packet::StoC::GenericModifier;
-    // The health number itself has no crit flag. Only match the number emitted while
-    // processing this very hit, so concurrent attacks on the same target stay distinct.
-    thread_local uint32_t critical_target = 0;
-
-    void BeforeHit(GW::HookStatus*, const Modifier* hit)
-    {
-        critical_target = hit->type == GW::Packet::StoC::GenericValueID::critical && hit->value < 0.f ? hit->target_id : 0;
-    }
-
-    void AfterHit(GW::HookStatus*, const Modifier*)
-    {
-        critical_target = 0;
-    }
+    constexpr ULONGLONG match_ms = 120;
+    std::atomic_uint player_crits{}, pet_crits{};
     std::mutex mutex;
     std::vector<Number> numbers;
     // The game thread can check that a replacement is drawable before suppressing the original.
@@ -114,6 +105,76 @@ namespace {
         // The character can be behind the camera when zoomed into first person.
         at = {view.display.x * .5f, view.display.y * .53f};
         return true;
+    }
+
+    void AddNumber(Number number, ImVec2 at)
+    {
+        number.impact = at;
+        const float spacing = last_view.display.y / 1080.f * options.size;
+        constexpr float rows[] = {0, 1, -1, 2, -2, 3, -3};
+        for (const float row : rows) {
+            number.row = number.self ? row : -row;
+            const bool busy = std::ranges::any_of(numbers, [&](const Number& other) {
+                if (static_cast<float>(number.start - other.start) > other.Lifetime() * .85f) {
+                    return false;
+                }
+                ImVec2 pos = other.impact;
+                const bool shield = number.block || other.block;
+                return (other.Stationary() || Anchor(last_view, other, pos)) && std::abs(pos.x - at.x) < (shield ? 85.f : 54.f) * spacing &&
+                       std::abs(pos.y - at.y + (other.Offset() - number.Offset()) * spacing) < (shield ? 34.f : 24.f) * spacing;
+            });
+            if (!busy) {
+                break;
+            }
+        }
+        numbers.push_back(number);
+    }
+
+    // A type 17 hit is authoritative even when the game omits the pet's floater.
+    // Keep the original damage number whenever it arrives, in either event order.
+    void OnModifier(GW::HookStatus*, const Modifier* hit)
+    {
+        if (hit->type != GW::Packet::StoC::GenericValueID::critical || !(hit->value < 0.f)) {
+            return;
+        }
+        const auto self = GW::Agents::GetControlledCharacterId();
+        if (!self || !hit->cause_id || hit->target_id == self) {
+            return;
+        }
+        const bool from_pet = hit->cause_id != self;
+        if (from_pet) {
+            const auto pet = GW::PartyMgr::GetPetInfo(self);
+            if (!pet || hit->cause_id != pet->agent_id) {
+                return;
+            }
+        }
+        const auto count = ++(from_pet ? pet_crits : player_crits);
+        const auto agent = GW::Agents::GetAgentByID(hit->target_id);
+        const auto target = agent ? agent->GetAsAgentLiving() : nullptr;
+        if (count <= 10) {
+            Log::Log("Combat text: %s crit #%u target %u fraction %.5f max hp %u", from_pet ? "pet" : "player", count,
+                     hit->target_id, hit->value, target ? target->max_hp : 0u);
+        }
+        if (!options.critical || !options.outgoing || !target || GW::UI::GetIsWorldMapShowing()) {
+            return;
+        }
+        const auto hp = target->max_hp;
+        const int amount = hp > 1 && hp < 100000 && hit->value >= -100.f ? static_cast<int>(std::lround(hit->value * static_cast<float>(hp))) : 0;
+        std::scoped_lock lock(mutex);
+        const auto now = GetTickCount64();
+        for (auto& number : numbers | std::views::reverse) {
+            if (number.target == hit->target_id && !number.critical && number.amount < 0 && now - number.start <= match_ms &&
+                (number.amount == amount || (!amount && now == number.start))) {
+                number.critical = true;
+                return;
+            }
+        }
+        const float height = target->height1 > 10.f && target->height1 < 500.f ? target->height1 : 100.f;
+        Number crit{amount, false, target->x, target->y, target->z - height, now, 0.f, {}, true, false, hit->target_id, true};
+        ImVec2 at;
+        if (last_view.ok && now - last_frame <= 250 && numbers.size() < 96 && Anchor(last_view, crit, at)) {
+            AddNumber(crit, at);
+        }
     }
 
     void OnNumber(GW::HookStatus* status, GW::UI::UIMessage message, void* data, void*)
@@ -147,32 +208,23 @@ namespace {
         const float height = agent->height1 > 10.f && agent->height1 < 500.f ? agent->height1 : 100.f;
         std::scoped_lock lock(mutex);
         const auto now = GetTickCount64();
-        const bool crit = !block && !self && packet.amount < 0 && packet.agent_id == critical_target && options.critical;
-        Number number{block ? 0 : packet.amount, self, agent->x, agent->y, agent->z - (self ? 0.f : height), now, 0.f, {}, crit, block};
+        Number number{block ? 0 : packet.amount, self, agent->x, agent->y, agent->z - (self ? 0.f : height), now, 0.f, {}, false, block, packet.agent_id};
         ImVec2 at;
         if (!last_view.ok || now - last_frame > 250 || !Anchor(last_view, number, at) || numbers.size() >= 96) {
             return;
         }
-        number.impact = at;
-        // Keep a burst in a compact stack by the recipient, centred on the first hit.
-        const float spacing = last_view.display.y / 1080.f * options.size;
-        constexpr float rows[] = {0, 1, -1, 2, -2, 3, -3};
-        for (const float row : rows) {
-            number.row = self ? row : -row;
-            const bool busy = std::ranges::any_of(numbers, [&](const Number& other) {
-                if (static_cast<float>(now - other.start) > other.Lifetime() * .85f) {
-                    return false;
+        if (number.amount < 0 && !self) {
+            for (auto& crit : numbers) {
+                if (crit.awaiting_number && crit.target == packet.agent_id && now - crit.start <= match_ms &&
+                    (crit.amount == number.amount || !crit.amount)) {
+                    crit.amount = number.amount;
+                    crit.awaiting_number = false;
+                    status->blocked = true;
+                    return;
                 }
-                ImVec2 pos = other.impact;
-                const bool shield = block || other.block;
-                return (other.Stationary() || Anchor(last_view, other, pos)) && std::abs(pos.x - at.x) < (shield ? 85.f : 54.f) * spacing &&
-                       std::abs(pos.y - at.y + (other.Offset() - number.Offset()) * spacing) < (shield ? 34.f : 24.f) * spacing;
-            });
-            if (!busy) {
-                break;
             }
         }
-        numbers.push_back(number);
+        AddNumber(number, at);
         status->blocked = true;
     }
 
@@ -251,7 +303,7 @@ namespace {
             DrawBlock(list, at, scale * (1.f + .09f * pulse * pulse), alpha);
             return;
         }
-        const auto text = std::to_string(amount);
+        const auto text = number.critical && !amount ? std::string("Crit!") : std::to_string(amount);
         const int flash = static_cast<int>(54.f * pulse);
         const auto ink = heal ? IM_COL32(58 + flash, 222, 44 + flash, alpha)
                          : hurt ? IM_COL32(242, 22 + flash, 14 + flash, alpha) : IM_COL32(255, 255, 251, alpha);
@@ -276,6 +328,7 @@ namespace {
         Toggle("Incoming", &options.incoming, "Damage and healing flash near your feet.");
         Toggle("Healing", &options.healing, "Use green numbers for healing in the enabled directions.");
         Toggle("Critical hits", &options.critical, "Show a red burst behind outgoing critical hits.");
+        Note(std::format("Critical hits since load   You {}   Pet {}", player_crits.load(), pet_crits.load()).c_str());
         SliderFloat("Size", &options.size, .65f, 1.8f, "%.2f");
         SliderFloat("Time on screen", &options.lifetime, .25f, 2.5f, "%.2f s");
         Note("Switch a category off to use the game's own numbers. Misses, energy and experience keep their original display.");
@@ -294,8 +347,7 @@ namespace {
 void CombatText::Init()
 {
     Settings::Register(Name(), &options);
-    GW::StoC::RegisterPacketCallback<Modifier>(&before_hit, BeforeHit, -0x8000);
-    GW::StoC::RegisterPacketCallback<Modifier>(&after_hit, AfterHit, 0x8000);
+    GW::StoC::RegisterPacketCallback<Modifier>(&modifier_entry, OnModifier, -0x8000);
     GW::StoC::RegisterPacketCallback<GW::Packet::StoC::GenericValueTarget>(&attack_entry, OnAttack, -0x8000);
     CompanionWindow::RegisterPage(Name(), Icon(), "Incoming and outgoing damage and healing", DrawPage, 13.5f);
     using Message = GW::UI::UIMessage;
@@ -329,8 +381,12 @@ void CombatText::Draw(IDirect3DDevice9*)
     }
     for (const auto& number : active) {
         ImVec2 at = number.impact;
+        const auto age = now - number.start;
+        if (number.awaiting_number && age < match_ms) {
+            continue;
+        }
         if (number.Stationary() || Anchor(view, number, at)) {
-            Paint(ImGui::GetBackgroundDrawList(), number, at, static_cast<float>(now - number.start) / number.Lifetime(), view.display.y / 1080.f * options.size);
+            Paint(ImGui::GetBackgroundDrawList(), number, at, static_cast<float>(age) / number.Lifetime(), view.display.y / 1080.f * options.size);
         }
     }
 }
@@ -338,8 +394,7 @@ void CombatText::Draw(IDirect3DDevice9*)
 void CombatText::Shutdown()
 {
     GW::UI::RemoveUIMessageCallback(&entry);
-    GW::StoC::RemoveCallbacks(&before_hit);
-    GW::StoC::RemoveCallbacks(&after_hit);
+    GW::StoC::RemoveCallbacks(&modifier_entry);
     GW::StoC::RemoveCallbacks(&attack_entry);
     attack_targets.clear();
     combat_words.clear();
