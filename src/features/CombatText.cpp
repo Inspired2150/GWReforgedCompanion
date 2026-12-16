@@ -21,12 +21,13 @@ namespace {
         bool self;
         float x, y, z;
         ULONGLONG start;
-        float lane;
+        float row;
         ImVec2 impact;
         bool critical;
 
         bool Stationary() const { return self || amount > 0; }
-        float Lifetime() const { return options.lifetime * (Stationary() ? 600.f : 1000.f); }
+        float Lifetime() const { return options.lifetime * 1000.f; }
+        float Offset() const { return (self ? (amount > 0 ? 34.f : 6.f) : -12.f) + row * 26.f; }
     };
 
     GW::HookEntry entry, before_hit, after_hit;
@@ -90,26 +91,25 @@ namespace {
         const float height = agent->height1 > 10.f && agent->height1 < 500.f ? agent->height1 : 100.f;
         std::scoped_lock lock(mutex);
         const auto now = GetTickCount64();
-        const bool crit = packet.amount < 0 && packet.agent_id == critical_target && options.critical;
-        Number number{packet.amount, self, agent->x, agent->y, agent->z - height * (self ? .65f : 1.f), now, 0.f, {}, crit};
+        const bool crit = !self && packet.amount < 0 && packet.agent_id == critical_target && options.critical;
+        Number number{packet.amount, self, agent->x, agent->y, agent->z - (self ? 0.f : height), now, 0.f, {}, crit};
         ImVec2 at;
         if (!last_view.ok || now - last_frame > 250 || !Anchor(last_view, number, at) || numbers.size() >= 96) {
             return;
         }
         number.impact = at;
-        // Spread bursts across the impact point, including hits on tightly packed foes.
+        // Keep a burst in a compact stack by the recipient, centred on the first hit.
         const float spacing = last_view.display.y / 1080.f * options.size;
-        constexpr float lanes[] = {0, 1, -1, 2, -2};
-        for (const float lane : lanes) {
-            number.lane = lane;
+        constexpr float rows[] = {0, 1, -1, 2, -2, 3, -3};
+        for (const float row : rows) {
+            number.row = self ? row : -row;
             const bool busy = std::ranges::any_of(numbers, [&](const Number& other) {
-                if (other.self != self || (other.amount > 0) != (number.amount > 0) ||
-                    static_cast<float>(now - other.start) > (other.Stationary() ? other.Lifetime() * .8f : 300.f)) {
+                if (static_cast<float>(now - other.start) > other.Lifetime() * .85f) {
                     return false;
                 }
                 ImVec2 pos = other.impact;
-                return (other.Stationary() || Anchor(last_view, other, pos)) && std::abs(pos.y - at.y) < 34.f * spacing &&
-                       std::abs(pos.x - at.x + (other.lane - lane) * 55.f * spacing) < 52.f * spacing;
+                return (other.Stationary() || Anchor(last_view, other, pos)) && std::abs(pos.x - at.x) < 54.f * spacing &&
+                       std::abs(pos.y - at.y + (other.Offset() - number.Offset()) * spacing) < 24.f * spacing;
             });
             if (!busy) {
                 break;
@@ -129,15 +129,15 @@ namespace {
             {.22f,.34f}, {.28f,.61f}, {.04f,.42f}, {-.21f,.54f}, {-.2f,.37f},
             {-.59f,.61f}, {-.42f,.22f}, {-.79f,.24f}, {-.44f,.04f}
         };
-        const float radius = size * .96f;
+        const float radius = size * .79f;
         const auto point = [&](ImVec2 p) { return ImVec2{centre.x + p.x * radius, centre.y + p.y * radius}; };
-        const auto rim = IM_COL32(105, 13, 5, alpha);
-        const auto red = IM_COL32(191, 40, 13, alpha);
+        const auto rim = IM_COL32(114, 9, 3, alpha);
+        const auto red = IM_COL32(173, 25, 8, alpha);
         const auto uv = list->_Data->TexUvWhitePixel;
         constexpr int count = static_cast<int>(std::size(tips));
         list->PrimReserve(count * 3, count + 1);
         const auto base = list->_VtxCurrentIdx;
-        list->PrimWriteVtx(centre, uv, IM_COL32(245, 58, 12, alpha));
+        list->PrimWriteVtx(centre, uv, IM_COL32(205, 35, 10, alpha));
         for (int i = 0; i < count; ++i) {
             list->PrimWriteVtx(point(tips[i]), uv, i % 2 ? red : rim);
             list->PrimWriteIdx(static_cast<ImDrawIdx>(base));
@@ -155,24 +155,23 @@ namespace {
         const bool hurt = number.self && !heal;
         const auto amount = std::abs(static_cast<int64_t>(number.amount));
         const auto text = std::to_string(amount);
-        const float fade = std::clamp((1.f - t) / .32f, 0.f, 1.f);
-        const float rise = number.Stationary() ? 0.f : t * (2.f - t);
-        const float pulse = std::max(0.f, 1.f - t * 5.f);
-        const float size = (number.critical ? 31.f : amount == 0 ? 17.f : heal ? 21.f : 24.f) * scale * (1.f + .34f * pulse * pulse);
+        // A brief impact flash, then a steady read and a quick fade. Only the camera
+        // moves an outgoing hit relative to the screen.
+        const float fade = std::clamp((1.f - t) / .22f, 0.f, 1.f);
+        const float pulse = std::max(0.f, 1.f - t * 6.f);
+        const float size = (number.critical ? 34.f : amount == 0 ? 16.f : heal ? 22.f : hurt ? 25.f : 28.f) * scale * (1.f + .09f * pulse * pulse);
         const int alpha = static_cast<int>(255.f * fade);
-        const int flash = static_cast<int>(105.f * pulse);
-        const auto ink = number.critical ? IM_COL32(255, 255, 255, alpha) : heal ? IM_COL32(77 + flash, 245, 89 + flash, alpha)
-                         : hurt ? IM_COL32(255, 55 + flash, 39 + flash, alpha) : IM_COL32(255, 249, 229, alpha);
-        const auto font = number.critical ? Fonts::Quest() : Fonts::QuestBold();
+        const int flash = static_cast<int>(54.f * pulse);
+        const auto ink = heal ? IM_COL32(58 + flash, 222, 44 + flash, alpha)
+                         : hurt ? IM_COL32(242, 22 + flash, 14 + flash, alpha) : IM_COL32(255, 255, 251, alpha);
+        const auto font = Fonts::Quest();
         const auto extent = font->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str());
-        at.x += number.lane * (55.f + 10.f * rise) * scale;
-        at.y += (hurt ? 28.f : -22.f - 92.f * rise) * scale;
+        at.y += number.Offset() * scale;
         if (number.critical) {
             CriticalBurst(list, at, size, alpha);
         }
         const ImVec2 top{std::round(at.x - extent.x * .5f), std::round(at.y - extent.y * .5f)};
-        const float stroke = std::max(1.f, std::round(scale * 1.15f));
-        list->AddText(font, size, {top.x + stroke, top.y + 2.f * stroke}, IM_COL32(0, 0, 0, alpha / 2), text.c_str());
+        const float stroke = std::max(1.f, std::round(scale * .85f));
         for (const auto offset : {ImVec2{-stroke, 0}, ImVec2{stroke, 0}, ImVec2{0, -stroke}, ImVec2{0, stroke}}) {
             list->AddText(font, size, {top.x + offset.x, top.y + offset.y}, IM_COL32(24, 9, 6, alpha * 3 / 4), text.c_str());
         }
@@ -184,11 +183,11 @@ namespace {
         using namespace GwUi;
         BeginCard("Floating numbers", ICON_FA_FONT);
         Toggle("Outgoing", &options.outgoing, "Show hits and heals above their recipients.");
-        Toggle("Incoming", &options.incoming, "Damage flashes below your character and healing above.");
+        Toggle("Incoming", &options.incoming, "Damage and healing flash near your feet.");
         Toggle("Healing", &options.healing, "Use green numbers for healing in the enabled directions.");
-        Toggle("Critical hits", &options.critical, "Show a red burst behind hits the game marks as critical.");
+        Toggle("Critical hits", &options.critical, "Show a red burst behind outgoing critical hits.");
         SliderFloat("Size", &options.size, .65f, 1.8f, "%.2f");
-        SliderFloat("Time on screen", &options.lifetime, .6f, 2.5f, "%.2f s");
+        SliderFloat("Time on screen", &options.lifetime, .25f, 2.5f, "%.2f s");
         Note("Switch a category off to use the game's own numbers. Misses, blocks, energy and experience keep their original display.");
         EndCard();
     }
@@ -208,6 +207,13 @@ void CombatText::Init()
 
 void CombatText::Draw(IDirect3DDevice9*)
 {
+    // Settings load after Init. Update the previous default once, keeping custom timings.
+    if (!options.short_flashes) {
+        if (options.lifetime == 1.15f) {
+            options.lifetime = .44f;
+        }
+        options.short_flashes = true;
+    }
     const auto view = WorldView::MakeProjection();
     std::vector<Number> active;
     ULONGLONG now;

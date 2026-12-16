@@ -19,7 +19,8 @@ public:
         bool healing = true;
         bool critical = true;
         float size = 1.f;
-        float lifetime = 1.15f;
+        float lifetime = .44f;
+        bool short_flashes = false;
     };
     void Init() override;
     void Draw(IDirect3DDevice9*) override;
