@@ -1,11 +1,14 @@
 #include "../core/Common.h"
 
+#include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/Managers/AgentMgr.h>
+#include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/StoCMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 #include <GWCA/Packets/StoC.h>
 
+#include "../core/EncString.h"
 #include "../core/Fonts.h"
 #include "../core/Settings.h"
 #include "../core/WorldView.h"
@@ -24,13 +27,62 @@ namespace {
         float row;
         ImVec2 impact;
         bool critical;
+        bool block;
 
         bool Stationary() const { return self || amount > 0; }
         float Lifetime() const { return options.lifetime * 1000.f; }
         float Offset() const { return (self ? (amount > 0 ? 34.f : 6.f) : -12.f) + row * 26.f; }
     };
 
-    GW::HookEntry entry, before_hit, after_hit;
+    GW::HookEntry entry, before_hit, after_hit, attack_entry;
+    // The overhead message names the defender. Track our attack targets separately
+    // because a pet may be fighting a different enemy, or an arrow may still be in flight.
+    std::map<uint32_t, ULONGLONG> attack_targets;
+    std::map<std::wstring, EncString> combat_words;
+
+    void OnAttack(GW::HookStatus*, const GW::Packet::StoC::GenericValueTarget* hit)
+    {
+        namespace Value = GW::Packet::StoC::GenericValueID;
+        if (!options.blocks || (hit->Value_id != Value::attack_started && hit->Value_id != Value::attack_skill_activated)) {
+            return;
+        }
+        const auto self = GW::Agents::GetControlledCharacterId();
+        if (!self || !hit->caster || !hit->target) {
+            return;
+        }
+        // For attack starts GW names the attacker "target" and the defender "caster".
+        if (hit->target != self) {
+            const auto pet = GW::PartyMgr::GetPetInfo(self);
+            if (!pet || hit->target != pet->agent_id) {
+                return;
+            }
+        }
+        const auto now = GetTickCount64();
+        std::erase_if(attack_targets, [now](const auto& pair) { return pair.second < now; });
+        attack_targets[hit->caster] = now + 3000;
+    }
+
+    bool IsBlock(const GW::UI::UIPacket::kAgentOverheadNumber& packet)
+    {
+        if (!options.blocks || !packet.encoded_str || !*packet.encoded_str) {
+            return false;
+        }
+        const auto found = attack_targets.find(packet.agent_id);
+        if (found == attack_targets.end() || found->second < GetTickCount64()) {
+            return false;
+        }
+        // Only replace an explicit block. A miss, dodge or zero damage isn't sufficient.
+        auto [word, added] = combat_words.try_emplace(packet.encoded_str, packet.encoded_str);
+        if (added) {
+            word->second.language(GW::Constants::Language::English);
+        }
+        const auto& text = word->second.wstring();
+        if (added) {
+            Log::Log("Combat text: overhead word %04x on attack target %u (%ls)", static_cast<unsigned>(*packet.encoded_str), packet.agent_id, text.c_str());
+        }
+        return !_wcsicmp(text.c_str(), L"block") || !_wcsicmp(text.c_str(), L"block!") ||
+               !_wcsicmp(text.c_str(), L"blocked") || !_wcsicmp(text.c_str(), L"blocked!");
+    }
     using Modifier = GW::Packet::StoC::GenericModifier;
     // The health number itself has no crit flag. Only match the number emitted while
     // processing this very hit, so concurrent attacks on the same target stay distinct.
@@ -67,6 +119,7 @@ namespace {
     void OnNumber(GW::HookStatus* status, GW::UI::UIMessage message, void* data, void*)
     {
         if (message == GW::UI::UIMessage::kMapLoaded) {
+            attack_targets.clear();
             std::scoped_lock lock(mutex);
             numbers.clear();
             last_view.ok = false;
@@ -76,12 +129,15 @@ namespace {
             return;
         }
         const auto& packet = *static_cast<const GW::UI::UIPacket::kAgentOverheadNumber*>(data);
-        // Kind 0 is signed health change. Leave energy, XP, faction and text events to the game.
-        if (packet.h0004 != 0 || !packet.agent_id || GW::UI::GetIsWorldMapShowing()) {
+        const bool block = message == GW::UI::UIMessage::kAgentOverheadText;
+        if ((!block && packet.h0004 != 0) || !packet.agent_id || GW::UI::GetIsWorldMapShowing()) {
             return;
         }
         const bool self = packet.agent_id == GW::Agents::GetControlledCharacterId();
-        if (!(self ? options.incoming : options.outgoing) || (packet.amount > 0 && !options.healing)) {
+        if (!(self ? options.incoming : options.outgoing)) {
+            return;
+        }
+        if (block ? (self || !IsBlock(packet)) : (packet.amount > 0 && !options.healing)) {
             return;
         }
         const auto agent = GW::Agents::GetAgentByID(packet.agent_id);
@@ -91,8 +147,8 @@ namespace {
         const float height = agent->height1 > 10.f && agent->height1 < 500.f ? agent->height1 : 100.f;
         std::scoped_lock lock(mutex);
         const auto now = GetTickCount64();
-        const bool crit = !self && packet.amount < 0 && packet.agent_id == critical_target && options.critical;
-        Number number{packet.amount, self, agent->x, agent->y, agent->z - (self ? 0.f : height), now, 0.f, {}, crit};
+        const bool crit = !block && !self && packet.amount < 0 && packet.agent_id == critical_target && options.critical;
+        Number number{block ? 0 : packet.amount, self, agent->x, agent->y, agent->z - (self ? 0.f : height), now, 0.f, {}, crit, block};
         ImVec2 at;
         if (!last_view.ok || now - last_frame > 250 || !Anchor(last_view, number, at) || numbers.size() >= 96) {
             return;
@@ -108,8 +164,9 @@ namespace {
                     return false;
                 }
                 ImVec2 pos = other.impact;
-                return (other.Stationary() || Anchor(last_view, other, pos)) && std::abs(pos.x - at.x) < 54.f * spacing &&
-                       std::abs(pos.y - at.y + (other.Offset() - number.Offset()) * spacing) < 24.f * spacing;
+                const bool shield = block || other.block;
+                return (other.Stationary() || Anchor(last_view, other, pos)) && std::abs(pos.x - at.x) < (shield ? 85.f : 54.f) * spacing &&
+                       std::abs(pos.y - at.y + (other.Offset() - number.Offset()) * spacing) < (shield ? 34.f : 24.f) * spacing;
             });
             if (!busy) {
                 break;
@@ -149,24 +206,57 @@ namespace {
         }
     }
 
+    void DrawBlock(ImDrawList* list, ImVec2 centre, float scale, int alpha)
+    {
+        // The text overlaps the right half of a flat-topped, two-tone shield.
+        const auto font = Fonts::QuestItalic();
+        constexpr auto label = "Block!";
+        const float size = 27.f * scale;
+        const auto extent = font->CalcTextSizeA(size, FLT_MAX, 0.f, label);
+        const float left = centre.x - extent.x * .5f - 18.f * scale;
+        const auto p = [&](float x, float y) { return ImVec2{left + x * scale, centre.y + y * scale}; };
+        const ImVec2 shield[] = {p(0,-18), p(40,-18), p(40,5), p(38,10), p(32,14), p(20,21), p(8,14), p(2,10), p(0,5)};
+        const auto edge = IM_COL32(72, 30, 8, alpha * 3 / 4);
+        list->AddPolyline(shield, IM_ARRAYSIZE(shield), edge, ImDrawFlags_Closed, 3.f * scale);
+        list->AddConvexPolyFilled(shield, IM_ARRAYSIZE(shield), IM_COL32(202, 128, 27, alpha));
+        list->AddRectFilledMultiColor(p(0,-18), p(40,-2), IM_COL32(255, 195, 53, alpha), IM_COL32(255, 170, 35, alpha),
+                                      IM_COL32(240, 162, 34, alpha), IM_COL32(227, 140, 26, alpha));
+        list->AddLine(p(1,-18), p(39,-18), IM_COL32(255, 219, 111, alpha * 2 / 3), scale);
+        list->AddPolyline(shield + 2, IM_ARRAYSIZE(shield) - 2, IM_COL32(133, 67, 14, alpha * 2 / 3), ImDrawFlags_None, 1.5f * scale);
+
+        const ImVec2 origin{std::round(centre.x - extent.x * .5f), std::round(centre.y - extent.y * .5f)};
+        const auto outline = [&](float radius, ImU32 color) {
+            for (const auto delta : {ImVec2{-1,0}, ImVec2{1,0}, ImVec2{0,-1}, ImVec2{0,1}, ImVec2{-.7f,-.7f}, ImVec2{.7f,-.7f}, ImVec2{-.7f,.7f}, ImVec2{.7f,.7f}}) {
+                list->AddText(font, size, {origin.x + delta.x * radius, origin.y + delta.y * radius}, color, label);
+            }
+        };
+        outline(2.f * scale, IM_COL32(255, 185, 87, alpha / 3));
+        outline(std::max(1.f, scale), IM_COL32(41, 12, 6, alpha * 4 / 5));
+        list->AddText(font, size, origin, IM_COL32(230, 81, 49, alpha), label);
+    }
+
     void Paint(ImDrawList* list, const Number& number, ImVec2 at, float t, float scale)
     {
         const bool heal = number.amount > 0;
         const bool hurt = number.self && !heal;
         const auto amount = std::abs(static_cast<int64_t>(number.amount));
-        const auto text = std::to_string(amount);
         // A brief impact flash, then a steady read and a quick fade. Only the camera
         // moves an outgoing hit relative to the screen.
         const float fade = std::clamp((1.f - t) / .22f, 0.f, 1.f);
         const float pulse = std::max(0.f, 1.f - t * 6.f);
         const float size = (number.critical ? 34.f : amount == 0 ? 16.f : heal ? 22.f : hurt ? 25.f : 28.f) * scale * (1.f + .09f * pulse * pulse);
         const int alpha = static_cast<int>(255.f * fade);
+        at.y += number.Offset() * scale;
+        if (number.block) {
+            DrawBlock(list, at, scale * (1.f + .09f * pulse * pulse), alpha);
+            return;
+        }
+        const auto text = std::to_string(amount);
         const int flash = static_cast<int>(54.f * pulse);
         const auto ink = heal ? IM_COL32(58 + flash, 222, 44 + flash, alpha)
                          : hurt ? IM_COL32(242, 22 + flash, 14 + flash, alpha) : IM_COL32(255, 255, 251, alpha);
         const auto font = Fonts::Quest();
         const auto extent = font->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str());
-        at.y += number.Offset() * scale;
         if (number.critical) {
             CriticalBurst(list, at, size, alpha);
         }
@@ -188,7 +278,15 @@ namespace {
         Toggle("Critical hits", &options.critical, "Show a red burst behind outgoing critical hits.");
         SliderFloat("Size", &options.size, .65f, 1.8f, "%.2f");
         SliderFloat("Time on screen", &options.lifetime, .25f, 2.5f, "%.2f s");
-        Note("Switch a category off to use the game's own numbers. Misses, blocks, energy and experience keep their original display.");
+        Note("Switch a category off to use the game's own numbers. Misses, energy and experience keep their original display.");
+        EndCard();
+        BeginCard("Blocked attacks", ICON_FA_SHIELD_ALT);
+        Toggle("Block indicator", &options.blocks, "Show a shield when an enemy blocks your attack or your pet's. Requires outgoing combat text.");
+        const float scale = ImGui::GetIO().DisplaySize.y / 1080.f * options.size;
+        const auto pos = ImGui::GetCursorScreenPos();
+        const float width = ImGui::GetContentRegionAvail().x;
+        ImGui::Dummy({width, 58.f * scale});
+        DrawBlock(ImGui::GetWindowDrawList(), {pos.x + width * .5f, pos.y + 28.f * scale}, scale, 255);
         EndCard();
     }
 }
@@ -198,9 +296,10 @@ void CombatText::Init()
     Settings::Register(Name(), &options);
     GW::StoC::RegisterPacketCallback<Modifier>(&before_hit, BeforeHit, -0x8000);
     GW::StoC::RegisterPacketCallback<Modifier>(&after_hit, AfterHit, 0x8000);
+    GW::StoC::RegisterPacketCallback<GW::Packet::StoC::GenericValueTarget>(&attack_entry, OnAttack, -0x8000);
     CompanionWindow::RegisterPage(Name(), Icon(), "Incoming and outgoing damage and healing", DrawPage, 13.5f);
     using Message = GW::UI::UIMessage;
-    for (const auto message : {Message::kAgentOverheadNumber, Message::kAgentOverheadFloat, Message::kMapLoaded}) {
+    for (const auto message : {Message::kAgentOverheadNumber, Message::kAgentOverheadFloat, Message::kAgentOverheadText, Message::kMapLoaded}) {
         GW::UI::RegisterUIMessageCallback(&entry, message, OnNumber, -0x8000);
     }
 }
@@ -241,6 +340,9 @@ void CombatText::Shutdown()
     GW::UI::RemoveUIMessageCallback(&entry);
     GW::StoC::RemoveCallbacks(&before_hit);
     GW::StoC::RemoveCallbacks(&after_hit);
+    GW::StoC::RemoveCallbacks(&attack_entry);
+    attack_targets.clear();
+    combat_words.clear();
     std::scoped_lock lock(mutex);
     numbers.clear();
     last_view.ok = false;

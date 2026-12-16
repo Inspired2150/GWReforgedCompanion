@@ -18,6 +18,7 @@ public:
         bool outgoing = true;
         bool healing = true;
         bool critical = true;
+        bool blocks = true;
         float size = 1.f;
         float lifetime = .44f;
         bool short_flashes = false;
