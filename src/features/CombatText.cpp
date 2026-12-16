@@ -39,8 +39,24 @@ namespace {
     GW::HookEntry entry, modifier_entry, attack_entry;
     // The overhead message names the defender. Track our attack targets separately
     // because a pet may be fighting a different enemy, or an arrow may still be in flight.
-    std::map<uint32_t, ULONGLONG> attack_targets;
+    struct Attacks {
+        ULONGLONG player_until = 0;
+        ULONGLONG pet_until = 0;
+    };
+    std::map<uint32_t, Attacks> attack_targets;
     std::map<std::wstring, EncString> combat_words;
+    // Raw single-character tokens observed in overhead messages. Decode them in
+    // advance, but still check the actual English word before hiding a message.
+    constexpr wchar_t combat_tokens[] = {L'\x02d7', L'\x02d8', L'\x02d9'};
+
+    const std::wstring& CombatWord(const wchar_t* encoded)
+    {
+        auto [word, added] = combat_words.try_emplace(encoded, encoded);
+        if (added) {
+            word->second.language(GW::Constants::Language::English);
+        }
+        return word->second.wstring();
+    }
 
     void OnAttack(GW::HookStatus*, const GW::Packet::StoC::GenericValueTarget* hit)
     {
@@ -60,8 +76,9 @@ namespace {
             }
         }
         const auto now = GetTickCount64();
-        std::erase_if(attack_targets, [now](const auto& pair) { return pair.second < now; });
-        attack_targets[hit->caster] = now + 3000;
+        std::erase_if(attack_targets, [now](const auto& pair) { return std::max(pair.second.player_until, pair.second.pet_until) < now; });
+        auto& attacks = attack_targets[hit->caster];
+        (hit->target == self ? attacks.player_until : attacks.pet_until) = now + 3000;
     }
 
     bool IsBlock(const GW::UI::UIPacket::kAgentOverheadNumber& packet)
@@ -69,21 +86,23 @@ namespace {
         if (!options.blocks || !packet.encoded_str || !*packet.encoded_str) {
             return false;
         }
-        const auto found = attack_targets.find(packet.agent_id);
-        if (found == attack_targets.end() || found->second < GetTickCount64()) {
-            return false;
-        }
         // Only replace an explicit block. A miss, dodge or zero damage isn't sufficient.
-        auto [word, added] = combat_words.try_emplace(packet.encoded_str, packet.encoded_str);
-        if (added) {
-            word->second.language(GW::Constants::Language::English);
+        const auto token = *packet.encoded_str;
+        const wchar_t key[] = {token, 0};
+        const auto& text = CombatWord(std::ranges::contains(combat_tokens, token) ? key : packet.encoded_str);
+        const bool block = !_wcsicmp(text.c_str(), L"block") || !_wcsicmp(text.c_str(), L"block!") ||
+                           !_wcsicmp(text.c_str(), L"blocked") || !_wcsicmp(text.c_str(), L"blocked!");
+        const auto found = attack_targets.find(packet.agent_id);
+        const auto now = GetTickCount64();
+        const bool player = found != attack_targets.end() && found->second.player_until >= now;
+        const bool pet = found != attack_targets.end() && found->second.pet_until >= now;
+        static unsigned logged = 0;
+        if (logged < 40) {
+            ++logged;
+            Log::Log("Combat text: word %04x (%ls) target %u recent attacks player=%d pet=%d block=%d",
+                     static_cast<unsigned>(token), text.c_str(), packet.agent_id, player, pet, block);
         }
-        const auto& text = word->second.wstring();
-        if (added) {
-            Log::Log("Combat text: overhead word %04x on attack target %u (%ls)", static_cast<unsigned>(*packet.encoded_str), packet.agent_id, text.c_str());
-        }
-        return !_wcsicmp(text.c_str(), L"block") || !_wcsicmp(text.c_str(), L"block!") ||
-               !_wcsicmp(text.c_str(), L"blocked") || !_wcsicmp(text.c_str(), L"blocked!");
+        return block && (player || pet);
     }
     using Modifier = GW::Packet::StoC::GenericModifier;
     constexpr ULONGLONG match_ms = 120;
@@ -347,6 +366,10 @@ namespace {
 void CombatText::Init()
 {
     Settings::Register(Name(), &options);
+    for (const auto token : combat_tokens) {
+        const wchar_t key[] = {token, 0};
+        CombatWord(key);
+    }
     GW::StoC::RegisterPacketCallback<Modifier>(&modifier_entry, OnModifier, -0x8000);
     GW::StoC::RegisterPacketCallback<GW::Packet::StoC::GenericValueTarget>(&attack_entry, OnAttack, -0x8000);
     CompanionWindow::RegisterPage(Name(), Icon(), "Incoming and outgoing damage and healing", DrawPage, 13.5f);
