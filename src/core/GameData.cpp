@@ -239,8 +239,12 @@ uint32_t GameData::MaxHp(const GW::AgentLiving* agent)
     }
     {
         std::scoped_lock lock(worked_out_mutex);
-        // in the zone too: what the game holds for a hero does not move when their gear does
         if (const auto found = worked_out_hp.find(agent->agent_id); found != worked_out_hp.end()) {
+            // In the field the live maximum includes temporary bonuses and penalties.
+            // In outposts it can stay stale after a gear change. Keep both out of the NPC cache.
+            if (known && GW::Map::GetInstanceType() != GW::Constants::InstanceType::Outpost) {
+                return known;
+            }
             return found->second;
         }
     }

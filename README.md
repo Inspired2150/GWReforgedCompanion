@@ -92,7 +92,8 @@ The icon rows below the skill descriptions are in development and are not includ
 
 **Your party and the fight**
 - Drag party, hero, henchman and pet frames as groups. Choose classic or Guild Wars 2 health bars.
-  Hero health is estimated from level and equipment.
+  Hero health reflects buffs and debuffs in the field. In outposts or when live data is missing, Companion
+  estimates maximum health from level, equipment, morale and death penalty.
 - Short buffs appear as pennants, buffs lasting at least 30 seconds as squares, and conditions, hexes and death
   penalty as shields beneath them. Death penalty and morale boost show their percentages.
 - The game's own Party window closes when you leave a town and comes back when you return. Press P to open it while

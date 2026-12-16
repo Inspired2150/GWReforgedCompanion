@@ -26,8 +26,7 @@ namespace GameData {
     Color ProfessionColor(GW::Constants::Profession profession);
     IDirect3DTexture9** ProfessionIcon(GW::Constants::Profession profession);
 
-    // Heroes' maximum health as worked out from what they wear, by agent id. It stands in where the game's own figure is
-    // out of date (in towns) or missing. Each call replaces the last.
+    // Hero maximum health by agent id, used in outposts and when live health is missing. Each call replaces the last.
     void SetWorkedOutHp(std::unordered_map<uint32_t, uint32_t> by_agent);
     // Maximum health, or 0 when the game does not tell us.
     uint32_t MaxHp(const GW::AgentLiving* agent);

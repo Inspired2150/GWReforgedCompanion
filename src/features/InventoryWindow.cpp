@@ -1695,9 +1695,8 @@ namespace {
         return otherwise;
     }
 
-    // Heroes' maximum health, from their level and gear: the game tells only your own character's, and what it holds for a
-    // hero is out of date once their gear changes. Death penalty and morale boost are counted in. Your own is worked out
-    // too, only to set beside the game's figure in the log as a check on the sum. Game thread.
+    // Estimate hero maximum health for outposts and missing readings from level, gear and morale or death penalty.
+    // The player's estimate is only for comparison in the log. Game thread.
     void WorkOutHeroHealth()
     {
         static ULONGLONG next = 0;
@@ -5197,7 +5196,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             }
         }
         const auto max_hp = GameData::MaxHp(living);
-        // heroes do not report their energy: the base twenty plus the "Energy +n" of what they hold is as near as it gets
+        // Fall back to base energy and equipment bonuses when the game omits maximum energy.
         uint32_t energy_estimate = 0;
         if (!living->max_energy) {
             int bonus = 20;
@@ -5237,9 +5236,9 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             text(x + 19.f, y - 10.f, 17.5f, CREAM, value);
             row_tip(x - 14.f, y, 90.f, tip);
         };
-        stat(902.f, 282.f, "gw2/inventory/stat_health.png", IM_COL32_WHITE, max_hp ? std::to_string(max_hp) : (stood_in ? std::string("-") : std::format("{:.0f}%", living->hp * 100.f)), "Health");
+        stat(902.f, 282.f, "gw2/inventory/stat_health.png", IM_COL32_WHITE, max_hp ? std::to_string(max_hp) : (stood_in ? std::string("-") : std::format("{:.0f}%", living->hp * 100.f)), max_hp ? "Maximum health" : "Health");
         stat(994.f, 282.f, "gw2/inventory/stat_energy.png", IM_COL32_WHITE, living->max_energy ? std::to_string(living->max_energy) : (energy_estimate ? std::format("{}*", energy_estimate) : std::string("-")),
-             living->max_energy ? "Energy" : "Energy (estimated: the game only tells a character its own, so this is the base 20 plus what the gear gives)");
+             living->max_energy ? "Maximum energy" : "Maximum energy (estimated from base energy and equipment)");
         stat(902.f, 316.f, "gw2/inventory/attr_armor.png", IM_COL32_WHITE, std::to_string(armour_total), armour_note);
 
         // the attributes: the profession's mark, the rank (green where something adds to it) and the name. Every one that
