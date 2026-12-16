@@ -11,6 +11,7 @@
 #include "../core/EncString.h"
 #include "../core/Fonts.h"
 #include "../core/Settings.h"
+#include "../core/Textures.h"
 #include "../core/WorldView.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
@@ -29,7 +30,6 @@ namespace {
         bool critical;
         bool block;
         uint32_t target;
-        bool awaiting_number = false;
 
         bool Stationary() const { return self || amount > 0; }
         float Lifetime() const { return options.lifetime * 1000.f; }
@@ -105,7 +105,13 @@ namespace {
         return block && (player || pet);
     }
     using Modifier = GW::Packet::StoC::GenericModifier;
-    constexpr ULONGLONG match_ms = 120;
+    constexpr ULONGLONG match_ms = 200;
+    struct CriticalHit {
+        uint32_t target;
+        int expected;
+        ULONGLONG time;
+    };
+    std::vector<CriticalHit> pending_crits;
     std::atomic_uint player_crits{}, pet_crits{};
     std::mutex mutex;
     std::vector<Number> numbers;
@@ -149,8 +155,8 @@ namespace {
         numbers.push_back(number);
     }
 
-    // A type 17 hit is authoritative even when the game omits the pet's floater.
-    // Keep the original damage number whenever it arrives, in either event order.
+    // A modifier only decorates a real floating number. Its fractional damage can
+    // round differently or reflect a different max HP, so never draw it as a second hit.
     void OnModifier(GW::HookStatus*, const Modifier* hit)
     {
         if (hit->type != GW::Packet::StoC::GenericValueID::critical || !(hit->value < 0.f)) {
@@ -181,19 +187,38 @@ namespace {
         const int amount = hp > 1 && hp < 100000 && hit->value >= -100.f ? static_cast<int>(std::lround(hit->value * static_cast<float>(hp))) : 0;
         std::scoped_lock lock(mutex);
         const auto now = GetTickCount64();
+        std::erase_if(pending_crits, [now](const CriticalHit& hit_info) { return now - hit_info.time > match_ms; });
         for (auto& number : numbers | std::views::reverse) {
             if (number.target == hit->target_id && !number.critical && number.amount < 0 && now - number.start <= match_ms &&
-                (number.amount == amount || (!amount && now == number.start))) {
+                ((amount && std::abs(number.amount - amount) <= 1) || (!amount && now == number.start))) {
                 number.critical = true;
                 return;
             }
         }
-        const float height = target->height1 > 10.f && target->height1 < 500.f ? target->height1 : 100.f;
-        Number crit{amount, false, target->x, target->y, target->z - height, now, 0.f, {}, true, false, hit->target_id, true};
-        ImVec2 at;
-        if (last_view.ok && now - last_frame <= 250 && numbers.size() < 96 && Anchor(last_view, crit, at)) {
-            AddNumber(crit, at);
+        pending_crits.push_back({hit->target_id, amount, now});
+    }
+
+    bool TakeCritical(uint32_t target, int amount, ULONGLONG now)
+    {
+        std::erase_if(pending_crits, [now](const CriticalHit& hit) { return now - hit.time > match_ms; });
+        auto best = pending_crits.end();
+        for (auto it = pending_crits.begin(); it != pending_crits.end(); ++it) {
+            if (it->target != target) {
+                continue;
+            }
+            if (it->expected == amount) {
+                best = it;
+                break;
+            }
+            if (best == pending_crits.end() && (!it->expected || std::abs(it->expected - amount) <= 1 || now - it->time <= 32)) {
+                best = it;
+            }
         }
+        if (best == pending_crits.end()) {
+            return false;
+        }
+        pending_crits.erase(best);
+        return true;
     }
 
     void OnNumber(GW::HookStatus* status, GW::UI::UIMessage message, void* data, void*)
@@ -202,6 +227,7 @@ namespace {
             attack_targets.clear();
             std::scoped_lock lock(mutex);
             numbers.clear();
+            pending_crits.clear();
             last_view.ok = false;
             return;
         }
@@ -233,15 +259,7 @@ namespace {
             return;
         }
         if (number.amount < 0 && !self) {
-            for (auto& crit : numbers) {
-                if (crit.awaiting_number && crit.target == packet.agent_id && now - crit.start <= match_ms &&
-                    (crit.amount == number.amount || !crit.amount)) {
-                    crit.amount = number.amount;
-                    crit.awaiting_number = false;
-                    status->blocked = true;
-                    return;
-                }
-            }
+            number.critical = TakeCritical(packet.agent_id, number.amount, now);
         }
         AddNumber(number, at);
         status->blocked = true;
@@ -279,21 +297,27 @@ namespace {
 
     void DrawBlock(ImDrawList* list, ImVec2 centre, float scale, int alpha)
     {
-        // The text overlaps the right half of a flat-topped, two-tone shield.
+        // Reference at 1400p: 40 px shield, 18 px of exposed gold, 67 px of lettering.
         const auto font = Fonts::QuestItalic();
         constexpr auto label = "Block!";
-        const float size = 27.f * scale;
+        const float size = 22.f * scale;
         const auto extent = font->CalcTextSizeA(size, FLT_MAX, 0.f, label);
-        const float left = centre.x - extent.x * .5f - 18.f * scale;
-        const auto p = [&](float x, float y) { return ImVec2{left + x * scale, centre.y + y * scale}; };
-        const ImVec2 shield[] = {p(0,-18), p(40,-18), p(40,5), p(38,10), p(32,14), p(20,21), p(8,14), p(2,10), p(0,5)};
-        const auto edge = IM_COL32(72, 30, 8, alpha * 3 / 4);
-        list->AddPolyline(shield, IM_ARRAYSIZE(shield), edge, ImDrawFlags_Closed, 3.f * scale);
-        list->AddConvexPolyFilled(shield, IM_ARRAYSIZE(shield), IM_COL32(202, 128, 27, alpha));
-        list->AddRectFilledMultiColor(p(0,-18), p(40,-2), IM_COL32(255, 195, 53, alpha), IM_COL32(255, 170, 35, alpha),
-                                      IM_COL32(240, 162, 34, alpha), IM_COL32(227, 140, 26, alpha));
-        list->AddLine(p(1,-18), p(39,-18), IM_COL32(255, 219, 111, alpha * 2 / 3), scale);
-        list->AddPolyline(shield + 2, IM_ARRAYSIZE(shield) - 2, IM_COL32(133, 67, 14, alpha * 2 / 3), ImDrawFlags_None, 1.5f * scale);
+        const float left = centre.x - extent.x * .5f - 14.f * scale;
+        if (const auto shield = Textures::FromAsset("gw2/menu/guild_hover.png"); shield && *shield) {
+            // Sample the four panels without the menu icon's black frame and cross.
+            const float middle = std::round(left + 15.5f * scale);
+            const float seam = std::round(centre.y - scale);
+            for (int side = 0; side < 2; ++side) {
+                const float x = side ? middle : left;
+                const float end = side ? left + 31.f * scale : middle;
+                const float u = (side ? 17.f : 6.f) / 32.f;
+                const float right = u + 10.f / 32.f;
+                list->AddImage(*shield, {x, centre.y - 14.f * scale}, {end, seam}, {u, 6.f / 32.f}, {right, 15.f / 32.f},
+                               IM_COL32(255, 181, 60, alpha * 94 / 100));
+                list->AddImage(*shield, {x, seam}, {end, centre.y + 17.f * scale}, {u, 17.f / 32.f}, {right, 30.f / 32.f},
+                               IM_COL32(255, 181, 60, alpha * 77 / 100));
+            }
+        }
 
         const ImVec2 origin{std::round(centre.x - extent.x * .5f), std::round(centre.y - extent.y * .5f)};
         const auto outline = [&](float radius, ImU32 color) {
@@ -301,9 +325,9 @@ namespace {
                 list->AddText(font, size, {origin.x + delta.x * radius, origin.y + delta.y * radius}, color, label);
             }
         };
-        outline(2.f * scale, IM_COL32(255, 185, 87, alpha / 3));
-        outline(std::max(1.f, scale), IM_COL32(41, 12, 6, alpha * 4 / 5));
-        list->AddText(font, size, origin, IM_COL32(230, 81, 49, alpha), label);
+        outline(1.55f * scale, IM_COL32(255, 196, 101, alpha / 4));
+        outline(std::max(1.f, .8f * scale), IM_COL32(46, 13, 9, alpha * 3 / 4));
+        list->AddText(font, size, origin, IM_COL32(225, 105, 86, alpha), label);
     }
 
     void Paint(ImDrawList* list, const Number& number, ImVec2 at, float t, float scale)
@@ -319,10 +343,10 @@ namespace {
         const int alpha = static_cast<int>(255.f * fade);
         at.y += number.Offset() * scale;
         if (number.block) {
-            DrawBlock(list, at, scale * (1.f + .09f * pulse * pulse), alpha);
+            DrawBlock(list, at, scale, alpha);
             return;
         }
-        const auto text = number.critical && !amount ? std::string("Crit!") : std::to_string(amount);
+        const auto text = std::to_string(amount);
         const int flash = static_cast<int>(54.f * pulse);
         const auto ink = heal ? IM_COL32(58 + flash, 222, 44 + flash, alpha)
                          : hurt ? IM_COL32(242, 22 + flash, 14 + flash, alpha) : IM_COL32(255, 255, 251, alpha);
@@ -405,9 +429,6 @@ void CombatText::Draw(IDirect3DDevice9*)
     for (const auto& number : active) {
         ImVec2 at = number.impact;
         const auto age = now - number.start;
-        if (number.awaiting_number && age < match_ms) {
-            continue;
-        }
         if (number.Stationary() || Anchor(view, number, at)) {
             Paint(ImGui::GetBackgroundDrawList(), number, at, static_cast<float>(age) / number.Lifetime(), view.display.y / 1080.f * options.size);
         }
@@ -423,5 +444,6 @@ void CombatText::Shutdown()
     combat_words.clear();
     std::scoped_lock lock(mutex);
     numbers.clear();
+    pending_crits.clear();
     last_view.ok = false;
 }
