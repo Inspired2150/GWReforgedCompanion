@@ -17,6 +17,7 @@ public:
         bool incoming = true;
         bool outgoing = true;
         bool healing = true;
+        bool critical = true;
         float size = 1.f;
         float lifetime = 1.15f;
     };
