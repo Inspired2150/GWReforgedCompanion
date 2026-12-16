@@ -27,6 +27,11 @@ public:
         bool hide_game_display = true; // the game's own target bar
         bool show_effects = true;
         bool watch_casts = true; // name hexes and enchantments on others by watching skills land
+        bool target_cast = true;
+        bool player_cast = true;
+        bool incoming_skills = true;
+        float cast_raise = 100.f; // clear the pet portrait above the energy diamonds
+        float incoming_offset = 118.f;
     };
 
     void Init() override;

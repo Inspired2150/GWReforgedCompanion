@@ -20,12 +20,14 @@
 #include "../core/Fonts.h"
 #include "../core/GameFrame.h"
 #include "../core/GameData.h"
+#include "../core/Log.h"
 #include "../core/Settings.h"
 #include "../core/SkillTooltip.h"
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/EffectIcon.h"
 #include "../ui/GwUi.h"
+#include "ActionBar.h"
 #include "TargetFrame.h"
 #include "WorldMapConstants.h"
 
@@ -75,6 +77,42 @@ namespace {
     std::map<uint32_t, std::vector<Tracked>> landed; // by the one it is on
     std::map<uint32_t, GW::Constants::SkillID> seen_elites; // by the one who used it
     GW::HookEntry hook_entry;
+    GW::HookEntry cast_entry;
+
+    struct Warmup {
+        GW::Constants::SkillID skill{};
+        ULONGLONG start = 0;
+        float seconds = 0.f;
+    };
+    std::map<uint32_t, Warmup> warmups;
+    struct Hit {
+        GW::Constants::SkillID skill;
+        ULONGLONG time;
+    };
+    std::vector<Hit> incoming;
+    constexpr ULONGLONG HIT_LIFE = 4200;
+
+    // The UI event already accounts for changes to activation speed. Keep casts across
+    // target switches, independently of the optional effect inference below.
+    void OnWarmup(GW::HookStatus*, GW::UI::UIMessage message, void* data, void*)
+    {
+        if (!data) {
+            return;
+        }
+        std::scoped_lock lock(mutex);
+        if (message == GW::UI::UIMessage::kAgentSkillStartedCast) {
+            const auto& cast = *static_cast<const GW::UI::UIPacket::kAgentSkillStartedCast*>(data);
+            warmups.erase(cast.agent_id);
+            if (cast.duration > 0.f && cast.duration < 120.f && cast.skill_id != GW::Constants::SkillID::No_Skill) {
+                warmups[cast.agent_id] = {cast.skill_id, GetTickCount64(), cast.duration};
+            }
+            return;
+        }
+        const auto& done = *static_cast<const GW::UI::UIPacket::kAgentSkillPacket*>(data);
+        if (const auto it = warmups.find(done.agent_id); it != warmups.end() && it->second.skill == done.skill_id) {
+            warmups.erase(it);
+        }
+    }
 
     bool Watching()
     {
@@ -176,6 +214,19 @@ namespace {
     void OnGenericValue(GW::HookStatus*, const GW::Packet::StoC::GenericValue* packet)
     {
         switch (packet->value_id) {
+            case ValueID::skill_damage:
+                if (options.incoming_skills && packet->value && packet->agent_id == GW::Agents::GetControlledCharacterId()) {
+                    const auto skill = static_cast<GW::Constants::SkillID>(packet->value);
+                    if (GW::SkillbarMgr::GetSkillConstantData(skill)) {
+                        std::scoped_lock lock(mutex);
+                        std::erase_if(incoming, [skill](const Hit& hit) { return hit.skill == skill; });
+                        incoming.insert(incoming.begin(), {skill, GetTickCount64()});
+                        if (incoming.size() > 5) {
+                            incoming.pop_back();
+                        }
+                    }
+                }
+                break;
             case ValueID::skill_activated:
             case ValueID::instant_skill_activated:
             case ValueID::attack_skill_activated:
@@ -363,12 +414,132 @@ namespace {
     std::unique_ptr<EncString> target_name;
     std::wstring target_encoded;
 
+    void SkillTile(ImDrawList* list, GW::Constants::SkillID skill, ImVec2 at, float side, ImU32 accent)
+    {
+        const ImVec2 end{at.x + side, at.y + side};
+        list->AddRectFilled(at, end, IM_COL32(6, 4, 3, 245));
+        if (const auto icon = GameData::SkillIcon(skill); icon && *icon) {
+            list->AddImage(*icon, {at.x + 2, at.y + 2}, {end.x - 2, end.y - 2}, {.035f, .035f}, {.965f, .965f});
+        }
+        list->AddRect({at.x + 1, at.y + 1}, {end.x - 1, end.y - 1}, accent);
+    }
+
+    void DrawWarmup(ImDrawList* list, uint32_t agent, ImVec2 at, float width, float scale, bool hostile)
+    {
+        Warmup cast;
+        {
+            std::scoped_lock lock(mutex);
+            const auto it = warmups.find(agent);
+            if (it == warmups.end()) {
+                return;
+            }
+            cast = it->second;
+        }
+        const float fraction = static_cast<float>(GetTickCount64() - cast.start) / (1000.f * cast.seconds);
+        if (fraction >= 1.f) {
+            return;
+        }
+        const auto color = hostile ? IM_COL32(243, 111, 54, 255) : IM_COL32(244, 191, 61, 255);
+        const float side = std::round(25.f * scale);
+        SkillTile(list, cast.skill, at, side, color);
+        const float left = at.x + side + 3.f * scale;
+        const float length = width - (left - at.x);
+        const auto name = GameData::SkillName(cast.skill)->string();
+        const float size = 14.f * scale;
+        Text(list, size * std::min(1.f, length / std::max(1.f, TextWidth(size, name.c_str()))), {left, at.y}, IM_COL32(255, 242, 207, 255), name.c_str());
+        const float y = at.y + side - 7.f * scale;
+        DrawBar(list, {left, y}, length, 7.f * scale, fraction, color);
+        const float edge = left + fraction * length;
+        list->AddLine({edge, y - scale}, {edge, at.y + side + scale}, IM_COL32(255, 251, 201, 245), 1.5f * scale);
+    }
+
+    void DrawPlayerSkills()
+    {
+        const auto display = ImGui::GetIO().DisplaySize;
+        auto* list = ImGui::GetBackgroundDrawList();
+        if (options.player_cast) {
+            ImVec2 anchor;
+            float width, scale;
+            ActionBar::LeftHalfAnchor(anchor, width, scale);
+            DrawWarmup(list, GW::Agents::GetControlledCharacterId(), {std::round((display.x - width) / 2.f), anchor.y - options.cast_raise * scale}, width, scale, false);
+        }
+        if (!options.incoming_skills) {
+            return;
+        }
+        std::vector<Hit> hits;
+        {
+            std::scoped_lock lock(mutex);
+            hits = incoming;
+        }
+        const auto now = GetTickCount64();
+        const float scale = display.y / 1080.f;
+        const float side = std::round(24.f * scale);
+        ImVec2 at{std::round(display.x / 2.f + options.incoming_offset * scale), std::round(display.y * .55f)};
+        for (const auto& hit : hits) {
+            const auto age = now - hit.time;
+            if (age >= HIT_LIFE) {
+                continue;
+            }
+            const int first = list->VtxBuffer.Size;
+            const auto name = GameData::SkillName(hit.skill)->string();
+            const float size = 14.f * scale;
+            const ImVec2 end{at.x + side + TextWidth(size, name.c_str()) + 36.f * scale, at.y + side};
+            if (const auto wash = Textures::FromAsset("gw2/inventory/header_brush.png"); wash && *wash) {
+                list->AddImage(*wash, at, end, {0, 0}, {1, 1}, IM_COL32(255, 255, 255, 185));
+            }
+            SkillTile(list, hit.skill, at, side, IM_COL32(157, 73, 52, 235));
+            Text(list, size, {at.x + side + 5.f * scale, at.y + (side - size) / 2.f}, IM_COL32(255, 151, 123, 255), name.c_str());
+            // Fade the entire row together, including its text outline.
+            if (age > HIT_LIFE - 700) {
+                for (int i = first; i < list->VtxBuffer.Size; ++i) {
+                    auto& color = list->VtxBuffer[i].col;
+                    const auto alpha = static_cast<ImU32>((color >> 24) * (HIT_LIFE - age) / 700);
+                    color = (color & 0x00ffffffu) | (alpha << 24);
+                }
+            }
+            at.y += side + 3.f * scale;
+        }
+    }
+
+    struct NativeMonitor {
+        const wchar_t* label;
+        uint32_t hidden_id = 0;
+        bool logged = false;
+
+        void Hide(bool hide)
+        {
+            const auto frame = GW::UI::GetFrameByLabel(label);
+            if (!frame || !frame->IsCreated() || frame->IsBeingDestroyed()) {
+                hidden_id = 0;
+                return;
+            }
+            if (hide && frame->IsVisible()) {
+                if (!logged) {
+                    Log::Log("Combat display: replacing %ls (frame hash %u)", label, frame->relation.frame_hash_id);
+                    logged = true;
+                }
+                GW::UI::SetFrameVisible(frame, false);
+                hidden_id = frame->frame_id;
+            }
+            else if (!hide && hidden_id) {
+                if (frame->frame_id == hidden_id) {
+                    GW::UI::SetFrameVisible(frame, true);
+                }
+                hidden_id = 0;
+            }
+        }
+    };
+    NativeMonitor player_monitor{L"SkillWarmup"}, target_monitor{L"SkillMonitor"}, damage_monitor{L"DamageMonitor"};
     GameFrame game_display{2044388929u};
 } // namespace
 
 void TargetFrame::Init()
 {
     Settings::Register("Target Frame", &options);
+    using Message = GW::UI::UIMessage;
+    for (const auto message : {Message::kAgentSkillStartedCast, Message::kAgentSkillActivated, Message::kAgentSkillCancelled, Message::kAgentSkillInterrupted}) {
+        GW::UI::RegisterUIMessageCallback(&cast_entry, message, OnWarmup, 0x8000);
+    }
     CompanionWindow::RegisterPage("Target Frame", ICON_FA_CROSSHAIRS, "Your target's name, health and effects", [this] { DrawPage(); }, 13.f);
     GW::StoC::RegisterPacketCallback<GW::Packet::StoC::GenericValue>(&hook_entry, OnGenericValue, 0x8000);
     GW::StoC::RegisterPacketCallback<GW::Packet::StoC::GenericValueTarget>(&hook_entry, OnGenericValueTarget, 0x8000);
@@ -376,11 +547,17 @@ void TargetFrame::Init()
 
 void TargetFrame::Shutdown()
 {
+    GW::UI::RemoveUIMessageCallback(&cast_entry);
+    player_monitor.Hide(false);
+    target_monitor.Hide(false);
+    damage_monitor.Hide(false);
     if (GW::Agents::GetTargetId()) {
         game_display.SetHidden(false);
     }
     GW::StoC::RemoveCallbacks(&hook_entry);
     std::scoped_lock lock(mutex);
+    warmups.clear();
+    incoming.clear();
     casting.clear();
     landed.clear();
     seen_elites.clear();
@@ -402,11 +579,22 @@ void TargetFrame::Update(float)
         map = GW::Map::GetMapID();
         type = GW::Map::GetInstanceType();
         std::scoped_lock lock(mutex);
+        warmups.clear();
+        incoming.clear();
         casting.clear();
         landed.clear();
         seen_elites.clear();
     }
     if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Loading) {
+        player_monitor.Hide(options.player_cast);
+        target_monitor.Hide(options.visible && options.target_cast);
+        damage_monitor.Hide(options.incoming_skills);
+        {
+            std::scoped_lock lock(mutex);
+            const auto now = GetTickCount64();
+            std::erase_if(warmups, [now](const auto& pair) { return static_cast<float>(now - pair.second.start) >= pair.second.seconds * 1000.f; });
+            std::erase_if(incoming, [now](const Hit& hit) { return !options.incoming_skills || now - hit.time >= HIT_LIFE; });
+        }
         // without a target the game has nothing to show, so there is nothing to bring back either
         if (GW::Agents::GetTargetId()) {
             game_display.SetHidden(options.visible && options.hide_game_display);
@@ -418,7 +606,11 @@ void TargetFrame::Draw(IDirect3DDevice9*)
 {
     visible = options.visible;
     lock_move = options.lock_move;
-    if (!visible || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
+    if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
+        return;
+    }
+    DrawPlayerSkills();
+    if (!visible) {
         return;
     }
     const auto agent = GW::Agents::GetTarget();
@@ -464,7 +656,8 @@ void TargetFrame::Draw(IDirect3DDevice9*)
     const bool elite_line = options.show_elite_skill && elite != GW::Constants::SkillID::No_Skill;
     // the elite line's place is kept even while there is none: it can turn up mid-fight, and the effects must not move
     const auto effects_top = (options.show_elite_skill ? 54.f : 36.f) * scale;
-    const auto height = effects_top + static_cast<float>(rows) * cell;
+    const auto cast_top = effects_top + static_cast<float>(rows) * cell + 3.f * scale;
+    const auto height = options.target_cast ? cast_top + 26.f * scale : cast_top;
     const auto headroom = std::floor(HEADROOM * scale);
 
     ImGui::SetNextWindowPos({std::floor((display.x - width) / 2.f), std::floor(options.top * screen) - headroom}, options.docked ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
@@ -484,6 +677,9 @@ void TargetFrame::Draw(IDirect3DDevice9*)
         const auto draw_list = ImGui::GetWindowDrawList();
 
         const auto enemy = target->allegiance == GW::Constants::Allegiance::Enemy;
+        if (options.target_cast && (!options.player_cast || target->agent_id != GW::Agents::GetControlledCharacterId())) {
+            DrawWarmup(draw_list, target->agent_id, {origin.x, origin.y + cast_top}, width, scale, enemy);
+        }
         const auto neutral = target->allegiance == GW::Constants::Allegiance::Neutral;
         const auto name_color = enemy ? IM_COL32(232, 102, 94, 255) : neutral ? IM_COL32(238, 210, 96, 255) : IM_COL32(136, 214, 118, 255);
         const auto fill = enemy ? IM_COL32(178, 40, 30, 255) : neutral ? IM_COL32(210, 168, 40, 255) : IM_COL32(72, 166, 52, 255);
@@ -576,6 +772,18 @@ void TargetFrame::DrawPage()
     Toggle("Elite skill", &options.show_elite_skill, "Under the bar: the elite a boss is known to carry, or one you have seen the target use.");
     Toggle("Hide the game's own target bar", &options.hide_game_display, "Takes the original off the screen while this frame is switched on.");
     Toggle("Health in numbers", &options.show_health_points, "Only where the game lets the companion know a maximum.");
+    EndCard();
+
+    BeginCard("Casting and incoming damage", ICON_FA_MAGIC);
+    Toggle("Target cast bar", &options.target_cast, "Show the current skill below the target's effects.");
+    Toggle("Your cast bar", &options.player_cast);
+    if (options.player_cast) {
+        SliderFloat("Height above action bar", &options.cast_raise, 32.f, 300.f, "%.0f px");
+    }
+    Toggle("Incoming damage skills", &options.incoming_skills, "Show the last five skills the game reports damaging you.");
+    if (options.incoming_skills) {
+        SliderFloat("Distance right of centre", &options.incoming_offset, 40.f, 500.f, "%.0f px");
+    }
     EndCard();
 
     BeginCard("Effects", ICON_FA_MAGIC);
