@@ -295,39 +295,62 @@ namespace {
         }
     }
 
+    // A continuous gold wash behind a soft, irregular band of ink. Work in the
+    // reference's pixel coordinates, with the centre of the text at (0, 0).
+    constexpr int block_width = 144, block_height = 64;
+    IDirect3DTexture9** block_art = nullptr;
+
+    std::vector<uint32_t> BlockArt()
+    {
+        std::vector<uint32_t> pixels(block_width * block_height * 4);
+        const auto smooth = [](float t) {
+            t = std::clamp(t, 0.f, 1.f);
+            return t * t * (3.f - 2.f * t);
+        };
+        for (int j = 0; j < block_height * 2; ++j) {
+            for (int i = 0; i < block_width * 2; ++i) {
+                const float x = (i + .5f) * .5f - block_width * .5f;
+                const float y = (j + .5f) * .5f - block_height * .5f;
+                const float dx = std::abs(x + 32.f);
+                const float base = 22.f - .48f * dx - .007f * dx * dx;
+                const float inside = std::min({20.f - dx, y + 18.f, base - y});
+                const float gold = .97f * smooth((inside + 1.4f) / 2.8f);
+                const float shade = smooth((y + 17.f) / 39.f);
+
+                // Uneven feathering above and below the word, tapering beyond both ends.
+                const float wave = 1.3f * std::sin(x * .24f) + .65f * std::sin(x * .55f + y * .21f);
+                const float across = std::max(0.f, std::abs(x - 1.f) - 21.f) / 26.f;
+                const float down = (y - 1.f + wave) / (19.f + 2.f * std::sin(.15f * x));
+                const float cloud = .74f * smooth(1.08f - across * across - down * down);
+                const float paint = gold * (1.f - cloud);
+                const float opacity = cloud + paint;
+                if (opacity <= 0.f) {
+                    continue;
+                }
+                const auto channel = [&](float bright, float dark, float ink) {
+                    return static_cast<uint32_t>((std::lerp(bright, dark, shade) * paint + ink * cloud) / opacity + .5f);
+                };
+                pixels[j * block_width * 2 + i] = (static_cast<uint32_t>(opacity * 255.f + .5f) << 24) |
+                    (channel(252, 173, 31) << 16) | (channel(182, 111, 14) << 8) | channel(59, 39, 13);
+            }
+        }
+        return pixels;
+    }
+
     void DrawBlock(ImDrawList* list, ImVec2 centre, float scale, int alpha)
     {
-        // Reference at 1400p: 40 px shield, 18 px of exposed gold, 67 px of lettering.
         const auto font = Fonts::QuestItalic();
         constexpr auto label = "Block!";
         const float size = 22.f * scale;
         const auto extent = font->CalcTextSizeA(size, FLT_MAX, 0.f, label);
-        const float left = centre.x - extent.x * .5f - 14.f * scale;
-        if (const auto shield = Textures::FromAsset("gw2/menu/guild_hover.png"); shield && *shield) {
-            // Sample the four panels without the menu icon's black frame and cross.
-            const float middle = std::round(left + 15.5f * scale);
-            const float seam = std::round(centre.y - scale);
-            for (int side = 0; side < 2; ++side) {
-                const float x = side ? middle : left;
-                const float end = side ? left + 31.f * scale : middle;
-                const float u = (side ? 17.f : 6.f) / 32.f;
-                const float right = u + 10.f / 32.f;
-                list->AddImage(*shield, {x, centre.y - 14.f * scale}, {end, seam}, {u, 6.f / 32.f}, {right, 15.f / 32.f},
-                               IM_COL32(255, 181, 60, alpha * 94 / 100));
-                list->AddImage(*shield, {x, seam}, {end, centre.y + 17.f * scale}, {u, 17.f / 32.f}, {right, 30.f / 32.f},
-                               IM_COL32(255, 181, 60, alpha * 77 / 100));
-            }
+        if (block_art && *block_art) {
+            const float half_width = block_width * .5f * scale * 1080.f / 1400.f;
+            const float half_height = block_height * .5f * scale * 1080.f / 1400.f;
+            list->AddImage(*block_art, {centre.x - half_width, centre.y - half_height}, {centre.x + half_width, centre.y + half_height},
+                           {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 255, 255, alpha));
         }
-
         const ImVec2 origin{std::round(centre.x - extent.x * .5f), std::round(centre.y - extent.y * .5f)};
-        const auto outline = [&](float radius, ImU32 color) {
-            for (const auto delta : {ImVec2{-1,0}, ImVec2{1,0}, ImVec2{0,-1}, ImVec2{0,1}, ImVec2{-.7f,-.7f}, ImVec2{.7f,-.7f}, ImVec2{-.7f,.7f}, ImVec2{.7f,.7f}}) {
-                list->AddText(font, size, {origin.x + delta.x * radius, origin.y + delta.y * radius}, color, label);
-            }
-        };
-        outline(1.55f * scale, IM_COL32(255, 196, 101, alpha / 4));
-        outline(std::max(1.f, .8f * scale), IM_COL32(46, 13, 9, alpha * 3 / 4));
-        list->AddText(font, size, origin, IM_COL32(225, 105, 86, alpha), label);
+        list->AddText(font, size, origin, IM_COL32(230, 105, 84, alpha), label);
     }
 
     void Paint(ImDrawList* list, const Number& number, ImVec2 at, float t, float scale)
@@ -390,6 +413,8 @@ namespace {
 void CombatText::Init()
 {
     Settings::Register(Name(), &options);
+    block_art = Textures::NewSlot();
+    Textures::QueueArgb(block_art, BlockArt(), block_width * 2, block_height * 2);
     for (const auto token : combat_tokens) {
         const wchar_t key[] = {token, 0};
         CombatWord(key);
