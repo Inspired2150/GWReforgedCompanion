@@ -16,5 +16,10 @@ namespace SkillTooltip {
     // The description alone, numbers as ranges, for searching; empty until the game has put it into words
     std::string DescriptionOf(GW::Constants::SkillID skill_id);
 
+    // Writes every skill's rows of facts beside its short text to skill_facts.txt, to check them (/skillfacts). Game
+    // thread; StepReport is called every frame and does nothing until a report is asked for.
+    void StartReport();
+    void StepReport();
+
     void Shutdown();
 } // namespace SkillTooltip

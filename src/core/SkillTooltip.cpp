@@ -1,11 +1,14 @@
 #include "Common.h"
 
+#include <fstream>
+
 #include <GWCA/Constants/Skills.h>
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Attribute.h>
 #include <GWCA/GameEntities/Skill.h>
 #include <GWCA/Managers/AgentMgr.h>
+#include <GWCA/Managers/ChatMgr.h>
 #include <GWCA/Managers/SkillbarMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 
@@ -13,14 +16,22 @@
 #include "Fonts.h"
 #include "GameData.h"
 #include "GwTooltip.h"
+#include "Log.h"
+#include "Paths.h"
+#include "SkillFacts.h"
 #include "SkillTooltip.h"
+#include "Text.h"
 #include "Textures.h"
+#include "../ui/EffectIcon.h"
 
 namespace {
     // stand-ins the game prints where a number depends on a rank we do not know; swapped for ranges afterwards
     constexpr uint32_t kUnknown[3] = {991, 992, 993};
 
-    std::map<std::pair<uint32_t, int>, std::unique_ptr<EncString>> descriptions;
+    using Descriptions = std::map<std::pair<uint32_t, int>, std::unique_ptr<EncString>>;
+    Descriptions descriptions;
+    Descriptions concise_texts;
+    std::map<std::pair<uint32_t, int>, std::vector<SkillFacts::Fact>> facts;
 
     const char* KindName(const GW::Constants::SkillType type)
     {
@@ -58,11 +69,11 @@ namespace {
         return {{skill.scale0, skill.bonusScale0, skill.duration0}, {skill.scale15, skill.bonusScale15, skill.duration15}};
     }
 
-    // The description as the game encodes it, with its three numbers filled in
-    std::wstring Encode(const GW::Skill& skill, const int rank)
+    // One of a skill's texts (its description, or the short one) as the game encodes it, with its three numbers filled in
+    std::wstring Encode(const GW::Skill& skill, const int rank, const uint32_t text_id)
     {
         wchar_t id[16] = {};
-        if (!skill.description || !GW::UI::UInt32ToEncStr(skill.description, id, std::size(id))) {
+        if (!text_id || !GW::UI::UInt32ToEncStr(text_id, id, std::size(id))) {
             return {};
         }
         std::wstring encoded = id;
@@ -80,17 +91,9 @@ namespace {
         return encoded;
     }
 
-    std::string Description(const GW::Constants::SkillID skill_id, const GW::Skill& skill, const int rank)
+    // With ranges where the rank is not known
+    std::string Ranged(std::string text, const GW::Skill& skill, const int rank)
     {
-        auto& entry = descriptions[{static_cast<uint32_t>(skill_id), rank}];
-        if (!entry) {
-            const auto encoded = Encode(skill, rank);
-            if (encoded.empty()) {
-                return {};
-            }
-            entry = std::make_unique<EncString>(encoded.c_str());
-        }
-        auto text = entry->string();
         if (rank < 0) {
             const auto numbers = NumbersOf(skill);
             for (int i = 0; i < 3; i++) {
@@ -106,6 +109,93 @@ namespace {
         }
         return text;
     }
+
+    std::string Words(Descriptions& kept, const GW::Constants::SkillID skill_id, const GW::Skill& skill, const int rank, const uint32_t text_id)
+    {
+        auto& entry = kept[{static_cast<uint32_t>(skill_id), rank}];
+        if (!entry) {
+            const auto encoded = Encode(skill, rank, text_id);
+            if (encoded.empty()) {
+                return {};
+            }
+            entry = std::make_unique<EncString>(encoded.c_str());
+        }
+        return Ranged(entry->string(), skill, rank);
+    }
+
+    std::string Description(const GW::Constants::SkillID skill_id, const GW::Skill& skill, const int rank) { return Words(descriptions, skill_id, skill, rank, skill.description); }
+
+    // a duration standing alone is a condition's, for what strikes once and leaves nothing of its own on anyone
+    bool ConditionLasts(const GW::Skill& skill)
+    {
+        using GW::Constants::SkillType;
+        return skill.type == SkillType::Attack || skill.type == SkillType::PetAttack || skill.type == SkillType::Signet || skill.type == SkillType::Spell || skill.type == SkillType::Skill || skill.type == SkillType::Skill2;
+    }
+
+    // The rows of facts under a skill, read from its short description; kept once the game has put that into words
+    const std::vector<SkillFacts::Fact>& FactsOf(const GW::Constants::SkillID skill_id, const GW::Skill& skill, const int rank)
+    {
+        static const std::vector<SkillFacts::Fact> none;
+        const std::pair<uint32_t, int> key{static_cast<uint32_t>(skill_id), rank};
+        if (const auto found = facts.find(key); found != facts.end()) {
+            return found->second;
+        }
+        const auto concise = Words(concise_texts, skill_id, skill, rank, skill.concise);
+        if (concise.empty()) {
+            return none;
+        }
+        return facts.emplace(key, SkillFacts::From(concise, ConditionLasts(skill))).first->second;
+    }
+
+    GW::Constants::SkillID ConditionSkill(const std::string& name)
+    {
+        using GW::Constants::SkillID;
+        const std::pair<const char*, SkillID> conditions[] = {{"Bleeding", SkillID::Bleeding}, {"Blind", SkillID::Blind}, {"Burning", SkillID::Burning}, {"Cracked Armor", SkillID::Cracked_Armor},
+                                                              {"Crippled", SkillID::Crippled}, {"Dazed", SkillID::Dazed}, {"Deep Wound", SkillID::Deep_Wound}, {"Disease", SkillID::Disease},
+                                                              {"Poison", SkillID::Poison}, {"Weakness", SkillID::Weakness}};
+        for (const auto& [known, id] : conditions) {
+            if (name == known) {
+                return id;
+            }
+        }
+        return SkillID::No_Skill;
+    }
+
+    // the picture before a row: the condition's own, as a shield, or one of Guild Wars 2's for its facts
+    void FactPicture(ImDrawList* draw_list, const SkillFacts::Fact& fact, const ImVec2& at, const float side)
+    {
+        using SkillFacts::Kind;
+        if (fact.kind == Kind::Condition) {
+            EffectIcon::Draw(draw_list, {ConditionSkill(fact.what), EffectIcon::Kind::Condition}, at, {at.x + side, at.y + side}, false);
+            return;
+        }
+        const char* picture = "gw2/facts/duration.png";
+        switch (fact.kind) {
+            case Kind::Damage:
+            case Kind::BonusDamage: picture = "gw2/facts/damage.png"; break;
+            case Kind::Healing: picture = "gw2/facts/healing.png"; break;
+            case Kind::LifeSteal: picture = "gw2/facts/life_steal.png"; break;
+            case Kind::Regeneration: picture = "gw2/facts/regeneration.png"; break;
+            case Kind::Degeneration: picture = "gw2/facts/degeneration.png"; break;
+            case Kind::EnergyGain:
+            case Kind::EnergySteal:
+            case Kind::EnergyLoss:
+            case Kind::EnergyRegeneration:
+            case Kind::EnergyDegeneration: picture = "gw2/tooltip/energy.png"; break;
+            case Kind::Radius: picture = "gw2/facts/radius.png"; break;
+            case Kind::Knockdown: picture = "gw2/facts/knockdown.png"; break;
+            case Kind::Interrupt: picture = "gw2/facts/interrupt.png"; break;
+            case Kind::ArmorPenetration: picture = "gw2/facts/penetration.png"; break;
+            case Kind::Speed: picture = "gw2/facts/speed.png"; break;
+            case Kind::Slow: picture = "gw2/facts/slow.png"; break;
+            case Kind::SpiritLevel: picture = "gw2/facts/spirit.png"; break;
+            default: break;
+        }
+        if (const auto texture = Textures::FromAsset(picture); texture && *texture) {
+            draw_list->AddImage(*texture, at, {at.x + side, at.y + side});
+        }
+    }
+
     std::map<uint32_t, std::unique_ptr<EncString>> attribute_names;
 
     struct Rank {
@@ -250,6 +340,7 @@ namespace {
             note += " " + attribute + (rank >= 0 ? " " + std::to_string(rank) : std::string()) + ".";
         }
         paragraphs.push_back({note, italic, body_size, IM_COL32(187, 187, 187, 255), 11.f * k});
+        const auto facts_after = paragraphs.size(); // the rows of facts come here
         if (remaining > 0.f && remaining < 100000.f) {
             paragraphs.push_back({std::format("{:.0f} seconds left", std::ceil(remaining)), regular, body_size, IM_COL32(158, 220, 140, 255), 8.f * k});
         }
@@ -262,10 +353,41 @@ namespace {
         for (const auto& paragraph : paragraphs) {
             width = std::max(width, std::min(widest, extent(paragraph.font, paragraph.size, paragraph.text, widest).x));
         }
+        // a row of facts: its picture, the line beside it, and under the line what it depends on
+        struct FactRow {
+            const SkillFacts::Fact* fact;
+            std::string line;
+        };
+        std::vector<FactRow> rows;
+        const auto picture_side = std::round(22.f * k);
+        const auto fact_indent = picture_side + 7.f * k;
+        const auto note_size = 14.f * k;
+        if (GwTooltip::Look().facts) {
+            for (const auto& fact : FactsOf(skill_id, skill, rank)) {
+                rows.push_back({&fact, SkillFacts::Line(fact)});
+                width = std::max(width, fact_indent + std::min(widest - fact_indent, extent(regular, body_size, rows.back().line).x));
+                if (!fact.note.empty()) {
+                    width = std::max(width, fact_indent + std::min(widest - fact_indent, extent(italic, note_size, fact.note).x));
+                }
+            }
+        }
         width = std::ceil(std::max(width, 220.f * k));
         auto height = title_size;
         for (const auto& paragraph : paragraphs) {
             height += paragraph.gap + extent(paragraph.font, paragraph.size, paragraph.text, width).y;
+        }
+        const auto row_height = [&](const FactRow& row) {
+            auto text_height = extent(regular, body_size, row.line, width - fact_indent).y;
+            if (!row.fact->note.empty()) {
+                text_height += extent(italic, note_size, row.fact->note, width - fact_indent).y;
+            }
+            return std::max(picture_side, text_height) + 4.f * k;
+        };
+        if (!rows.empty()) {
+            height += 8.f * k;
+            for (const auto& row : rows) {
+                height += row_height(row);
+            }
         }
         const ImVec2 size{width + pad * 2.f, std::ceil(height) + pad * 2.f};
 
@@ -301,7 +423,26 @@ namespace {
                 x -= 9.f * k;
             }
             auto y = origin.y + title_size;
-            for (const auto& paragraph : paragraphs) {
+            for (size_t i = 0; i <= paragraphs.size(); i++) {
+                if (i == facts_after && !rows.empty()) {
+                    y += 8.f * k;
+                    for (const auto& row : rows) {
+                        const float tall = row_height(row);
+                        FactPicture(draw_list, *row.fact, {std::round(origin.x), std::round(y)}, picture_side);
+                        const auto line_height = extent(regular, body_size, row.line, width - fact_indent).y;
+                        // a line with nothing under it sits level with its picture
+                        const float line_y = row.fact->note.empty() && line_height < picture_side ? y + (picture_side - line_height) / 2.f : y;
+                        GwTooltip::Text(draw_list, regular, body_size, {origin.x + fact_indent, line_y}, IM_COL32(178, 174, 166, 255), row.line, width - fact_indent);
+                        if (!row.fact->note.empty()) {
+                            GwTooltip::Text(draw_list, italic, note_size, {origin.x + fact_indent, y + line_height}, IM_COL32(146, 140, 128, 255), row.fact->note, width - fact_indent);
+                        }
+                        y += tall;
+                    }
+                }
+                if (i == paragraphs.size()) {
+                    break;
+                }
+                const auto& paragraph = paragraphs[i];
                 y += paragraph.gap;
                 GwTooltip::Text(draw_list, paragraph.font, paragraph.size, {origin.x, y}, paragraph.color, paragraph.text, width);
                 y += extent(paragraph.font, paragraph.size, paragraph.text, width).y;
@@ -338,8 +479,81 @@ std::string SkillTooltip::DescriptionOf(const GW::Constants::SkillID skill_id)
     return skill ? Description(skill_id, *skill, -1) : std::string();
 }
 
+namespace {
+    struct Reported {
+        uint32_t id = 0;
+        std::unique_ptr<EncString> name, concise;
+        bool lasts = false;
+    };
+    // all on the game's thread
+    std::vector<Reported> report;
+    size_t report_asked = 0;
+    ULONGLONG report_since = 0;
+    constexpr int REPORT_RANK = 12;
+
+    void Say(const std::wstring& words) { GW::Chat::WriteChat(GW::Chat::Channel::CHANNEL_MODERATOR, words.c_str(), L"GW Companion"); }
+}
+
+void SkillTooltip::StartReport()
+{
+    report.clear();
+    report_asked = 0;
+    for (uint32_t id = 1; id < 3600; id++) {
+        const auto skill = GW::SkillbarMgr::GetSkillConstantData(static_cast<GW::Constants::SkillID>(id));
+        if (skill && static_cast<uint32_t>(skill->skill_id) == id && skill->IsPlayable() && skill->concise && skill->name) {
+            report.push_back({id, nullptr, nullptr, ConditionLasts(*skill)});
+        }
+    }
+    report_since = GetTickCount64();
+    Say(std::format(L"Reading {} skills; this takes a few seconds.", report.size()));
+}
+
+void SkillTooltip::StepReport()
+{
+    if (report.empty()) {
+        return;
+    }
+    // the game is asked for a few texts at a time
+    for (int i = 0; i < 40 && report_asked < report.size(); i++, report_asked++) {
+        auto& entry = report[report_asked];
+        const auto skill = GW::SkillbarMgr::GetSkillConstantData(static_cast<GW::Constants::SkillID>(entry.id));
+        entry.name = std::make_unique<EncString>(skill->name);
+        entry.concise = std::make_unique<EncString>(Encode(*skill, REPORT_RANK, skill->concise).c_str());
+        entry.name->string();
+        entry.concise->string();
+    }
+    if (report_asked < report.size()) {
+        return;
+    }
+    const bool waiting = std::ranges::any_of(report, [](const Reported& entry) { return entry.name->IsDecoding() || entry.concise->IsDecoding(); });
+    if (waiting && GetTickCount64() - report_since < 60000) {
+        return;
+    }
+    const auto path = Paths::Data() / L"skill_facts.txt";
+    std::ofstream file(path, std::ios::binary);
+    for (auto& entry : report) {
+        const auto concise = entry.concise->string();
+        file << entry.id << '\t' << entry.name->string() << '\t' << (entry.lasts ? 1 : 0) << '\t' << concise << '\t';
+        bool first = true;
+        for (const auto& fact : SkillFacts::From(concise, entry.lasts)) {
+            file << (first ? "" : " | ") << SkillFacts::Line(fact);
+            if (!fact.note.empty()) {
+                file << " [" << fact.note << "]";
+            }
+            first = false;
+        }
+        file << "\r\n";
+    }
+    Log::Log("skill facts: %zu skills written", report.size());
+    Say(std::format(L"{} skills written to Documents\\GWReforgedCompanion\\skill_facts.txt", report.size()));
+    report.clear();
+}
+
 void SkillTooltip::Shutdown()
 {
+    report.clear();
+    facts.clear();
+    concise_texts.clear();
     descriptions.clear();
     attribute_names.clear();
 }

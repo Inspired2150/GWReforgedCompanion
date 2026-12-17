@@ -105,8 +105,8 @@ namespace {
         }
     }
 
-    // Words in their colours, wrapped to a width. Returns the height used.
-    float Rich(const Place& place, const float x, const float y, const float width, const float size, const std::vector<GwTooltip::Span>& spans, const ImU32 base)
+    // Words in their colours, wrapped to a width. Returns the height used; with `draw` off, only that.
+    float Rich(const Place& place, const float x, const float y, const float width, const float size, const std::vector<GwTooltip::Span>& spans, const ImU32 base, const bool draw = true)
     {
         const auto step = size * 1.25f;
         float at_x = 0.f;
@@ -125,7 +125,9 @@ namespace {
                     at_x = 0.f;
                     at_y += step;
                 }
-                Write(place, x + at_x, y + at_y, size, colour, word);
+                if (draw) {
+                    Write(place, x + at_x, y + at_y, size, colour, word);
+                }
                 at_x += wide;
             }
         }
@@ -510,17 +512,20 @@ namespace {
             Write(place, 892.f, 246.f, 15.f, WHITE, "Rewards");
             float y = 278.f;
             for (const auto& reward : rewards) {
-                const auto lines = WidthOf(place, 14.f, reward.words) > 150.f ? 2 : 1;
-                const float tall = lines == 2 ? 52.f : 40.f;
+                // each box is as tall as its words come to, which wrap to its width; one with no picture uses the room left for it
+                const float text_x = reward.art ? 926.f : 892.f;
+                const float text_wide = BODY_RIGHT - text_x - 6.f;
+                const float text_tall = Rich(place, text_x, y, text_wide, 14.f, {{reward.words, CREAM}}, CREAM, false);
+                const float tall = std::max(40.f, text_tall + 14.f);
+                if (y + tall > BOTTOM) {
+                    break;
+                }
                 Plate(place, 882.f, y, BODY_RIGHT, y + tall, 130);
                 if (reward.art) {
                     Image(place, reward.art, 888.f, y + (tall - 30.f) / 2.f, 30.f);
                 }
-                Rich(place, 926.f, y + (tall - 18.f * static_cast<float>(lines)) / 2.f + 1.f, BODY_RIGHT - 926.f - 4.f, 14.f, {{reward.words, CREAM}}, CREAM);
+                Rich(place, text_x, y + (tall - text_tall) / 2.f + 1.f, text_wide, 14.f, {{reward.words, CREAM}}, CREAM);
                 y += tall + 4.f;
-                if (y > BOTTOM - 40.f) {
-                    break;
-                }
             }
         }
 

@@ -55,7 +55,7 @@ namespace {
     // The same marks the game keeps for an item's name colour
     ImU32 ColorFor(const GW::Item* item)
     {
-        if (options.valuable && Prices::ForItem(item) >= static_cast<uint32_t>(std::max(options.valuable_price, 1))) {
+        if (options.valuable && Prices::StackWorth(item) >= static_cast<uint32_t>(std::max(options.valuable_price, 1))) {
             return options.valuable_color.value;
         }
         if (item->interaction & 0x10) {
@@ -419,7 +419,7 @@ void LootBeams::DrawPage()
     quality("White items", &options.white, options.white_color);
     quality("Valuables by price", &options.valuable, options.valuable_color);
     if (options.valuable) {
-        SliderInt("Worth at least", &options.valuable_price, 100, 20000, "%d g", "What the trader pays: materials such as ectoplasm, runes, dyes.");
+        SliderInt("Worth at least", &options.valuable_price, 100, 20000, "%d g", "What the trader pays for the whole stack: materials such as ectoplasm, runes, dyes. Common materials are counted at their price for ten.");
     }
     EndCard();
 

@@ -9,6 +9,7 @@ namespace GwTooltip {
         float shade = 0.f;      // 0 the art as it is, 1 a solid dark back
         bool below = false;     // under the cursor, where there is room, and not above it
         float distance = 30.f;  // clear of the cursor, in the units of a screen 1440 high
+        bool facts = true;      // rows of facts under a skill's description
     };
     Style& Look();
 

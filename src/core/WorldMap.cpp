@@ -2,6 +2,7 @@
 
 #include <fstream>
 #include <queue>
+#include <set>
 #include <unordered_map>
 
 #include <glaze/glaze.hpp>
@@ -560,6 +561,20 @@ GW::Constants::MapID WorldMap::LockedOnTheWay(const GW::Constants::MapID from, c
                 break;
             }
         }
+    }
+    // once for each lock it names, what the game says of the map, so that a lock that is wrong can be seen to be
+    static std::set<std::pair<uint32_t, uint32_t>> told;
+    if (answer.locked != GW::Constants::MapID::None && told.emplace(static_cast<uint32_t>(answer.locked), static_cast<uint32_t>(to)).second) {
+        const auto info = GW::Map::GetMapInfo(answer.locked);
+        std::string route;
+        for (const auto step : path) {
+            route += std::format(" {}{}", static_cast<uint32_t>(step), GW::Map::GetIsMapUnlocked(step) ? "+" : "-");
+        }
+        using Map = GW::Constants::MapID;
+        const auto state = [](const Map id) { return GW::Map::GetIsMapUnlocked(id) ? "unlocked" : "locked"; };
+        Log::Log("world map: lock on the way from %u to %u is map %u (type %d, campaign %d, the game says %s); route (+ unlocked, - locked):%s; Abaddon's Gate %s, Gate of Pain %s, Gate of Anguish %s",
+                 static_cast<uint32_t>(from), static_cast<uint32_t>(to), static_cast<uint32_t>(answer.locked), info ? static_cast<int>(info->type) : -1, info ? static_cast<int>(info->campaign) : -1,
+                 state(answer.locked), route.c_str(), state(Map::Abaddons_Gate), state(Map::Gate_of_Pain), state(Map::Gate_of_Anguish_elite_mission));
     }
     return answer.locked;
 }

@@ -53,9 +53,9 @@ full-width paintings for all 42 attributes across the ten professions. The skill
 - Load a saved Guild Wars template or use **Paste code** and **Copy code** to share builds. If you lack any skills,
   the Build page lists them when you load the template.
 
-### Skill tooltips (development preview)
+### Skill tooltips
 
-The icon rows below the skill descriptions are in development and are not included in v0.9.1.
+New in v0.9.3, below each skill description, and switched off in settings if you prefer the plain text:
 **Facts under skills** reads English skill descriptions to show effects and their conditions at the displayed rank.
 
 | Call of Haste | Signet of Clumsiness |
@@ -102,6 +102,9 @@ The icon rows below the skill descriptions are in development and are not includ
   have a pet, its bar sits above it with fight, guard and avoid combat buttons.
 - A target frame with name, level and health, and the conditions, hexes and enchantments on your target. Each
   effect's outline runs down as the effect runs out.
+- Combat text: damage you take and deal, healing, critical hits and blocked attacks flash at the point of impact.
+- A damage monitor of its own, in its own settings page, for the skills that have just damaged you. Hover a row for
+  the skill, and set its place, size, how many rows and how long they stay.
 - An experience bar, with the skill points you have earned.
 - A damage meter with a bar per player and a breakdown by skill and target. It keeps counting across zones until you
   reset it yourself.
@@ -124,6 +127,11 @@ The icon rows below the skill descriptions are in development and are not includ
   place is on another continent. It leads to a dungeon's entrance too (a guess from where the dungeon's icon is on the
   world map, when the data does not know it), and when there is no way on foot from where you are, it names the
   unlocked town to travel to by the map first.
+- Every portal the data knows is marked on the minimap and mission map, with where it leads and whether it is one-way
+  (the Domain of Anguish's four are told apart). Right-click near one and choose **Lead me to** to follow a line there.
+  Statues and monuments are marked too.
+- **Daily Quests** (a page in the Companion window) shows today's Zaishen Mission, Bounty and Vanquish quests, whether
+  their zones are open to you, and buttons to travel there or be led there.
 - Fast travel: hold a key to open a wheel of your cities and let go to travel there.
 - On the world map every dungeon is marked clearly, you can hover and right-click quest markers to make a quest
   active, and see where the elite skill bosses are, filtered by profession and by whether you have the skill. A panel in the top left corner shows how much
@@ -132,7 +140,8 @@ The icon rows below the skill descriptions are in development and are not includ
 - A quest tracker that shows your active quest, the closest story quest with what is left on it, and the other quests
   in the zone. Steps are listed in the order of the quest log, with finished ones struck through and greyed. A goal of
   faction points shows how many you have against how many it asks for, and pointing at a step shows the quest's own
-  text and reward. In a mission or dungeon it leads with the area's objectives. It also warns you when the way to a quest leads through a mission you have not unlocked. The place
+  text and reward. In a mission or dungeon it leads with the area's objectives. It also warns you when the way to a quest leads through a mission you have not unlocked, says how to open the Gate of Anguish, and
+  turns its "travel to" lines into links you can click where travelling is allowed. The place
   the game marks for the quest you are following is remembered, so quests you are not following can later be shown
   where they go.
 
@@ -182,9 +191,11 @@ The icon rows below the skill descriptions are in development and are not includ
 **Tooltips**
 - Skills, items, things lying on the ground and map icons get tooltips in the Guild Wars 2 style, which fade in above
   the cursor.
+- Elite skill bosses on the world map say when a boss is only there during a quest, in a mission or in a dungeon.
 - Item tooltips name the rarity and show runes, insignias and weapon upgrades the way Guild Wars 2 shows runes and
   sigils, empty places included. They also say how many you have in the vault, list salvage materials and which quest a
-  quest item belongs to, and can show what traders pay for runes, insignias, dyes and materials.
+  quest item belongs to, and can show what traders pay for runes, insignias, dyes and materials. Upgrades also show
+  what they can roll, such as `[10-15%]`, where that is known.
 
 Everything is set up from the GW Companion window, which opens from its floating button.
 

@@ -16,4 +16,12 @@ namespace QuestMarkers {
 
     // Where the quest was last seen to lead: the map, and the position on it. False for a quest that has not been followed.
     bool Latest(GW::Constants::QuestID quest, GW::Constants::MapID& map, GW::Vec2f& position);
+
+    struct Place {
+        GW::Constants::MapID map{};
+        GW::Vec2f position{};
+        uint64_t when = 0; // seconds since 1970
+    };
+    // Every place the quest has been seen to lead to, the latest first.
+    std::vector<Place> Remembered(GW::Constants::QuestID quest);
 } // namespace QuestMarkers

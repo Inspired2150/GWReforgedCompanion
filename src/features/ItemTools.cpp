@@ -574,6 +574,39 @@ namespace {
         return false;
     }
 
+    std::wstring WithCommas(uint32_t number)
+    {
+        auto text = std::to_wstring(number);
+        for (int at = static_cast<int>(text.size()) - 3; at > 0; at -= 3) {
+            text.insert(static_cast<size_t>(at), L",");
+        }
+        return text;
+    }
+
+    // One line: what a trader pays for the whole of it (a stack of materials, or the upgrades an item carries)
+    void AppendTraderLine(const GW::Item* item, std::wstring& description)
+    {
+        uint32_t worth = 0;
+        if (item->type == GW::Constants::ItemType::Materials_Zcoins) {
+            worth = Prices::StackWorth(item);
+        }
+        else {
+            std::string first_name;
+            for (unsigned index = 0; index < 2; index++) {
+                std::string name;
+                const auto price = Prices::ForItem(item, &name, index);
+                if (price && !(index == 1 && name == first_name)) {
+                    first_name = name;
+                    worth += price;
+                }
+            }
+        }
+        if (worth) {
+            const auto line = Literal(L"Trader pays " + WithCommas(worth) + L" gold");
+            AppendSection(description, Coloured(line, worth > options.high_price_threshold ? options.high_price_color.value : options.price_color.value));
+        }
+    }
+
     // What a trader pays for it (not what a merchant does: that is the item's own value, under the tooltip)
     void AppendPriceInfo(const GW::Item* item, std::wstring& description)
     {
@@ -641,7 +674,7 @@ namespace {
     {
         GW::Hook::EnterHook();
         description_original(item_id, flags, quantity, unknown, out_name, out_description);
-        if (out_description && (options.show_salvage_info || options.show_quest_info || options.show_trader_prices || options.show_stored)) {
+        if (out_description && (options.show_salvage_info || options.show_quest_info || options.show_trader_prices || options.show_trader_short || options.show_stored)) {
             if (*out_description != built_description.data()) {
                 built_description.assign(*out_description ? *out_description : L"");
             }
@@ -655,6 +688,9 @@ namespace {
                 }
                 if (options.show_trader_prices) {
                     AppendPriceInfo(item, built_description);
+                }
+                else if (options.show_trader_short) {
+                    AppendTraderLine(item, built_description);
                 }
                 if (options.show_quest_info) {
                     AppendQuestInfo(item, built_description);
@@ -2300,6 +2336,19 @@ void ItemTools::IdentifyAll(const uint32_t kit_id)
 {
     OnGame([kit_id] { StartBatch(Job::Identify, kit_id, 0); });
 }
+bool ItemTools::CanTakeUpgrades(const GW::Item* item, const GW::Item* kit)
+{
+    if (!item || !kit || !item->bag || item->bag->bag_type != GW::Constants::BagType::Equipped || !::IsArmor(item) || ::IsGreen(item)) {
+        return false;
+    }
+    if (!::IsSalvageKit(kit) || ::IsLesserKit(kit)) {
+        return false;
+    }
+    std::string upgrade;
+    Prices::ForItem(item, &upgrade, 0); // the game's runes and insignias, by their marks on the piece
+    return !upgrade.empty();
+}
+
 bool ItemTools::CanBeSalvaged(const GW::Item* item) { return item && item->bag && item->bag->IsInventoryBag() && ::IsSalvagable(item); }
 
 std::wstring ItemTools::TooltipExtras(const GW::Item* item)
@@ -2316,6 +2365,9 @@ std::wstring ItemTools::TooltipExtras(const GW::Item* item)
     }
     if (options.show_trader_prices) {
         AppendPriceInfo(item, description);
+    }
+    else if (options.show_trader_short) {
+        AppendTraderLine(item, description);
     }
     if (options.show_quest_info) {
         AppendQuestInfo(item, description);
@@ -2428,7 +2480,7 @@ void ItemTools::Update(float)
     StepBatch();
     StepMoves();
     FlushCapturedTexts();
-    if (options.show_trader_prices) {
+    if (options.show_trader_prices || options.show_trader_short) {
         Prices::Update();
         if (Prices::TakeChanged()) {
             if (const auto hovered = GW::Items::GetHoveredItem()) {
@@ -2572,8 +2624,9 @@ void ItemTools::DrawPage()
     if (options.show_salvage_info) {
         ColorRow("Salvage text color", &options.salvage_color.value);
     }
-    Toggle("Trader prices", &options.show_trader_prices, "What a trader pays for runes, insignias, dyes and materials, from the shared price list at kamadan.gwtoolbox.com. Only the list is requested; nothing about you or your game is sent.");
-    if (options.show_trader_prices) {
+    Toggle("Trader price, one line", &options.show_trader_short, "A line such as \"Trader pays 2,520 gold\" for the whole stack of a material, or for the runes and dyes on an item. From the shared price list at kamadan.gwtoolbox.com; only the list is requested, nothing about you or your game.");
+    Toggle("Trader prices, in full", &options.show_trader_prices, "What a trader pays for runes, insignias, dyes and materials, from the shared price list at kamadan.gwtoolbox.com. Only the list is requested; nothing about you or your game is sent.");
+    if (options.show_trader_prices || options.show_trader_short) {
         ColorRow("Price text color", &options.price_color.value);
         ColorRow("High price color", &options.high_price_color.value);
         SliderInt("High price from", reinterpret_cast<int*>(&options.high_price_threshold), 100, 50000, "%d gold", "Prices above this are shown in the high price color.");

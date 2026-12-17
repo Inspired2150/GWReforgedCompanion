@@ -13,6 +13,7 @@
 
 #include "../core/EncString.h"
 #include "../core/QuestGuard.h"
+#include "../core/QuestHints.h"
 #include "../core/QuestMarkers.h"
 #include "../core/GameData.h"
 #include "../core/Input.h"
@@ -174,17 +175,62 @@ namespace {
             destination.is_quest = true;
             destination.map = active->map_to != GW::Constants::MapID::None ? active->map_to : GW::Map::GetMapID();
             bool found = false;
+            if (!marker_finite && destination.map == GW::Map::GetMapID()) {
+                // the game gives no marker here, but the objective may name the way: a portal of this area
+                const auto here = GameData::MapName(destination.map);
+                GW::Vec2f portal{};
+                bool exact = false;
+                if (here && QuestHints::PortalFor(QuestTracker::ActiveObjectiveText(), here->string(), portal)) {
+                    found = WorldMap::PositionOnWorldMap(destination.map, portal, destination.world, exact);
+                    destination.valid = found;
+                    if (found) {
+                        return destination;
+                    }
+                }
+            }
             if (marker_finite) {
                 bool exact = false;
                 found = WorldMap::PositionOnWorldMap(destination.map, {active->marker.x, active->marker.y}, destination.world, exact);
             }
             if (!found) {
                 // the game gives no marker for it now, but it has been seen to lead somewhere
-                GW::Constants::MapID learned_map{};
-                GW::Vec2f learned{};
+                // Where it has pointed before: of those on this map the newest that you can walk to from here, since a map like the
+                // Domain of Anguish is in sections shut off from each other and the newest may be in one you are not in
+                const auto places = QuestMarkers::Remembered(active->quest_id);
+                const auto grid = MapGrid::Current();
+                const auto on_reachable_ground = [&grid](const GW::Vec2f& at) {
+                    if (!grid || grid->cell <= 0.f) {
+                        return false;
+                    }
+                    const int x = static_cast<int>((at.x - grid->min_x) / grid->cell), y = static_cast<int>((at.y - grid->min_y) / grid->cell);
+                    for (int dy = -1; dy <= 1; dy++) {
+                        for (int dx = -1; dx <= 1; dx++) {
+                            if (grid->Walkable(x + dx, y + dy) && grid->walkable[static_cast<size_t>(y + dy) * grid->width + x + dx] == 1) {
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                };
+                const QuestMarkers::Place* chosen = nullptr;
+                for (const auto& place : places) {
+                    if (place.map == GW::Map::GetMapID() && on_reachable_ground(place.position)) {
+                        chosen = &place;
+                        break;
+                    }
+                }
+                if (!chosen) {
+                    // on another map, any place will do; on this one a place you cannot walk to is no use
+                    for (const auto& place : places) {
+                        if (place.map != GW::Map::GetMapID()) {
+                            chosen = &place;
+                            break;
+                        }
+                    }
+                }
                 bool exact = false;
-                if (QuestMarkers::Latest(active->quest_id, learned_map, learned) && WorldMap::PositionOnWorldMap(learned_map, learned, destination.world, exact)) {
-                    destination.map = learned_map;
+                if (chosen && WorldMap::PositionOnWorldMap(chosen->map, chosen->position, destination.world, exact)) {
+                    destination.map = chosen->map;
                     found = true;
                 }
             }

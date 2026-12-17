@@ -586,9 +586,10 @@ namespace {
         const auto min = view.At(dx, dy);
         const auto max = view.At(dx + size, dy + size);
         // while a kit waits for an item, the items it can be used on are lit
-        if (const auto kit_id = kit_pending.load(); kit_id && item && spot.kind == Spot::BagSlot && item->item_id != kit_id) {
+        if (const auto kit_id = kit_pending.load(); kit_id && item && (spot.kind == Spot::BagSlot || spot.kind == Spot::Equipment) && item->item_id != kit_id) {
             if (const auto kit = ItemTools::KitInBags(kit_id)) {
-                highlight = highlight || (ItemTools::IsIdentificationKit(kit) ? ItemTools::CanBeIdentified(item) : ItemTools::CanBeSalvaged(item));
+                highlight = highlight || (ItemTools::IsIdentificationKit(kit) ? spot.kind == Spot::BagSlot && ItemTools::CanBeIdentified(item)
+                                                                              : ItemTools::CanBeSalvaged(item) || ItemTools::CanTakeUpgrades(item, kit));
             }
         }
         if (bags_style) {
@@ -720,7 +721,7 @@ namespace {
                 hovered_drop = spot;
                 draw_list->AddRect(min, max, GOLD, 0.f, 0, 2.f);
             }
-            if (const auto kit_id = kit_pending.load(); kit_id && item && result.clicked && item->item_id != kit_id && spot.kind == Spot::BagSlot) {
+            if (const auto kit_id = kit_pending.load(); kit_id && item && result.clicked && item->item_id != kit_id && (spot.kind == Spot::BagSlot || spot.kind == Spot::Equipment)) {
                 UseKitOn(kit_id, item->item_id);
                 kit_pending.store(0);
                 result.clicked = false;
@@ -1278,6 +1279,87 @@ namespace {
         return line.starts_with(lead) ? std::atoi(line.c_str() + std::strlen(lead)) : -1;
     }
 
+    // What a weapon's or off-hand's bonus can roll, for a line of its text; empty when that is not known. From the Guild
+    // Wars Wiki's inscription lists; where they disagree or say nothing, there is no range here.
+    // `where`: a line the item has of itself, one an inscription gives, or one an upgrade (staff head, wrapping, handle...) gives.
+    enum class Where { Own, Inscription, Upgrade };
+
+    std::string RollRange(std::string line, const Where where, const bool staff)
+    {
+        std::ranges::transform(line, line.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const auto says = [&line](const char* words) { return line.find(words) != std::string::npos; };
+        if (line.starts_with("damage +")) {
+            if (says("health is above") || says("enchanted") || says("in a stance") || says("vs. hexed")) {
+                return "10-15%";
+            }
+            if (says("health is below") || says("while hexed")) {
+                return "10-20%";
+            }
+        }
+        else if (line.starts_with("armor +")) {
+            // a shield handle's or staff wrapping's own
+            if (where == Where::Upgrade) {
+                if (says("vs. physical damage") || says("vs. elemental damage")) {
+                    return "4-7";
+                }
+                if (line.find('(') == std::string::npos) {
+                    return "4-5";
+                }
+            }
+            if (says("health is above") || says("while attacking") || says("while casting") || says("while enchanted")) {
+                return "4-5";
+            }
+            if (says("health is below") || says("while hexed")) {
+                return "5-10";
+            }
+            for (const char* kind : {"fire", "cold", "lightning", "earth", "blunt", "slashing", "piercing"}) {
+                if (says((std::string("vs. ") + kind + " damage").c_str())) {
+                    return "5-10";
+                }
+            }
+        }
+        else if (line.starts_with("received physical damage -")) {
+            if (says("while enchanted")) {
+                return "1-2";
+            }
+            if (says("chance:")) {
+                return "chance 10-20%";
+            }
+        }
+        else if (says("(chance:") && (line.starts_with("halves casting time o") || line.starts_with("halves skill recharge o"))) {
+            // the game says "of spells" in one place and "on spells of item's attribute" in another
+            const bool any_spell = says(" of spells (") || says(" on spells (");
+            if (where == Where::Own) {
+                return staff && any_spell && line.starts_with("halves skill recharge") ? "10-20%" : std::string();
+            }
+            // an inscription's "of spells" is the weaker mod; with an attribute named it is the stronger one for that attribute
+            if (where == Where::Inscription) {
+                return any_spell ? "5-10%" : "10-20%";
+            }
+            return any_spell ? std::string() : "10-20%";
+        }
+        else if (line.starts_with("health +")) {
+            // a shield handle's, with its condition
+            if (says("while enchanted") || says("while in a stance")) {
+                return "30-45";
+            }
+            if (says("while hexed")) {
+                return "45-60";
+            }
+            // as of Fortitude: a staff wrapping gives more at least than the grips, hafts and handles of the rest
+            if (where == Where::Upgrade && line.find('(') == std::string::npos) {
+                return staff ? "20-30" : "10-30";
+            }
+        }
+        else if (line.starts_with("enchantments last ") && where == Where::Upgrade) {
+            return "10-20%";
+        }
+        else if (line.starts_with("energy +") && where == Where::Own && staff && line.find('(') == std::string::npos) {
+            return "3-10";
+        }
+        return {};
+    }
+
     // Whether a line of armour's text is one the rune adds; `rune` is its name from the item's ("Superior Beast Mastery")
     bool FromRune(const std::string& line, std::string rune)
     {
@@ -1576,10 +1658,26 @@ namespace {
             }
         }
 
+        // what a bonus can roll, after it in grey. Armour's lines read alike but come from armour, runes and insignias, which do not roll these
+        const bool component = item->type == GW::Constants::ItemType::Rune_Mod;
+        const bool staff = item->type == GW::Constants::ItemType::Staff || Decoded(item->complete_name_enc).find("Staff Wrapping") != std::string::npos;
+        const auto add_range = [&](GwTooltip::Line& line, const Where where) {
+            if (armour) {
+                return;
+            }
+            std::string plain;
+            for (const auto& span : line.spans) {
+                plain += span.text;
+            }
+            if (const auto range = RollRange(plain, where, staff); !range.empty()) {
+                line.spans.push_back({"  [" + range + "]", TIP_GREY});
+            }
+        };
         float gap = 5.f;
         for (auto& line : own) {
             line.gap = gap;
             gap = 0.f;
+            add_range(line, component ? Where::Upgrade : Where::Own);
             lines.push_back(std::move(line));
         }
         for (auto* block : {&insignia, &rune, &prefix, &suffix, &inscription}) {
@@ -1591,6 +1689,7 @@ namespace {
             title.lead = block->icon;
             lines.push_back(std::move(title));
             for (auto& line : block->lines) {
+                add_range(line, block == &inscription ? Where::Inscription : Where::Upgrade);
                 lines.push_back(std::move(line));
             }
         }
@@ -2064,12 +2163,13 @@ namespace {
                 }
             }
             else if (ItemTools::IsSalvageKit(kit)) {
-                if (ItemTools::CanBeSalvaged(item)) {
-                    Log::Log("inventory window: salvage item %u with kit %u", item_id, kit_id);
-                    GW::Items::SalvageStart(kit_id, item_id);
+                const bool worn = item->bag && item->bag->bag_type == GW::Constants::BagType::Equipped;
+                if (ItemTools::CanBeSalvaged(item) || ItemTools::CanTakeUpgrades(item, kit)) {
+                    const auto started = GW::Items::SalvageStart(kit_id, item_id);
+                    Log::Log("inventory window: salvage item %u with kit %u%s, started %d", item_id, kit_id, worn ? " (worn)" : "", started ? 1 : 0);
                 }
                 else {
-                    Toast("That cannot be salvaged.");
+                    Toast(worn ? "Worn gear: armour with a rune or insignia only, with an Expert kit or better." : "That cannot be salvaged.");
                 }
             }
         });

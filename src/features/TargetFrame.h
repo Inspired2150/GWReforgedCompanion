@@ -31,7 +31,15 @@ public:
         bool player_cast = true;
         bool incoming_skills = true;
         float cast_raise = 100.f; // clear the pet portrait above the energy diamonds
-        float incoming_offset = 118.f;
+        float incoming_offset = 118.f; // right of the middle; below 0 is left of it
+        // the damage monitor (the skills that have just damaged you)
+        float incoming_height = 0.55f; // where its first row is, as a share of the screen's height
+        float incoming_size = 1.f;
+        int incoming_rows = 5;
+        float incoming_seconds = 4.2f; // how long a row stays
+        bool incoming_upward = false;  // newer rows push the older ones up instead of down
+        bool incoming_names = true;
+        bool incoming_backdrop = true;
     };
 
     void Init() override;
@@ -45,4 +53,5 @@ public:
 
 private:
     void DrawPage();
+    void DrawMonitorPage();
 };

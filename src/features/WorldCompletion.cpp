@@ -9,8 +9,10 @@
 #include <GWCA/Context/MapContext.h>
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Map.h>
+#include <GWCA/GameEntities/Quest.h>
 #include <GWCA/GameEntities/Skill.h>
 #include <GWCA/Managers/MapMgr.h>
+#include <GWCA/Managers/QuestMgr.h>
 #include <GWCA/Managers/SkillbarMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 
@@ -434,6 +436,74 @@ namespace {
         return gate;
     }
 
+    // Why a boss may not be standing where its mark is: many are only there inside a quest, a mission or a dungeon
+    std::string BossCondition(const WorldMapConstants::EliteBossLocation& boss)
+    {
+        using Map = GW::Constants::MapID;
+        struct QuestPlace {
+            Map map;
+            const char* quest;
+            const char* how; // where the quest is had, where that has been checked
+        };
+        static constexpr QuestPlace quests[] = {
+            {Map::Blood_Washes_Blood_mission, "Blood Washes Blood",
+             "From the Bear Spirit in Jaga Moraine, after Flames of the Bear Spirit. Done it before? Take it again at the Scrying Pool in your Hall of Monuments."},
+            {Map::Against_the_Charr_mission, "Against the Charr", nullptr},
+            {Map::Assault_on_the_Stronghold_mission, "Assault on the Stronghold", nullptr},
+            {Map::Warband_of_brothers_mission, "Warband of Brothers", nullptr},
+            {Map::Finding_the_Bloodstone_mission, "Finding the Bloodstone", nullptr},
+            {Map::The_Elusive_Golemancer_mission, "The Elusive Golemancer", nullptr},
+            {Map::Destructions_Depths_mission, "Destruction's Depths", nullptr},
+            {Map::Genius_Operated_Living_Enchanted_Manifestation_mission, "G.O.L.E.M.", nullptr},
+            {Map::Cold_as_Ice, "Cold as Ice", nullptr},
+            {Map::Service_In_Defense_of_the_Eye, "Service: In Defense of the Eye", nullptr},
+            {Map::Tsumei_Village_Winds_of_Change__A_Treatys_a_Treaty, "A Treaty's a Treaty", nullptr},
+            {Map::Kaineng_Center_Winds_of_Change__Raid_on_Kaineng_Center, "Raid on Kaineng Center", nullptr},
+            {Map::Dragons_Throat_area__What_Waits_in_Shadow, "What Waits in Shadow", nullptr},
+            {Map::The_Marketplace_area__Tracking_the_Corruption, "Tracking the Corruption", nullptr},
+        };
+        if (boss.note && std::strncmp(boss.note, "Only during", 11) == 0) {
+            return {}; // its own note says so
+        }
+        std::string text;
+        const auto quest = std::ranges::find(quests, boss.map_id, &QuestPlace::map);
+        if (quest != std::end(quests)) {
+            text = std::format("Only there during the quest {}.", quest->quest);
+            if (quest->how) {
+                text += std::format("\n{}", quest->how);
+            }
+        }
+        else if (const auto info = GW::Map::GetMapInfo(boss.map_id)) {
+            const auto& name = GameData::MapName(boss.map_id)->string();
+            switch (info->type) {
+                case GW::RegionType::Dungeon:
+                    text = std::format("Inside a dungeon: {}.", name);
+                    break;
+                case GW::RegionType::EliteMission:
+                    text = std::format("Only inside the elite area {}.", name);
+                    break;
+                case GW::RegionType::MissionOutpost:
+                case GW::RegionType::CooperativeMission:
+                case GW::RegionType::CompetitiveMission:
+                case GW::RegionType::Challenge:
+                    text = std::format("Only inside the mission {}.", name);
+                    break;
+                case GW::RegionType::EotnMission:
+                case GW::RegionType::MissionArea:
+                    text = std::format("Only inside {}, entered through its quest.", name);
+                    break;
+                default:
+                    return {};
+            }
+        }
+        if (const auto log = GW::QuestMgr::GetQuestLog()) {
+            if (std::ranges::any_of(*log, [&boss](const GW::Quest& taken) { return taken.map_to == boss.map_id; })) {
+                text += "\nYou have its quest in your log.";
+            }
+        }
+        return text;
+    }
+
     struct Dungeon {
         GW::Constants::MapID map{};
         GW::Continent continent{};
@@ -582,8 +652,9 @@ namespace {
                     ImGui::GetMousePos().y <= at.y + size / 2.f) {
                     const auto& skill_name = GameData::SkillName(boss.skill_id)->string();
                     const auto gate_note = gate.gated ? (gate.open ? "\nProof of Triumph: available Apr 22 - May 6" : "\nCurrently unobtainable: Proof of Triumph is available Apr 22 - May 6") : "";
-                    tooltip_text = std::format("{}\n{}{}{}{}", boss.boss_name, skill_name.empty() ? "Unknown skill" : skill_name, collected ? "  (collected)" : "",
-                                               boss.note ? std::format("\n{}", boss.note) : std::string(), gate_note);
+                    const auto condition = BossCondition(boss);
+                    tooltip_text = std::format("{}\n{}{}{}{}{}", boss.boss_name, skill_name.empty() ? "Unknown skill" : skill_name, collected ? "  (collected)" : "",
+                                               condition.empty() ? std::string() : std::format("\n{}", condition), boss.note ? std::format("\n{}", boss.note) : std::string(), gate_note);
                 }
             }
         }

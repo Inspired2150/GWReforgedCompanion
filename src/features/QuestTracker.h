@@ -46,6 +46,8 @@ public:
 
     // To the map, or else to the closest outpost to it (the game's thread or the drawing one)
     static void TravelTo(GW::Constants::MapID destination);
+    // The words of the active quest's objectives that are not done yet, one after another.
+    static std::string ActiveObjectiveText();
     // Whether double-clicking a quest in a list travels to it
     static bool DoubleClickTravels();
 

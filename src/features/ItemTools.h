@@ -32,7 +32,8 @@ public:
         bool show_quest_info = true;
         bool show_stored = true;
         Colors::SettingColor quest_color = IM_COL32(255, 214, 74, 255);
-        bool show_trader_prices = false; // off: the tooltip's coins, what a merchant pays, are enough for most
+        bool show_trader_prices = false; // off: the long explanation, which most do not want
+        bool show_trader_short = true;   // one line: what a trader pays for all of it
         Colors::SettingColor price_color = IM_COL32(225, 225, 225, 255);
         Colors::SettingColor high_price_color = IM_COL32(255, 204, 92, 255);
         uint32_t high_price_threshold = 1000;
@@ -64,6 +65,9 @@ public:
     static GW::Item* KitInBags(uint32_t kit_id);
     static bool CanBeIdentified(const GW::Item* item);
     static bool CanBeSalvaged(const GW::Item* item);
+    // Whether this kit may take a rune or insignia off a piece of armour that is being worn (yours or a hero's). Only
+    // for a piece that has one, and never with a lesser kit, which would break the piece down instead.
+    static bool CanTakeUpgrades(const GW::Item* item, const GW::Item* kit);
     // "Unique", "Rare", "Uncommon" or "Magical"; "Common" for an ordinary weapon or armour, nothing for other ordinary things
     static const char* RarityWord(const GW::Item* item);
     // "Sword", "Upgrade Component" and the like; empty for what has no name of its own

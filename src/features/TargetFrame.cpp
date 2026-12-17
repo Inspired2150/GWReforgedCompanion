@@ -90,7 +90,7 @@ namespace {
         ULONGLONG time;
     };
     std::vector<Hit> incoming;
-    constexpr ULONGLONG HIT_LIFE = 4200;
+    ULONGLONG preview_until = 0; // sample rows are shown while the monitor's settings page is open
 
     // The UI event already accounts for changes to activation speed. Keep casts across
     // target switches, independently of the optional effect inference below.
@@ -221,7 +221,7 @@ namespace {
                         std::scoped_lock lock(mutex);
                         std::erase_if(incoming, [skill](const Hit& hit) { return hit.skill == skill; });
                         incoming.insert(incoming.begin(), {skill, GetTickCount64()});
-                        if (incoming.size() > 5) {
+                        if (incoming.size() > static_cast<size_t>(std::clamp(options.incoming_rows, 1, 10))) {
                             incoming.pop_back();
                         }
                     }
@@ -472,32 +472,59 @@ namespace {
             hits = incoming;
         }
         const auto now = GetTickCount64();
-        const float scale = display.y / 1080.f;
+        const auto life = static_cast<ULONGLONG>(std::clamp(options.incoming_seconds, 1.f, 20.f) * 1000.f);
+        const auto fade = std::min<ULONGLONG>(700, life / 2);
+        const auto rows = static_cast<size_t>(std::clamp(options.incoming_rows, 1, 10));
+        if (now < preview_until) {
+            using GW::Constants::SkillID;
+            static constexpr SkillID samples[] = {SkillID::Maelstrom, SkillID::Fireball, SkillID::Backfire, SkillID::Eviscerate, SkillID::Barrage,
+                                                  SkillID::Lightning_Strike, SkillID::Flare, SkillID::Shatter_Hex, SkillID::Ignite_Arrows, SkillID::Power_Attack};
+            hits.clear();
+            for (size_t i = 0; i < rows; i++) {
+                hits.push_back({samples[i % std::size(samples)], now});
+            }
+        }
+        const float screen = display.y / 1080.f;
+        const float scale = screen * std::clamp(options.incoming_size, 0.5f, 3.f);
         const float side = std::round(24.f * scale);
-        ImVec2 at{std::round(display.x / 2.f + options.incoming_offset * scale), std::round(display.y * .55f)};
+        ImVec2 at{std::round(display.x / 2.f + options.incoming_offset * screen), std::round(display.y * std::clamp(options.incoming_height, 0.f, 1.f))};
+        size_t shown = 0;
         for (const auto& hit : hits) {
             const auto age = now - hit.time;
-            if (age >= HIT_LIFE) {
+            if (age >= life || shown++ >= rows) {
                 continue;
             }
             const int first = list->VtxBuffer.Size;
             const auto name = GameData::SkillName(hit.skill)->string();
             const float size = 14.f * scale;
-            const ImVec2 end{at.x + side + TextWidth(size, name.c_str()) + 36.f * scale, at.y + side};
-            if (const auto wash = Textures::FromAsset("gw2/inventory/header_brush.png"); wash && *wash) {
+            const ImVec2 end{at.x + side + (options.incoming_names ? TextWidth(size, name.c_str()) + 36.f * scale : 0.f), at.y + side};
+            // as the game's monitor does: the skill's description under the mouse, the row staying while it is read
+            const bool hovered = ImGui::IsMouseHoveringRect(at, end, false);
+            if (hovered) {
+                SkillTooltip::Show(hit.skill, -1);
+                std::scoped_lock lock(mutex);
+                for (auto& kept : incoming) {
+                    if (kept.skill == hit.skill) {
+                        kept.time = now;
+                    }
+                }
+            }
+            if (const auto wash = Textures::FromAsset("gw2/inventory/header_brush.png"); options.incoming_backdrop && options.incoming_names && wash && *wash) {
                 list->AddImage(*wash, at, end, {0, 0}, {1, 1}, IM_COL32(255, 255, 255, 185));
             }
             SkillTile(list, hit.skill, at, side, IM_COL32(157, 73, 52, 235));
-            Text(list, size, {at.x + side + 5.f * scale, at.y + (side - size) / 2.f}, IM_COL32(255, 151, 123, 255), name.c_str());
+            if (options.incoming_names) {
+                Text(list, size, {at.x + side + 5.f * scale, at.y + (side - size) / 2.f}, IM_COL32(255, 151, 123, 255), name.c_str());
+            }
             // Fade the entire row together, including its text outline.
-            if (age > HIT_LIFE - 700) {
+            if (!hovered && age > life - fade) {
                 for (int i = first; i < list->VtxBuffer.Size; ++i) {
                     auto& color = list->VtxBuffer[i].col;
-                    const auto alpha = static_cast<ImU32>((color >> 24) * (HIT_LIFE - age) / 700);
+                    const auto alpha = static_cast<ImU32>((color >> 24) * (life - age) / fade);
                     color = (color & 0x00ffffffu) | (alpha << 24);
                 }
             }
-            at.y += side + 3.f * scale;
+            at.y += (side + 3.f * scale) * (options.incoming_upward ? -1.f : 1.f);
         }
     }
 
@@ -541,6 +568,7 @@ void TargetFrame::Init()
         GW::UI::RegisterUIMessageCallback(&cast_entry, message, OnWarmup, 0x8000);
     }
     CompanionWindow::RegisterPage("Target Frame", ICON_FA_CROSSHAIRS, "Your target's name, health and effects", [this] { DrawPage(); }, 13.f);
+    CompanionWindow::RegisterPage("Damage Monitor", ICON_FA_HEART_BROKEN, "The skills that have just damaged you", [this] { DrawMonitorPage(); }, 13.5f);
     GW::StoC::RegisterPacketCallback<GW::Packet::StoC::GenericValue>(&hook_entry, OnGenericValue, 0x8000);
     GW::StoC::RegisterPacketCallback<GW::Packet::StoC::GenericValueTarget>(&hook_entry, OnGenericValueTarget, 0x8000);
 }
@@ -593,7 +621,8 @@ void TargetFrame::Update(float)
             std::scoped_lock lock(mutex);
             const auto now = GetTickCount64();
             std::erase_if(warmups, [now](const auto& pair) { return static_cast<float>(now - pair.second.start) >= pair.second.seconds * 1000.f; });
-            std::erase_if(incoming, [now](const Hit& hit) { return !options.incoming_skills || now - hit.time >= HIT_LIFE; });
+            const auto life = static_cast<ULONGLONG>(std::clamp(options.incoming_seconds, 1.f, 20.f) * 1000.f);
+            std::erase_if(incoming, [now, life](const Hit& hit) { return !options.incoming_skills || now - hit.time >= life; });
         }
         // without a target the game has nothing to show, so there is nothing to bring back either
         if (GW::Agents::GetTargetId()) {
@@ -755,6 +784,48 @@ void TargetFrame::Draw(IDirect3DDevice9*)
     ImGui::PopStyleColor(2);
 }
 
+void TargetFrame::DrawMonitorPage()
+{
+    using namespace GwUi;
+    preview_until = GetTickCount64() + 300;
+    BeginCard("Damage monitor", ICON_FA_HEART_BROKEN);
+    Toggle("Show it", &options.incoming_skills, "The skills the game reports damaging you, in place of the game's own damage monitor. Off brings the game's back.");
+    Note("Sample rows are on screen while this page is open.");
+    EndCard();
+    if (!options.incoming_skills) {
+        preview_until = 0;
+        return;
+    }
+    BeginCard("Place and size", ICON_FA_ARROWS_ALT);
+    SliderFloat("Left or right of centre", &options.incoming_offset, -900.f, 900.f, "%.0f px", "Below zero is left of the middle of the screen.");
+    float height = options.incoming_height * 100.f;
+    if (SliderFloat("Down from the top", &height, 5.f, 95.f, "%.0f%%")) {
+        options.incoming_height = height / 100.f;
+    }
+    SliderFloat("Size", &options.incoming_size, 0.6f, 2.5f, "%.2f");
+    Toggle("Stack upwards", &options.incoming_upward, "Older rows move up instead of down.");
+    EndCard();
+    BeginCard("Rows", ICON_FA_LIST);
+    SliderInt("Most at once", &options.incoming_rows, 1, 10);
+    SliderFloat("How long each stays", &options.incoming_seconds, 1.f, 15.f, "%.1f s");
+    Toggle("Skill names", &options.incoming_names, "Off leaves the icons alone.");
+    if (options.incoming_names) {
+        Toggle("Backdrop behind the name", &options.incoming_backdrop);
+    }
+    EndCard();
+    if (Button(ICON_FA_UNDO "  Back to where it was")) {
+        const TargetFrame::Options standard;
+        options.incoming_offset = standard.incoming_offset;
+        options.incoming_height = standard.incoming_height;
+        options.incoming_size = standard.incoming_size;
+        options.incoming_rows = standard.incoming_rows;
+        options.incoming_seconds = standard.incoming_seconds;
+        options.incoming_upward = standard.incoming_upward;
+        options.incoming_names = standard.incoming_names;
+        options.incoming_backdrop = standard.incoming_backdrop;
+    }
+}
+
 void TargetFrame::DrawPage()
 {
     using namespace GwUi;
@@ -774,15 +845,11 @@ void TargetFrame::DrawPage()
     Toggle("Health in numbers", &options.show_health_points, "Only where the game lets the companion know a maximum.");
     EndCard();
 
-    BeginCard("Casting and incoming damage", ICON_FA_MAGIC);
+    BeginCard("Casting", ICON_FA_MAGIC);
     Toggle("Target cast bar", &options.target_cast, "Show the current skill below the target's effects.");
     Toggle("Your cast bar", &options.player_cast);
     if (options.player_cast) {
         SliderFloat("Height above action bar", &options.cast_raise, 32.f, 300.f, "%.0f px");
-    }
-    Toggle("Incoming damage skills", &options.incoming_skills, "Show the last five skills the game reports damaging you.");
-    if (options.incoming_skills) {
-        SliderFloat("Distance right of centre", &options.incoming_offset, 40.f, 500.f, "%.0f px");
     }
     EndCard();
 

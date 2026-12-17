@@ -195,6 +195,7 @@ namespace {
         }
         SliderFloat("Size", &settings.tooltip_size, 0.7f, 2.f, "%.2f", "How big a tooltip is drawn, text and panel together.");
         SliderFloat("Darker background", &settings.tooltip_shade, 0.f, 1.f, "%.2f", "0 is the painted panel as it is, a little see-through. Turn it up if the words are hard to read.");
+        Toggle("Facts under skills", &settings.tooltip_facts, "Rows for conditions, damage, healing and the like under a skill's description, as Guild Wars 2 has. English game text only.");
         EndCard();
 
         BeginCard("Behaviour", ICON_FA_MOUSE_POINTER);
@@ -233,6 +234,7 @@ namespace {
             settings.tooltip_shade = fresh.tooltip_shade;
             settings.tooltip_below = fresh.tooltip_below;
             settings.tooltip_distance = fresh.tooltip_distance;
+            settings.tooltip_facts = fresh.tooltip_facts;
         }
         EndCard();
     }
@@ -335,7 +337,7 @@ void CompanionWindow::Draw(IDirect3DDevice9*)
     TooltipFade::Delay() = std::clamp(settings.tooltip_delay, 0.f, 2.f);
     TooltipFade::Fade() = std::clamp(settings.tooltip_fade, 0.f, 0.6f);
     Fonts::TooltipFont() = settings.tooltip_font;
-    GwTooltip::Look() = {settings.tooltip_size, settings.tooltip_shade, settings.tooltip_below, std::clamp(settings.tooltip_distance, 8.f, 80.f)};
+    GwTooltip::Look() = {settings.tooltip_size, settings.tooltip_shade, settings.tooltip_below, std::clamp(settings.tooltip_distance, 8.f, 80.f), settings.tooltip_facts};
     Fonts::HudScale() = std::clamp(settings.hud_scale, 0.7f, 2.2f);
     Fonts::HudFont() = settings.hud_font;
     if (settings.show_button) {

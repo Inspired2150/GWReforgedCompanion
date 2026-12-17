@@ -28,6 +28,7 @@ public:
         float tooltip_shade = 0.f;
         bool tooltip_below = false;
         float tooltip_distance = 30.f;
+        bool tooltip_facts = true;
         int hud_font = 0;        // which font the in-game panels use, see Fonts::HudFontName
         float hud_scale = 1.15f; // how big their text is drawn
     };

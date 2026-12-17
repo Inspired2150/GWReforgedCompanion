@@ -708,6 +708,11 @@ namespace {
         ImGui::PopStyleVar(3);
     }
 
+    // While a list is open over the page the mouse passes through it. A child window does not take that from the window
+    // it is in, so each is told.
+    bool page_covered = false;
+    ImGuiWindowFlags ListFlags() { return ImGuiWindowFlags_NoBackground | (page_covered ? ImGuiWindowFlags_NoMouseInputs : 0); }
+
     void DrawSavedBuilds(Page& page, const std::vector<Saved>& list)
     {
         const auto& place = page.place;
@@ -741,7 +746,7 @@ namespace {
         const auto to = place.At(LIST_RIGHT, BOTTOM);
         bool open_menu = false;
         ImGui::SetCursorScreenPos(from);
-        if (ImGui::BeginChild("##builds", {to.x - from.x, to.y - from.y}, ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground)) {
+        if (ImGui::BeginChild("##builds", {to.x - from.x, to.y - from.y}, ImGuiChildFlags_None, ListFlags())) {
             const auto start = ImGui::GetCursorScreenPos();
             auto inner = place;
             inner.draw_list = ImGui::GetWindowDrawList();
@@ -1107,7 +1112,7 @@ namespace {
         const auto from = place.At(left, top);
         const auto to = place.At(right, BOTTOM);
         ImGui::SetCursorScreenPos(from);
-        if (ImGui::BeginChild("##library", {to.x - from.x, to.y - from.y}, ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground)) {
+        if (ImGui::BeginChild("##library", {to.x - from.x, to.y - from.y}, ImGuiChildFlags_None, ListFlags())) {
             // another look or another search starts at the top
             static std::string last;
             if (const auto now = std::format("{} {} {} {} {} {}", page.agent, build.primary, build.secondary, static_cast<int>(filter), filter_attribute, skill_query); now != last) {
@@ -1333,6 +1338,7 @@ void BuildPage::DrawContent(const HeroFrame::Place& place, const uint32_t agent_
     }
 
     PushStyle(place.k);
+    page_covered = covered;
     // the list on the left, from under the title bar; the rest from under the tabs
     if (Region("##build_list", place, LIST_LEFT - 4.f, 100.f, LIST_RIGHT + 4.f, 772.f, covered) && read) {
         auto here = page;

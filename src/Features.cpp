@@ -23,6 +23,7 @@
 #include "features/NavigationTrail.h"
 #include "features/QuestTracker.h"
 #include "features/TargetFrame.h"
+#include "features/DailyPage.h"
 #include "features/TravelWheel.h"
 #include "features/UnitFrames.h"
 #include "features/WorldCompletion.h"
@@ -46,6 +47,7 @@ namespace {
             Features::Add(&PetBar::Instance());
             Features::Add(&TargetFrame::Instance());
             Features::Add(&QuestTracker::Instance());
+            Features::Add(&DailyPage::Instance());
             Features::Add(&UnitFrames::Instance());
             Features::Add(&DamageMeter::Instance());
             Features::Add(&Minimap::Instance());

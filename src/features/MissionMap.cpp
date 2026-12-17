@@ -42,6 +42,7 @@
 #include "LootBeams.h"
 #include "Minimap.h"
 #include "../core/DungeonExits.h"
+#include "../core/QuestHints.h"
 #include "FogOfWar.h"
 #include "TargetFrame.h"
 #include "MissionMap.h"
@@ -123,7 +124,7 @@ namespace {
     constexpr ImU32 UPPER_LEVEL_FILL = IM_COL32(235, 200, 140, 28);
     constexpr ImU32 STAIR_COLOR = IM_COL32(240, 225, 195, 200);
 
-    enum class PointKind : uint8_t { Chest, Shrine, Npc, Lock };
+    enum class PointKind : uint8_t { Chest, Shrine, Npc, Lock, Statue };
 
     struct Point {
         GW::Vec2f game{};
@@ -140,7 +141,41 @@ namespace {
         bool dungeon = false;
         bool via_npc = false;
         bool approximate = false; // placed from where the world map puts the dungeon's icon, not from a known entrance
+        GW::Vec2f game{};         // the same spot in game units, for leading you there
+        bool one_way = false;     // a portal you cannot come back through
+        std::string label;        // the name of where it leads when that is part of this same map
     };
+
+    // What a marker is called: the zone it leads to, or for a portal inside one zone the part it leads to
+    std::string MarkerName(const Marker& marker)
+    {
+        if (!marker.label.empty()) {
+            return marker.label;
+        }
+        return GameData::MapName(marker.destination)->string();
+    }
+
+    std::string MarkerTip(const Marker& marker)
+    {
+        auto text = MarkerName(marker);
+        if (marker.via_npc) {
+            text += "\nTravel by talking to an NPC";
+        }
+        if (marker.dungeon) {
+            text += "\nDungeon entrance";
+        }
+        if (marker.destination == GW::Map::GetMapID()) {
+            text += "\nPortal to another part of this area";
+        }
+        if (marker.one_way) {
+            text += "\nOne-way: there is no coming back through it";
+        }
+        if (marker.approximate) {
+            text += " (about here)";
+        }
+        text += "\nRight-click the map to be led there";
+        return text;
+    }
 
     struct LevelQuad {
         std::array<GW::Vec2f, 4> corners{};
@@ -496,8 +531,8 @@ namespace {
     {
         markers.clear();
         markers_from_connections = WorldMap::Connections().size();
-        const auto add = [map_id](const GW::Vec2f& world, const GW::Constants::MapID destination, const bool dungeon, const bool via_npc, const bool guessed) {
-            if (destination == map_id || destination == GW::Constants::MapID::None) {
+        const auto add = [map_id](const GW::Vec2f& world, const GW::Vec2f& game, const GW::Constants::MapID destination, const bool dungeon, const bool via_npc, const bool guessed, const bool one_way = false) {
+            if (destination == GW::Constants::MapID::None) {
                 return;
             }
             const bool known = std::ranges::any_of(markers, [&world](const Marker& marker) {
@@ -506,7 +541,15 @@ namespace {
             if (known) {
                 return;
             }
-            markers.push_back({world, destination, dungeon, via_npc, guessed});
+            Marker marker{world, destination, dungeon, via_npc, guessed, game, one_way, {}};
+            if (destination == map_id) {
+                // a portal inside a zone that has parts shut off from each other (the Domain of Anguish)
+                marker.label = QuestHints::PortalName(map_id, game);
+                if (marker.label.empty()) {
+                    marker.label = "Another part of this area";
+                }
+            }
+            markers.push_back(std::move(marker));
         };
         // the connections as the world map has them: with the entrances that are filed under a town moved to the area (Arbor Bay's way into the
         // Shards of Orr is filed under Vlox's Falls). Those to a dungeon are kept even where the data says not to draw them: that flag is
@@ -514,14 +557,17 @@ namespace {
         for (const auto& connection : WorldMap::Connections()) {
             const bool to_dungeon = IsDungeon(connection.to);
             const bool from_dungeon = IsDungeon(connection.from);
-            if ((connection.no_draw && !to_dungeon && !from_dungeon) || connection.no_position) {
+            // every portal there is, also those the data keeps off the world map's route lines
+            if (connection.no_position) {
                 continue;
             }
+            (void)to_dungeon;
+            (void)from_dungeon;
             if (connection.from == map_id && connection.to != GW::Constants::MapID::None) {
-                add(connection.from_world, connection.to, IsDungeonEntrance(map_id, connection.to), connection.from_type == 2, connection.approximate);
+                add(connection.from_world, connection.from_game, connection.to, IsDungeonEntrance(map_id, connection.to), connection.from_type == 2, connection.approximate, connection.one_way);
             }
-            if (!connection.one_way && connection.to == map_id && connection.from != GW::Constants::MapID::None && !connection.approximate) {
-                add(connection.to_world, connection.from, IsDungeonEntrance(map_id, connection.from), connection.to_type == 2, false);
+            if (!connection.one_way && connection.to == map_id && connection.from != map_id && connection.from != GW::Constants::MapID::None && !connection.approximate) {
+                add(connection.to_world, connection.to_game, connection.from, IsDungeonEntrance(map_id, connection.from), connection.to_type == 2, false);
             }
         }
         // The data knows few dungeons. Every dungeon has an icon on the world map, which stands where its entrance is, so a dungeon whose icon
@@ -544,7 +590,9 @@ namespace {
                 if (near_known) {
                     continue;
                 }
-                markers.push_back({world, dungeon, true, false, true});
+                GW::Vec2f game{};
+                WorldMap::WorldToGame(map_id, world, game);
+                markers.push_back({world, dungeon, true, false, true, game, false, {}});
                 Log::Log("mission map: a dungeon icon of the world map falls in this map: %u at %.0f,%.0f", id, world.x, world.y);
             }
         }
@@ -662,7 +710,7 @@ namespace {
             return;
         }
         for (const auto& record : entry->second) {
-            points.push_back({{record.x, record.y}, {}, record.name, IsStorageChest(record.name) ? PointKind::Npc : static_cast<PointKind>(std::clamp(record.kind, 0, 3)), false});
+            points.push_back({{record.x, record.y}, {}, record.name, IsStorageChest(record.name) ? PointKind::Npc : static_cast<PointKind>(std::clamp(record.kind, 0, 4)), false});
         }
     }
 
@@ -794,7 +842,8 @@ namespace {
             const bool gadget = agent->GetIsGadgetType();
             const auto living = agent->GetAsAgentLiving();
             const bool friendly = living && living->login_number == 0 && (living->allegiance == GW::Constants::Allegiance::Npc_Minipet || living->allegiance == GW::Constants::Allegiance::Ally_NonAttackable);
-            if (!gadget && !friendly) {
+            const bool neutral = living && living->login_number == 0 && living->allegiance == GW::Constants::Allegiance::Neutral;
+            if (!gadget && !friendly && !neutral) {
                 continue;
             }
             const auto npc = friendly ? GW::Agents::GetNPCByID(living->player_number) : nullptr;
@@ -810,15 +859,28 @@ namespace {
             if (decoded.empty()) {
                 continue;
             }
-            const bool storage = IsStorageChest(decoded);
-            const bool chest = !storage && ContainsWord(decoded, "chest");
-            const bool shrine = ContainsWord(decoded, "shrine");
-            // "Dungeon Lock", "Boss Lock": where a dungeon's key goes
-            const bool lock = gadget && !chest && ContainsWord(decoded, "lock");
-            if ((gadget && !chest && !shrine && !lock && !storage) || ContainsWord(decoded, "invisible")) {
+            // everything of this sort in the zone is marked, with its name, so that the right one can be found: the Goddess of
+            // Truth's statue, the stone figures of a hall...
+            const bool statue = ContainsWord(decoded, "statue") || ContainsWord(decoded, "monument") || ContainsWord(decoded, "goddess") || ContainsWord(decoded, "kormir")
+                                || ContainsWord(decoded, "guardian of whispers") || ContainsWord(decoded, "seer of truth");
+            if (gadget) {
+                static std::set<std::pair<uint32_t, std::string>> told;
+                if (told.size() < 120 && told.emplace(static_cast<uint32_t>(GW::Map::GetMapID()), decoded).second) {
+                    Log::Log("mission map: gadget \"%s\" at %.0f,%.0f%s", decoded.c_str(), agent->pos.x, agent->pos.y, statue ? " (marked as a statue)" : "");
+                }
+            }
+            if (!gadget && !friendly && !statue) {
                 continue;
             }
-            const auto kind = chest ? PointKind::Chest : lock ? PointKind::Lock : shrine ? PointKind::Shrine : PointKind::Npc;
+            const bool storage = IsStorageChest(decoded);
+            const bool chest = !statue && !storage && ContainsWord(decoded, "chest");
+            const bool shrine = ContainsWord(decoded, "shrine");
+            // "Dungeon Lock", "Boss Lock": where a dungeon's key goes
+            const bool lock = gadget && !chest && !statue && ContainsWord(decoded, "lock");
+            if ((gadget && !chest && !shrine && !lock && !storage && !statue) || ContainsWord(decoded, "invisible")) {
+                continue;
+            }
+            const auto kind = statue ? PointKind::Statue : chest ? PointKind::Chest : lock ? PointKind::Lock : shrine ? PointKind::Shrine : PointKind::Npc;
             // a chest that has been used is no longer something you can interact with
             const bool opened = chest && gadget && !GW::Agents::GetAgentMatchesFlags(agent, GW::TargetFilter::Gadgets);
             const GW::Vec2f position{agent->pos.x, agent->pos.y};
@@ -1119,6 +1181,12 @@ namespace {
         }
     }
 
+    // a stone figure gets a monument, the two who tend the Goddess of Truth's a person
+    const char* LandmarkGlyph(const std::string& name)
+    {
+        return ContainsWord(name, "statue") || ContainsWord(name, "monument") || ContainsWord(name, "goddess") ? ICON_FA_MONUMENT : ICON_FA_USER;
+    }
+
     void Badge(ImDrawList* draw_list, const ImVec2& pos, const float radius, const char* glyph, const ImU32 color, const float scale)
     {
         draw_list->AddCircleFilled(pos, radius, IM_COL32(15, 18, 22, 190));
@@ -1175,12 +1243,12 @@ namespace {
                 continue;
             }
             const auto color = marker.dungeon ? DUNGEON_COLOR : EXIT_COLOR;
-            const auto name = GameData::MapName(marker.destination)->string();
+            const auto name = MarkerName(marker);
             if (!MapIcons::Draw(draw_list, marker.dungeon ? MapIcons::Icon::Dungeon : MapIcons::Icon::Exit, pos, radius * 2.5f)) {
                 Badge(draw_list, pos, radius, marker.dungeon ? ICON_FA_DUNGEON : ICON_FA_SIGN_OUT_ALT, color, scale);
             }
             Label(draw_list, {pos.x, pos.y + radius}, name, color);
-            Hover(pos, radius, std::format("{}{}{}{}", name, marker.via_npc ? "\nTravel by talking to an NPC" : "", marker.dungeon ? "\nDungeon entrance" : "", marker.approximate ? " (about here)" : ""));
+            Hover(pos, radius, MarkerTip(marker));
         }
         for (const auto& portal : options.show_entrances ? FloorPortalsToMark() : std::vector<GW::Vec2f>{}) {
             const auto pos = view.GameToScreen(portal);
@@ -1424,6 +1492,13 @@ namespace {
                 else {
                     SwordBadge(draw_list, pos, radius, tint(NPC_COLOR), scale);
                 }
+            }
+            else if (point.kind == PointKind::Statue) {
+                Badge(draw_list, pos, radius, LandmarkGlyph(point.name), tint(IM_COL32(236, 206, 120, 255)), scale);
+                const auto size = 13.f * scale;
+                const ImVec2 at{pos.x + radius + 4.f * scale, pos.y - size / 2.f};
+                draw_list->AddText(ImGui::GetFont(), size, {at.x + 1.f, at.y + 1.f}, IM_COL32(0, 0, 0, 220), point.name.c_str());
+                draw_list->AddText(ImGui::GetFont(), size, at, tint(IM_COL32(246, 232, 190, 255)), point.name.c_str());
             }
             else {
                 const bool chest = point.kind == PointKind::Chest;
@@ -1700,6 +1775,31 @@ namespace {
     }
 } // namespace
 
+bool MissionMap::ExitInfoNear(const GW::Vec2f& game, const float within, std::string& name, GW::Vec2f& exit_game)
+{
+    if (cached_map != GW::Map::GetMapID()) {
+        return false;
+    }
+    const Marker* nearest = nullptr;
+    auto best = within * within;
+    for (const auto& marker : markers) {
+        if (!std::isfinite(marker.game.x) || !std::isfinite(marker.game.y)) {
+            continue;
+        }
+        const auto gap = (marker.game.x - game.x) * (marker.game.x - game.x) + (marker.game.y - game.y) * (marker.game.y - game.y);
+        if (gap < best) {
+            best = gap;
+            nearest = &marker;
+        }
+    }
+    if (!nearest) {
+        return false;
+    }
+    name = MarkerName(*nearest);
+    exit_game = nearest->game;
+    return true;
+}
+
 std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max, const bool exits, const bool chests_and_shrines, const bool townspeople, ImVec2* found)
 {
     std::string under_mouse;
@@ -1733,7 +1833,7 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
             if (!MapIcons::Draw(draw_list, marker.dungeon ? MapIcons::Icon::Dungeon : MapIcons::Icon::Exit, at, radius * 2.5f)) {
                 Badge(draw_list, at, radius, marker.dungeon ? ICON_FA_DUNGEON : ICON_FA_SIGN_OUT_ALT, marker.dungeon ? DUNGEON_COLOR : EXIT_COLOR, scale);
             }
-            hover(at, GameData::MapName(marker.destination)->string());
+            hover(at, MarkerTip(marker));
         }
     }
     for (const auto& portal : exits ? FloorPortalsToMark() : std::vector<GW::Vec2f>{}) {
@@ -1762,6 +1862,14 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
             }
             const auto at = to_screen(point.game.x, point.game.y);
             if (!inside(at)) {
+                continue;
+            }
+            if (point.kind == PointKind::Statue) {
+                Badge(draw_list, at, radius, LandmarkGlyph(point.name), IM_COL32(236, 206, 120, point.seen ? 255 : 150), scale);
+                const ImVec2 label{at.x + radius + 3.f * scale, at.y - 6.f * scale};
+                draw_list->AddText(ImGui::GetFont(), 11.f * scale, {label.x + 1.f, label.y + 1.f}, IM_COL32(0, 0, 0, 220), point.name.c_str());
+                draw_list->AddText(ImGui::GetFont(), 11.f * scale, label, IM_COL32(246, 232, 190, 255), point.name.c_str());
+                hover(at, point.name);
                 continue;
             }
             const bool chest = point.kind == PointKind::Chest;
@@ -2037,6 +2145,12 @@ void MissionMap::Draw(IDirect3DDevice9*)
     }
     GwUi::PushTheme();
     if (ImGui::BeginPopup("##missionmapmenu")) {
+        std::string exit_name;
+        GW::Vec2f exit_game{};
+        const bool at_exit = ExitInfoNear({menu_game.x, menu_game.y}, 900.f / std::max(0.2f, view.zoom), exit_name, exit_game);
+        if (at_exit && ImGui::MenuItem((std::string(ICON_FA_SIGN_OUT_ALT "  Lead me to ") + exit_name).c_str())) {
+            Navigation::SetDestination({exit_game.x, exit_game.y});
+        }
         if (ImGui::MenuItem(ICON_FA_ROUTE "  Navigate here")) {
             Navigation::SetDestination(menu_game);
         }

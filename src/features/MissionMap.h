@@ -1,5 +1,7 @@
 #pragma once
 
+#include <GWCA/GameContainers/GamePos.h>
+
 #include "../core/Feature.h"
 
 namespace GW {
@@ -56,6 +58,8 @@ public:
 
     // Exits, chests, shrines and townspeople for another map of the same ground (the minimap). Returns the text for
     // whichever the mouse is over, or nothing.
+    // The exit (portal) of this map nearest to a spot, in game units, if there is one within that distance.
+    static bool ExitInfoNear(const GW::Vec2f& game, float within, std::string& name, GW::Vec2f& exit_game);
     static std::string DrawPlaces(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max, bool exits, bool chests_and_shrines, bool townspeople, ImVec2* found = nullptr);
     // Whether one of our own exit or entrance markers is within this many game units of a spot.
     static bool ExitNear(float x, float y, float distance);

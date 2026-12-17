@@ -15,4 +15,8 @@ namespace Prices {
     // The trader price in gold of the item itself (materials) or of the n-th priced upgrade inserted in it (runes and
     // insignias on armor, dyes), and its name. 0 when there is none.
     uint32_t ForItem(const GW::Item* item, std::string* name = nullptr, unsigned index = 0);
+
+    // What a trader pays for the whole stack in gold: the price of ten for the common materials (which the trader deals
+    // in ten at a time), times how many there are. 0 when there is no price.
+    uint32_t StackWorth(const GW::Item* item);
 } // namespace Prices

@@ -19,6 +19,7 @@
 
 #include "../core/EncString.h"
 #include "../core/QuestGuard.h"
+#include "../core/QuestHints.h"
 #include "../core/QuestMarkers.h"
 #include "../core/Fonts.h"
 #include "../core/GameText.h"
@@ -650,6 +651,18 @@ void QuestTracker::Shutdown()
     quest_names.clear();
 }
 
+std::string QuestTracker::ActiveObjectiveText()
+{
+    std::string text;
+    for (const auto& objective : objectives) {
+        if (!objective->completed) {
+            text += objective->text.string();
+            text += '\n';
+        }
+    }
+    return text;
+}
+
 void QuestTracker::Update(float)
 {
     QuestMarkers::Update();
@@ -913,9 +926,13 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                     where += std::format(" ({})", ContinentName(info->continent));
                 }
             }
+            // a place that is shut, and how it is opened, which the game does not say
+            const auto goal_name = goes_to != static_cast<GW::Constants::MapID>(0) ? GameData::MapName(goes_to)->string() : std::string();
+            const auto known = !goal_name.empty() && !GW::Map::GetIsMapUnlocked(goes_to) ? QuestHints::Find(goal_name) : nullptr;
             // no way on foot from here: say which unlocked town to travel to by the map first (looked for now and then, not every frame)
             std::string hub;
-            if (!where.empty()) {
+            auto hub_id = GW::Constants::MapID::None;
+            if (!where.empty() && !known) {
                 static GW::Constants::MapID hub_from{}, hub_to{}, hub_map{};
                 static ULONGLONG hub_at = 0;
                 if (hub_from != map_id || hub_to != goes_to || GetTickCount64() - hub_at > 5000) {
@@ -926,8 +943,21 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                 }
                 if (hub_map != GW::Constants::MapID::None && hub_from == map_id && hub_to == goes_to) {
                     hub = GameData::MapName(hub_map)->string();
+                    hub_id = hub_map;
                 }
             }
+
+            // a line that says to travel somewhere is a link, from an outpost, where the game allows it
+            const bool in_outpost = GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost;
+            const auto link = [&](ImFont* face, const std::string& text, const ImU32 colour, const GW::Constants::MapID to) {
+                const float height = paint.Measure(face, SMALL, text, right - TEXT_LEFT).y;
+                const bool live = in_outpost && to != GW::Constants::MapID::None && to != map_id && GW::Map::GetIsMapUnlocked(to);
+                bool hovered = false;
+                if (live && paint.Row(y, height, ("Click to travel to " + GameData::MapName(to)->string() + ".").c_str(), hovered)) {
+                    GW::GameThread::Enqueue([to] { QuestTracker::TravelTo(to); });
+                }
+                y += paint.Text(face, SMALL, TEXT_LEFT, y, hovered ? IM_COL32(255, 244, 214, 255) : colour, text, right - TEXT_LEFT) + 3.f;
+            };
 
             if (!options.collapsed) {
                 // what is to be done, in italics like a story step, and what is done, struck through, in the order the quest log has them
@@ -940,20 +970,53 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                     y += paint.Text(italic, SMALL, TEXT_LEFT, y, DONE_COLOR, "Loading the objectives...", wrap) + 3.f;
                 }
                 y += 2.f;
-                if (!where.empty()) {
-                    y += paint.Text(font, SMALL, TEXT_LEFT, y, SOFT_COLOR, "Travel to " + where + ".", right - TEXT_LEFT) + 3.f;
+                // the objective's words and the place you stand in may say which way to go (the portals of an outpost)
+                bool way_shown = false;
+                for (const auto& objective : steps) {
+                    const auto way = objective->completed ? std::string() : QuestHints::ForObjective(objective->text.string(), GameData::MapName(map_id)->string());
+                    if (!way.empty()) {
+                        y += paint.Text(italic, SMALL, TEXT_LEFT, y, EVENT_COLOR, way, right - TEXT_LEFT) + 3.f;
+                        way_shown = true;
+                        break;
+                    }
                 }
-                if (led && goes_to == map_id && !(std::isfinite(led->marker.x) && std::isfinite(led->marker.y))) {
-                    y += paint.Text(italic, SMALL, TEXT_LEFT, y, DONE_COLOR, "The game does not say where in this zone it goes, so there is no line to follow.", right - TEXT_LEFT) + 3.f;
+                if (!where.empty()) {
+                    link(font, "Travel to " + where + ".", SOFT_COLOR, known ? GW::Constants::MapID::None : goes_to); // a place that is shut cannot be travelled to
+                }
+                if (!way_shown && led && goes_to == map_id && !(std::isfinite(led->marker.x) && std::isfinite(led->marker.y))) {
+                    // the game says nothing here; the line, if there is one, is to where it has pointed before
+                    const auto way = Navigation::Snapshot();
+                    const char* words = !(way.has_destination && way.is_quest) ? "The game does not say where in this zone it goes, so there is no line to follow."
+                                        : way.unreachable ? "The game does not say where in this zone it goes. It last pointed somewhere you cannot walk to from here: part of this zone is shut off. Is this the right portal?"
+                                                          : "The game does not say where in this zone it goes. The line leads to where it last pointed.";
+                    y += paint.Text(italic, SMALL, TEXT_LEFT, y, DONE_COLOR, words, right - TEXT_LEFT) + 3.f;
                 }
                 if (!hub.empty()) {
-                    y += paint.Text(italic, SMALL, TEXT_LEFT, y, EVENT_COLOR, "There is no way on foot from here. Travel to " + hub + " by the map first.", right - TEXT_LEFT) + 3.f;
+                    link(italic, "There is no way on foot from here. Travel to " + hub + " by the map first.", EVENT_COLOR, hub_id);
+                }
+                if (known) {
+                    y += paint.Text(italic, SMALL, TEXT_LEFT, y, IM_COL32(236, 120, 104, 255), goal_name + " is not unlocked yet. " + known->how, right - TEXT_LEFT) + 3.f;
+                    // and where that is done: here, one trip by the map away, or not open yet either
+                    const auto via_name = GameData::MapName(known->via)->string();
+                    if (!via_name.empty()) {
+                        std::string where_to;
+                        if (known->via == map_id) {
+                            where_to = "You are in the " + via_name + ": do it here.";
+                        }
+                        else if (GW::Map::GetIsMapUnlocked(known->via)) {
+                            where_to = "The " + via_name + " is open to you: travel there" + (in_outpost ? " (click here)." : " by the world map (M).");
+                        }
+                        else {
+                            where_to = "The " + via_name + " is not open to you yet either. " + known->via_where;
+                        }
+                        link(italic, where_to, EVENT_COLOR, known->via);
+                    }
                 }
                 // the way there goes through a mission outpost that is not yours yet: say so, rather than let the door refuse
-                if (const auto locked = goes_to != static_cast<GW::Constants::MapID>(0) ? WorldMap::LockedOnTheWay(map_id, goes_to) : GW::Constants::MapID::None; locked != GW::Constants::MapID::None) {
+                if (const auto locked = goes_to != static_cast<GW::Constants::MapID>(0) ? WorldMap::LockedOnTheWay(map_id, goes_to) : GW::Constants::MapID::None; locked != GW::Constants::MapID::None && !(known && locked == goes_to)) {
                     const auto name = GameData::MapName(locked)->string();
                     if (!name.empty()) {
-                        y += paint.Text(italic, SMALL, TEXT_LEFT, y, IM_COL32(236, 120, 104, 255), name + " is not unlocked yet, so its door will stay shut. Finish the missions before it first.", right - TEXT_LEFT) + 3.f;
+                        y += paint.Text(italic, SMALL, TEXT_LEFT, y, IM_COL32(236, 120, 104, 255), (QuestHints::HowToUnlock(locked, name).empty() ? name + " is not unlocked yet, so its door will stay shut. Finish the missions before it first." : name + " is not unlocked yet. " + QuestHints::HowToUnlock(locked, name)), right - TEXT_LEFT) + 3.f;
                     }
                 }
             }
@@ -987,7 +1050,7 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                 const auto target = WorldMap::MarkerPosition(story->map_to, unused) ? story->map_to : story->map_from;
                 if (const auto locked = WorldMap::LockedOnTheWay(map_id, target); locked != GW::Constants::MapID::None) {
                     if (const auto locked_name = GameData::MapName(locked)->string(); !locked_name.empty()) {
-                        y += paint.Text(italic, SMALL, TEXT_LEFT, y - 9.f, IM_COL32(236, 120, 104, 255), locked_name + " is not unlocked yet.", wrap) + 2.f - 9.f + 9.f;
+                        y += paint.Text(italic, SMALL, TEXT_LEFT, y - 9.f, IM_COL32(236, 120, 104, 255), (locked_name + " is not unlocked yet." + (QuestHints::HowToUnlock(locked, locked_name).empty() ? std::string() : " " + QuestHints::HowToUnlock(locked, locked_name))), wrap) + 2.f - 9.f + 9.f;
                     }
                 }
             }

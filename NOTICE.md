@@ -19,6 +19,7 @@ project would not exist without it. Specifically:
 
 - `third_party/GWCA` (headers and the prebuilt `gwca.dll` / `gwca.lib`) is the GWCA library as shipped with GWToolbox++.
 - `src/core/Shaders/*` are the world-line shaders from GWToolbox++'s minimap (compiled output).
+- `src/core/DailyQuestData.cpp` holds the Zaishen quest cycles (the order of the missions, bounties, combat and vanquish quests) as GWToolbox++'s daily quests window has them.
 - `resources/mission_map/portal_connections.json` and the map file id table `map_file_ids.json` are derived from data
   in GWToolbox++ (the zone connection data and `maps_constant_data.h`).
 - `src/features/WorldMapConstants.h` takes the positions of the elite skill bosses from GWToolbox++.

@@ -361,6 +361,22 @@ bool Prices::TakeChanged()
     return changed.exchange(false);
 }
 
+uint32_t Prices::StackWorth(const GW::Item* item)
+{
+    const auto price = ForItem(item);
+    if (!price) {
+        return 0;
+    }
+    const uint64_t count = std::max<uint32_t>(item->quantity, 1);
+    bool by_ten = false;
+    for (uint32_t i = 0; item->type == GW::Constants::ItemType::Materials_Zcoins && item->mod_struct && i < item->mod_struct_size; i++) {
+        if (item->mod_struct[i].identifier() == 0x2508) {
+            by_ten = item->mod_struct[i].arg1() <= 11; // up to feathers; the rarer ones are sold singly
+        }
+    }
+    return static_cast<uint32_t>(std::min<uint64_t>(by_ten ? price * count / 10 : price * count, 0xFFFFFFFFull));
+}
+
 uint32_t Prices::ForItem(const GW::Item* item, std::string* name, const unsigned index)
 {
     if (!item) {

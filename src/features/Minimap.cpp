@@ -946,6 +946,11 @@ void Minimap::Draw(IDirect3DDevice9*)
         }
         GwUi::PushTheme();
         if (ImGui::BeginPopup("##minimapmenu")) {
+            std::string exit_name;
+            GW::Vec2f exit_game{};
+            if (MissionMap::ExitInfoNear({menu_world.x, menu_world.y}, 700.f, exit_name, exit_game) && ImGui::MenuItem((std::string(ICON_FA_SIGN_OUT_ALT "  Lead me to ") + exit_name).c_str())) {
+                Navigation::SetDestination({exit_game.x, exit_game.y});
+            }
             if (ImGui::MenuItem(ICON_FA_ROUTE "  Navigate here")) {
                 Navigation::SetDestination(menu_world);
             }

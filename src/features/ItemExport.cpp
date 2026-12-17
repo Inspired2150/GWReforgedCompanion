@@ -18,6 +18,7 @@
 #include "../core/PartyMembers.h"
 #include "../core/Paths.h"
 #include "../core/Prices.h"
+#include "../core/SkillTooltip.h"
 #include "../core/Text.h"
 #include "ItemExport.h"
 #include "ItemTools.h"
@@ -324,9 +325,15 @@ namespace {
     }
 } // namespace
 
+namespace {
+    GW::HookEntry facts_entry;
+    void __cdecl OnSkillFacts(GW::HookStatus*, const wchar_t*, const int, const LPWSTR*) { SkillTooltip::StartReport(); }
+}
+
 void ItemExport::Init()
 {
     GW::Chat::CreateCommand(&chat_entry, L"export", OnCommand);
+    GW::Chat::CreateCommand(&facts_entry, L"skillfacts", OnSkillFacts);
 }
 
 void ItemExport::Request(const bool full)
@@ -336,6 +343,7 @@ void ItemExport::Request(const bool full)
 
 void ItemExport::Update(float)
 {
+    SkillTooltip::StepReport();
     if (!pending) {
         return;
     }
@@ -352,5 +360,6 @@ void ItemExport::Update(float)
 void ItemExport::Shutdown()
 {
     GW::Chat::DeleteCommand(&chat_entry);
+    GW::Chat::DeleteCommand(&facts_entry);
     pending.reset();
 }
