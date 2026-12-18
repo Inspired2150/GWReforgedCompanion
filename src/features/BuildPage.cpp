@@ -450,9 +450,11 @@ namespace {
         const auto min = place.At(x, y);
         ImGui::SetCursorScreenPos(min);
         ImGui::SetNextItemWidth(width * place.k);
+        ImGui::PushFont(nullptr, ImGui::GetFontSize() * TextSizes::buildSearch / ImGui::GetStyle().FontScaleMain);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {7.f * place.k, std::max(0.f, (24.f * place.k - ImGui::GetFontSize()) / 2.f)});
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
         ImGui::InputTextWithHint(id, hint, buffer, size);
+        ImGui::PopFont();
         ImGui::PopStyleVar(2);
     }
 
@@ -673,7 +675,7 @@ namespace {
         ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(16, 14, 13, 252));
         bool ask = false;
         if (ImGui::BeginPopup("##saved_menu")) {
-            ImGui::PushFont(Fonts::Quest(), 0.f);
+            ImGui::PushFont(Fonts::Quest(), ImGui::GetFontSize() * TextSizes::buildSearch / ImGui::GetStyle().FontScaleMain);
             ask = ImGui::Selectable("Delete", false, ImGuiSelectableFlags_None, {110.f * place.k, 0.f});
             ImGui::PopFont();
             ImGui::EndPopup();
@@ -691,7 +693,7 @@ namespace {
         ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(16, 14, 13, 252));
         ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, IM_COL32(0, 0, 0, 90));
         if (ImGui::BeginPopupModal("##delete_build", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
-            ImGui::PushFont(Fonts::Quest(), 0.f);
+            ImGui::PushFont(Fonts::Quest(), ImGui::GetFontSize() * TextSizes::buildSearch / ImGui::GetStyle().FontScaleMain);
             ImGui::TextUnformatted(("Delete \"" + doomed_name + "\"?").c_str());
             ImGui::TextDisabled("Its template file goes to the Recycle Bin.");
             if (ImGui::Button("Delete", {110.f * place.k, 0.f})) {
@@ -1047,7 +1049,7 @@ namespace {
         }
         float x = BODY_LEFT + 262.f;
         const auto chip = [&](const char* label, const Filter mode) {
-            const float width = WidthOf(place, TextSizes::buildFilter, label) + 16.f;
+            const float width = WidthOf(place, TextSizes::heroButton, label) + 16.f;
             if (Button(place, label, x, 287.f, width, 24.f, label, filter == mode)) {
                 filter = mode;
             }
@@ -1229,7 +1231,7 @@ namespace {
         ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(16, 14, 13, 252));
         ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, IM_COL32(0, 0, 0, 90));
         if (ImGui::BeginPopupModal("##lacking", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
-            ImGui::PushFont(Fonts::Quest(), 0.f);
+            ImGui::PushFont(Fonts::Quest(), ImGui::GetFontSize() * TextSizes::buildSearch / ImGui::GetStyle().FontScaleMain);
             ImGui::TextColored({0.96f, 0.84f, 0.55f, 1.f}, "Not all of this build could be set");
             if (!lacking_note.empty()) {
                 ImGui::TextUnformatted(lacking_note.c_str());

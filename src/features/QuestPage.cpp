@@ -242,7 +242,9 @@ namespace {
         ImGui::SetNextItemWidth(place.At(right - 2.f, y).x - from.x);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {6.f * place.k, 4.f * place.k});
         ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
+        ImGui::PushFont(nullptr, ImGui::GetFontSize() * TextSizes::journalSearch / ImGui::GetStyle().FontScaleMain);
         ImGui::InputTextWithHint("##search", "Search...", query, sizeof(query));
+        ImGui::PopFont();
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
     }
@@ -253,7 +255,7 @@ namespace {
         const bool on_mission = !list.empty() && list.front().Mission();
         const auto current = on_mission ? list.begin() : std::ranges::find(list, now_active, &Entry::id);
         Image(place, "gw2/journal/star_active.png", LIST_LEFT + 2.f, 108.f, 48.f);
-        Write(place, LIST_LEFT + 60.f, 112.f, 16.f, WHITE, "Currently:");
+        Write(place, LIST_LEFT + 60.f, 112.f, 16.f * TextSizes::journalStatus, WHITE, "Currently:");
         place.draw_list->PushClipRect(place.At(LIST_LEFT + 60.f, 130.f), place.At(LIST_RIGHT, 156.f), true);
         Write(place, LIST_LEFT + 60.f, 134.f, TextSizes::journalList, GREEN, current == list.end() ? std::string("No quest") : on_mission ? GroupName(*current) : Decoded(current->name));
         place.draw_list->PopClipRect();
@@ -394,7 +396,7 @@ namespace {
         place.draw_list->AddCircle(centre, radius, red, 24, 3.f * place.k);
         place.draw_list->AddLine({centre.x - radius * 0.7f, centre.y - radius * 0.7f}, {centre.x + radius * 0.7f, centre.y + radius * 0.7f}, red, 3.f * place.k);
         const auto font = Fonts::Quest();
-        const auto pixels = 15.f / 1.15f * place.k * Fonts::HudScale();
+        const auto pixels = (15.f / 14.f) * TextSizes::heroButton / 1.15f * place.k * Fonts::HudScale();
         place.draw_list->AddText(font, pixels, place.At(x + 38.f, y + 9.f), enabled ? IM_COL32(22, 18, 12, 255) : IM_COL32(40, 36, 30, 255), "Abandon Quest");
         if (hovered && !enabled) {
             Tip("The main story's quests are not given up.");
@@ -459,7 +461,7 @@ namespace {
             float y = TOP + 4.f;
             if (entry.Completed()) {
                 Image(inner, "gw2/journal/star_active.png", BODY_LEFT + 4.f, y - 2.f, 22.f);
-                Write(inner, BODY_LEFT + 30.f, y + 1.f, 17.f, GREEN, "Done: go and claim the reward");
+                Write(inner, BODY_LEFT + 30.f, y + 1.f, 17.f * TextSizes::journalStatus, GREEN, "Done: go and claim the reward");
                 y += 30.f;
             }
             for (const auto& objective : entry.Mission() ? entry.steps : GameText::Objectives(entry.objectives.empty() ? nullptr : entry.objectives.c_str())) {
@@ -536,7 +538,7 @@ namespace {
         ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(16, 14, 13, 252));
         ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, IM_COL32(0, 0, 0, 90));
         if (ImGui::BeginPopupModal("##abandon_quest", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
-            ImGui::PushFont(Fonts::Quest(), 0.f);
+            ImGui::PushFont(Fonts::Quest(), ImGui::GetFontSize() * TextSizes::journalSearch / ImGui::GetStyle().FontScaleMain);
             ImGui::TextUnformatted(("Abandon \"" + Decoded(entry.name) + "\"?").c_str());
             if (ImGui::Button("Abandon", {110.f * place.k, 0.f}) && abandoning == entry.id) {
                 GW::GameThread::Enqueue([id = entry.id] { GW::QuestMgr::AbandonQuestId(id); });

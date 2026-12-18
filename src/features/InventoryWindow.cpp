@@ -1097,7 +1097,7 @@ namespace {
         draw_list->AddRectFilled(min, max, selected ? IM_COL32(70, 56, 30, 245) : (hovered ? IM_COL32(52, 44, 30, 245) : IM_COL32(28, 25, 21, 245)));
         draw_list->AddRect(min, max, selected ? GOLD : IM_COL32(96, 82, 54, 255));
         const auto font = Fonts::Quest();
-        const auto size = 11.5f * view.u;
+        const auto size = TextSizes::inventoryTabs * view.u;
         draw_list->AddText(font, size * Fonts::HudScale(), {min.x + ((max.x - min.x) - TextWidth(font, size, label)) / 2.f, min.y + ((max.y - min.y) - size) / 2.f}, hovered || selected ? CREAM : MUTED, label);
         if (hovered && drag.active && spot.kind != Spot::None) {
             hovered_drop = spot;
@@ -2649,7 +2649,9 @@ namespace {
         ImGui::PushStyleColor(ImGuiCol_Border, bare ? IM_COL32(0, 0, 0, 0) : IM_COL32(96, 82, 54, 255));
         if (ImGui::Begin(id, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar)) {
             ImGui::SetNextItemWidth(box_max.x - box_min.x);
+            ImGui::PushFont(nullptr, ImGui::GetFontSize() * TextSizes::inventorySearch / ImGui::GetStyle().FontScaleMain);
             ImGui::InputTextWithHint("##query", hint, buffer, size);
+            ImGui::PopFont();
         }
         ImGui::End();
         ImGui::PopStyleColor(3);
@@ -3133,7 +3135,9 @@ namespace {
             ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(96, 82, 54, 255));
             if (ImGui::Begin("##bank_search", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar)) {
                 ImGui::SetNextItemWidth(box_max.x - box_min.x);
+                ImGui::PushFont(nullptr, ImGui::GetFontSize() * TextSizes::inventorySearch / ImGui::GetStyle().FontScaleMain);
                 ImGui::InputTextWithHint("##query", "Search the vault: trophy, gold sword, q9, iron...", query, sizeof(query));
+                ImGui::PopFont();
             }
             ImGui::End();
             ImGui::PopStyleColor(3);
@@ -3673,7 +3677,7 @@ namespace {
         // the badge with the bag, standing over the corner
         HeaderIcon(draw_list, view, "header_bags.png", 18.f, 11.f, 64.f, 63.f, 124.f);
         Shadow(draw_list, font, TextSizes::inventoryTitle * u, view.At(68.f, 6.f), IM_COL32(253, 236, 190, 255), "Bags");
-        Shadow(draw_list, font, TextSizes::inventoryKey * u, {view.At(68.f, 0.f).x + TextWidth(font, TextSizes::inventoryTitle * u, "Bags") + TextSizes::bagFooter * u, view.At(0.f, 14.f).y}, IM_COL32(235, 228, 210, 255), "[B]");
+        Shadow(draw_list, font, TextSizes::inventoryKey * u, {view.At(68.f, 0.f).x + TextWidth(font, TextSizes::inventoryTitle * u, "Bags") + 14.f * u, view.At(0.f, 14.f).y}, IM_COL32(235, 228, 210, 255), "[B]");
         {
             char count_text[32];
             snprintf(count_text, sizeof(count_text), "%zu/%zu", used, places);
@@ -4409,7 +4413,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         top->AddRect(button_min, button_max, IM_COL32(236, 208, 140, 255));
         const char* label = "Back to the inventory window";
         const auto label_font = Fonts::Quest();
-        const auto label_size = 14.f * scale;
+        const auto label_size = TextSizes::inventoryDialog * scale;
         const auto label_width = label_font->CalcTextSizeA(label_size, FLT_MAX, 0.f, label).x;
         top->AddText(label_font, label_size, {(button_min.x + button_max.x) / 2.f - label_width / 2.f, button_min.y + 7.f * scale}, IM_COL32(240, 236, 226, 255), label);
         if (over_button) {
@@ -4700,9 +4704,9 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                     draw_list->AddImage(*icon, P(x + 8.f, y + 8.f), P(x + 36.f, y + 36.f));
                 }
                 const auto primary = static_cast<uint32_t>(hero.primary);
-                const float fit = std::min(16.25f, 16.25f * 136.f / std::max(1.f, text_width(16.25f, shown)));
+                const float fit = std::min(16.25f * TextSizes::inventoryHero, 16.25f * 136.f / std::max(1.f, text_width(16.25f, shown)));
                 text(x + 46.f, y + 3.f, fit, CREAM, shown);
-                text(x + 46.f, y + 23.f, 13.75f, IM_COL32(178, 170, 150, 255), std::format("Level {} {}", hero.level, primary < std::size(professions) ? professions[primary] : ""));
+                text(x + 46.f, y + 23.f, 13.75f * TextSizes::inventoryHero, IM_COL32(178, 170, 150, 255), std::format("Level {} {}", hero.level, primary < std::size(professions) ? professions[primary] : ""));
                 if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                     picking = false;
                     GW::GameThread::Enqueue([id = hero.hero_id] { GW::PartyMgr::AddHero(id); });
@@ -4856,8 +4860,8 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 }
             }
         }
-        text(210.f, 132.f, 15.f, CREAM, "Hero:");
-        text(210.f + text_width(15.f, "Hero:") + 4.f, 132.f, 15.f, IM_COL32(184, 176, 160, 255), "Equipment");
+        text(210.f, 132.f, TextSizes::inventoryHead, CREAM, "Hero:");
+        text(210.f + text_width(TextSizes::inventoryHead, "Hero:") + 4.f, 132.f, TextSizes::inventoryHead, IM_COL32(184, 176, 160, 255), "Equipment");
 
         static constexpr const char* kinds[] = {"All", "Weapons", "Armor", "Upgrades and dyes", "Materials", "Everything else"};
         static int kind = 0;
@@ -5353,7 +5357,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         if (const auto brush = Art("header_brush.png")) {
             draw_list->AddImage(brush, P(876.f, 224.f), P(1084.f, 263.f));
         }
-        text(893.f, 235.f, 15.f, CREAM, "Attributes");
+        text(893.f, 235.f, TextSizes::inventoryHead, CREAM, "Attributes");
 
         const auto row_tip = [&](const float x, const float y, const float wide, const std::string& words) {
             if (Over(P(x, y - 13.f), P(x + wide, y + 13.f)) && !drag.active) {

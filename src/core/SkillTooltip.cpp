@@ -373,7 +373,8 @@ namespace {
             }
         }
         width = std::ceil(std::max(width, 220.f * k));
-        auto height = title_size;
+        const auto header_height = costs_width > 0.f ? std::max({title_size, cost_size, icon_size}) : title_size;
+        auto height = header_height;
         for (const auto& paragraph : paragraphs) {
             height += paragraph.gap + extent(paragraph.font, paragraph.size, paragraph.text, width).y;
         }
@@ -423,7 +424,7 @@ namespace {
                 GwTooltip::Text(draw_list, regular, cost_size, {x, origin.y}, cost->color, cost->text);
                 x -= 9.f * k;
             }
-            auto y = origin.y + title_size;
+            auto y = origin.y + header_height;
             for (size_t i = 0; i <= paragraphs.size(); i++) {
                 if (i == facts_after && !rows.empty()) {
                     y += 8.f * k;

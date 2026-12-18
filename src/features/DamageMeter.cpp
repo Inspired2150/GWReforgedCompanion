@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 #include "../core/GwTooltip.h"
 
 #include <cwctype>
@@ -884,7 +885,7 @@ namespace {
 
     float RowHeight()
     {
-        return std::round(std::max(options.bar_height, ImGui::GetTextLineHeight() + 4.f));
+        return std::round(std::max(options.bar_height, ImGui::GetTextLineHeight() * TextSizes::meterRows + 4.f));
     }
 
     // One bar, painted like the target frame's health bar: a dark bed, the faded track, then a grainy class-coloured
@@ -902,7 +903,7 @@ namespace {
         const auto draw_list = ImGui::GetWindowDrawList();
         const auto height = RowHeight();
         const ImVec2 max{min.x + width, min.y + height};
-        const auto size = ImGui::GetFontSize();
+        const auto size = ImGui::GetFontSize() * TextSizes::meterRows;
         const auto gap = std::floor(size * 0.6f);
         const auto tint = BarTint(bar.color);
 
@@ -1439,7 +1440,7 @@ void DamageMeter::DrawToolbar()
     const auto draw_list = ImGui::GetWindowDrawList();
     const auto origin = ImGui::GetCursorScreenPos();
     const auto width = ImGui::GetContentRegionAvail().x;
-    const auto size = ImGui::GetFontSize();
+    const auto size = ImGui::GetFontSize() * TextSizes::meterHeader;
     const auto gap = std::floor(size * 0.6f);
     const auto height = std::round(size + 8.f * screen);
     const auto font = Fonts::Quest();

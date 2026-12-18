@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 
 #include <cwctype>
 #include <deque>
@@ -2579,8 +2580,12 @@ void ItemTools::Draw(IDirect3DDevice9*)
             }
         }
     }
+    ImGui::PushFont(nullptr, ImGui::GetFontSize() * TextSizes::itemMenu / ImGui::GetStyle().FontScaleMain);
     DrawMenu();
+    ImGui::PopFont();
+    ImGui::PushFont(nullptr, ImGui::GetFontSize() * TextSizes::itemBatch / ImGui::GetStyle().FontScaleMain);
     DrawBatch();
+    ImGui::PopFont();
 }
 
 void ItemTools::DrawPage()
