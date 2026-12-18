@@ -24,8 +24,9 @@ struct NameplateOptions {
     bool show_percent = true;
     bool show_level = true;
     bool stack = true;
+    bool show_full_health = false;
     float width = 134.f;
-    float health_height = 11.f;
+    float health_line_height = 4.f;
     float scale = 1.f;
     float range = 1600.f;
     Colors::SettingColor enemy = IM_COL32(178, 52, 48, 255);
@@ -146,10 +147,6 @@ namespace {
         }
     }
 
-    struct Layout {
-        float scale, name, health, cast, percent;
-    };
-
     void StackAbove(Bounds& box, const std::vector<Bounds>& occupied, const float gap)
     {
         const float height = box.max.y - box.min.y;
@@ -170,73 +167,112 @@ namespace {
         }
     }
 
-    void PaintPlate(ImDrawList* list, const Plate& plate, const Bounds& box, const Layout& size)
+    struct Layout {
+        float scale, name, health, cast, percent;
+    };
+
+    struct PlateLayout {
+        ImFont* font;
+        float width, height, name_width, name_y, health_y, cast_y;
+        std::string level, percent;
+    };
+
+    PlateLayout MeasurePlate(const Plate& plate, const Layout& size)
+    {
+        PlateLayout layout{};
+        layout.font = plate.target ? Fonts::QuestBold() : Fonts::Quest();
+        layout.width = options.width * size.scale;
+        layout.name_y = plate.target ? 12.f * size.scale : 0.f;
+        layout.level = plate.target && options.show_level && plate.level ? std::to_string(plate.level) : std::string{};
+        const auto level_width = layout.level.empty() ? 0.f :
+            layout.font->CalcTextSizeA(size.name, FLT_MAX, 0.f, layout.level.c_str()).x + 5.f * size.scale;
+        const auto badge = plate.boss ? 10.f * size.scale : 0.f;
+        const auto title_width = layout.font->CalcTextSizeA(size.name, FLT_MAX, 0.f, plate.name->c_str()).x;
+        layout.name_width = std::min(layout.width - badge - level_width, title_width);
+        const bool show_health = plate.target || plate.health < 0.995f || options.show_full_health || plate.name->empty();
+        if (plate.target && options.show_percent) {
+            layout.percent = std::format("{}%", static_cast<int>(std::lround(plate.health * 100.f)));
+        }
+        layout.width = std::min(layout.width, std::max(layout.name_width + badge + level_width + 4.f * size.scale,
+                                                      (plate.cast ? 108.f : show_health ? 62.f : 28.f) * size.scale));
+
+        layout.height = layout.name_y + (plate.name->empty() ? 0.f : size.name);
+        if (show_health) {
+            layout.health_y = layout.height + 2.f * size.scale;
+            layout.height = layout.health_y + size.health;
+        }
+        if (!layout.percent.empty()) {
+            layout.height += size.percent + size.scale;
+        }
+        if (plate.cast) {
+            layout.cast_y = layout.height + 3.f * size.scale;
+            layout.height = layout.cast_y + size.cast + 3.f * size.scale;
+        }
+        return layout;
+    }
+
+    void PaintPlate(ImDrawList* list, const Plate& plate, const Bounds& box, const Layout& size, const PlateLayout& layout)
     {
         const auto left = box.min.x;
         const auto right = box.max.x;
-        const auto width = right - left;
+        const float centre = (left + right) * 0.5f;
         const auto top = box.min.y;
         auto* font = Fonts::Quest();
-        const ImU32 gold = IM_COL32(250, 223, 163, 255);
-        const float gap = 5.f * size.scale;
-        const auto level = options.show_level && plate.level ? std::to_string(plate.level) : std::string{};
-        const float level_width = level.empty() ? 0.f : font->CalcTextSizeA(size.name, FLT_MAX, 0.f, level.c_str()).x + 5.f * size.scale;
-        const float leading = plate.boss ? 12.f * size.scale : 0.f;
-        auto* name_font = plate.target ? Fonts::QuestBold() : font;
-        const float name_wide = name_font->CalcTextSizeA(size.name, FLT_MAX, 0.f, plate.name->c_str()).x;
-        const float name_left = left + std::max(leading, (width - name_wide) * 0.5f);
-        if (plate.boss) {
-            const ImVec2 at{name_left - 7.f * size.scale, top + size.name * 0.53f};
-            const auto corner = 3.5f * size.scale;
-            list->AddQuadFilled({at.x, at.y - corner}, {at.x + corner, at.y}, {at.x, at.y + corner}, {at.x - corner, at.y}, gold);
-        }
-        Lettering(list, name_font, size.name, {name_left, top},
-                  right - level_width - name_left, plate.target ? gold : IM_COL32(246, 214, 200, 255), *plate.name);
-        if (!level.empty()) {
-            Lettering(list, font, size.name, {right - level_width + 5.f * size.scale, top}, level_width, gold, level);
-        }
-
-        const float y = top + size.name + 2.f * size.scale;
-        Meter(list, {left, y}, {right, y + size.health}, plate.health, plate.color);
+        constexpr auto gold = IM_COL32(241, 196, 123, 255);
+        const auto name_color = plate.target ? IM_COL32(255, 149, 122, 255) : IM_COL32(238, 120, 108, 255);
         if (plate.target) {
-            const auto middle = y + size.health / 2.f;
-            list->AddTriangleFilled({left - size.scale, middle}, {left - gap, middle - gap / 2.f},
-                                    {left - gap, middle + gap / 2.f}, gold);
-            list->AddTriangleFilled({right + size.scale, middle}, {right + gap, middle - gap / 2.f},
-                                    {right + gap, middle + gap / 2.f}, gold);
+            // A small red pointer gives focus without adding a frame around the label.
+            const float s = size.scale;
+            const ImVec2 a{centre - 5.f * s, top + 2.f * s}, b{centre, top + 5.f * s},
+                         c{centre + 5.f * s, a.y}, d{centre, top + 10.f * s};
+            list->AddQuadFilled(a, b, c, d, IM_COL32(231, 82, 59, 255));
+            list->AddQuad(a, b, c, d, IM_COL32(45, 22, 18, 245));
         }
-        if (options.show_percent) {
-            const auto percent = std::format("{}%", static_cast<int>(std::lround(plate.health * 100.f)));
-            const float wide = font->CalcTextSizeA(size.percent, FLT_MAX, 0.f, percent.c_str()).x;
-            Lettering(list, font, size.percent, {left + (width - wide) / 2.f, y + (size.health - size.percent) / 2.f},
-                      wide + size.scale, IM_COL32_WHITE, percent);
+        const float level_gap = 5.f * size.scale;
+        const float level_width = layout.level.empty() ? 0.f :
+            layout.font->CalcTextSizeA(size.name, FLT_MAX, 0.f, layout.level.c_str()).x + level_gap;
+        const float badge_width = plate.boss ? 10.f * size.scale : 0.f;
+        const float title_left = centre - (layout.name_width + level_width + badge_width) * 0.5f;
+        const float name_top = top + layout.name_y;
+        if (plate.boss) {
+            const ImVec2 at{title_left + 4.f * size.scale, name_top + size.name * 0.52f};
+            const float corner = 3.f * size.scale;
+            list->AddCircleFilled(at, corner, IM_COL32(58, 34, 15, 235), 10);
+            list->AddCircle(at, corner, gold, 10);
+            list->AddCircleFilled(at, corner * 0.35f, gold, 8);
         }
-
+        Lettering(list, layout.font, size.name, {title_left + badge_width, name_top}, layout.name_width + size.scale, name_color, *plate.name);
+        if (!layout.level.empty()) {
+            Lettering(list, font, size.name, {title_left + badge_width + layout.name_width + level_gap, name_top}, level_width, gold, layout.level);
+        }
+        if (layout.health_y > 0.f) {
+            const float bar_width = std::min(layout.width, (plate.target ? 96.f : 62.f) * size.scale);
+            const float y = top + layout.health_y;
+            Meter(list, {centre - bar_width / 2.f, y}, {centre + bar_width / 2.f, y + size.health}, plate.health, plate.color);
+            if (!layout.percent.empty()) {
+                const auto wide = font->CalcTextSizeA(size.percent, FLT_MAX, 0.f, layout.percent.c_str()).x;
+                Lettering(list, font, size.percent, {centre - wide / 2.f, y + size.health + size.scale},
+                          wide + size.scale, IM_COL32(227, 203, 185, 255), layout.percent);
+            }
+        }
         if (plate.cast) {
-            const float cast_y = y + size.health + 4.f * size.scale;
-            const auto side = size.cast;
-            const ImVec2 tile_end{left + side, cast_y + side};
-            list->AddRectFilled({left, cast_y}, tile_end, IM_COL32(18, 12, 9, 245));
+            const bool interrupted = plate.cast->interrupted;
+            const auto label = interrupted ? "Interrupted" : GameData::SkillName(plate.cast->skill)->string();
+            const auto color = interrupted ? IM_COL32(255, 156, 140, 255) : gold;
+            const auto meter = interrupted ? IM_COL32(201, 72, 66, 255) : IM_COL32(222, 157, 71, 255);
+            const float row_y = top + layout.cast_y;
+            const float side = size.cast;
+            const float gap = 3.f * size.scale;
+            const float label_width = std::min(layout.width - side - gap, font->CalcTextSizeA(size.cast, FLT_MAX, 0.f, label.c_str()).x);
+            const float start = centre - (side + gap + label_width) / 2.f;
             const auto icon = GameData::SkillIcon(plate.cast->skill);
+            list->AddRectFilled({start - 1.f, row_y - 1.f}, {start + side + 1.f, row_y + side + 1.f}, IM_COL32(20, 13, 11, 235));
             if (icon && *icon) {
-                list->AddImage(*icon, {left + 1.f, cast_y + 1.f}, {tile_end.x - 1.f, tile_end.y - 1.f});
+                list->AddImage(*icon, {start, row_y}, {start + side, row_y + side});
             }
-            const float cast_left = tile_end.x + 3.f * size.scale;
-            const float cast_text = size.cast - 5.f * size.scale;
-            const auto interrupted = plate.cast->interrupted;
-            const auto skill_name = interrupted ? "Interrupted" : GameData::SkillName(plate.cast->skill)->string();
-            const auto remaining = interrupted ? std::string{} : std::format("{:.1f}", plate.cast->remaining);
-            const auto time_width = font->CalcTextSizeA(cast_text, FLT_MAX, 0.f, remaining.c_str()).x;
-            list->AddRectFilledMultiColor({cast_left - 1.f, cast_y - 1.f}, {right + 1.f, cast_y + side},
-                                         IM_COL32(20, 15, 13, 220), IM_COL32(20, 15, 13, 110),
-                                         IM_COL32(20, 15, 13, 110), IM_COL32(20, 15, 13, 220));
-            const auto label_color = interrupted ? IM_COL32(255, 164, 151, 255) : gold;
-            const auto meter_color = interrupted ? IM_COL32(193, 65, 66, 255) : IM_COL32(231, 153, 63, 255);
-            Lettering(list, font, cast_text, {cast_left + size.scale, cast_y}, width - side - time_width - 8.f * size.scale, label_color, skill_name);
-            if (!remaining.empty()) {
-                Lettering(list, font, cast_text, {right - time_width - size.scale, cast_y}, time_width + size.scale, IM_COL32_WHITE, remaining);
-            }
-            Meter(list, {cast_left, cast_y + side - 4.f * size.scale}, {right, cast_y + side}, plate.cast->progress, meter_color);
+            Lettering(list, font, size.cast, {start + side + gap, row_y}, label_width + size.scale, color, label);
+            Meter(list, {start, row_y + side + size.scale}, {start + side + gap + label_width, row_y + side + 3.f * size.scale},
+                  plate.cast->progress, meter);
         }
     }
 
@@ -248,12 +284,13 @@ namespace {
         Toggle("Replace native enemy tags", &options.replace_native, "Hide native hostile tags throughout PvE explorable areas, including beyond the Companion's display range.");
         SliderFloat("Display range", &options.range, 500.f, GW::Constants::Range::Compass, "%.0f", "Maximum distance from your character in game units. Spellcasting range is about 1,250.");
         Toggle("Stack overlapping plates", &options.stack, "Give the current target and casting enemies room first.");
-        Toggle("Show enemy levels", &options.show_level);
-        Toggle("Show health percentage", &options.show_percent);
+        Toggle("Show target level", &options.show_level);
+        Toggle("Show target health percentage", &options.show_percent);
+        Toggle("Show full health bars", &options.show_full_health, "Give full-health enemies a health line even before they take damage.");
         Toggle("Show active casts", &options.show_casts);
         SliderFloat("Size", &options.scale, 0.7f, 1.8f);
-        SliderFloat("Bar width", &options.width, 90.f, 240.f, "%.0f px");
-        SliderFloat("Bar height", &options.health_height, 7.f, 23.f, "%.0f px");
+        SliderFloat("Maximum plate width", &options.width, 90.f, 240.f, "%.0f px");
+        SliderFloat("Health line thickness", &options.health_line_height, 2.f, 9.f, "%.1f px");
         ColorRow("Enemy health", &options.enemy.value);
         ColorRow("Caster health", &options.caster.value);
         ColorRow("Boss health", &options.boss.value);
@@ -380,18 +417,18 @@ void Nameplates::Draw(IDirect3DDevice9*)
 
     auto* list = ImGui::GetBackgroundDrawList();
     const float scale = GwUi::Scale() * options.scale;
-    const float health_height = options.show_percent ? std::max(options.health_height, TextSizes::plateHealth) : options.health_height;
-    const Layout size{scale, TextSizes::plateName * scale, health_height * scale, (TextSizes::plateCast + 5.f) * scale, TextSizes::plateHealth * scale};
+    const Layout size{scale, TextSizes::plateName * scale, options.health_line_height * scale, TextSizes::plateCast * scale, TextSizes::plateHealth * scale};
     struct PositionedPlate {
         const Plate& plate;
         Bounds box;
-        float bottom;
+        PlateLayout layout;
     };
     std::vector<Bounds> used;
     std::vector<PositionedPlate> positioned;
     for (const auto& plate : plates) {
-        const float width = options.width * scale;
-        const float height = size.name + size.health + 2.f * scale + (plate.cast ? size.cast + 4.f * scale : 0.f);
+        auto layout = MeasurePlate(plate, size);
+        const float width = layout.width;
+        const float height = layout.height;
         const float bottom = std::max(height + 2.f, plate.anchor.y - 6.f * scale);
         const float left = std::clamp(plate.anchor.x - width / 2.f, 3.f, std::max(3.f, projection.display.x - width - 3.f));
         const Bounds anchored{{left, bottom - height}, {left + width, bottom}};
@@ -414,16 +451,10 @@ void Nameplates::Draw(IDirect3DDevice9*)
             }
         }
         used.push_back(box);
-        positioned.push_back({plate, box, bottom});
-    }
-    for (const auto& [plate, box, bottom] : positioned) {
-        if (bottom - box.max.y > 5.f * scale || plate.anchor.x < box.min.x || plate.anchor.x > box.max.x) {
-            const auto x = std::clamp(plate.anchor.x, box.min.x, box.max.x);
-            list->AddLine({x, box.max.y}, {plate.anchor.x, bottom}, IM_COL32(224, 206, 170, 105));
-        }
+        positioned.push_back({plate, box, std::move(layout)});
     }
     for (auto it = positioned.rbegin(); it != positioned.rend(); ++it) {
-        PaintPlate(list, it->plate, it->box, size);
+        PaintPlate(list, it->plate, it->box, size, it->layout);
     }
 }
 
