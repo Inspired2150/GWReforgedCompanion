@@ -24,9 +24,8 @@ struct NameplateOptions {
     bool show_percent = true;
     bool show_level = true;
     bool stack = true;
-    bool show_full_health = false;
     float width = 134.f;
-    float health_line_height = 4.f;
+    float health_height = 11.f;
     float scale = 1.f;
     float range = 1600.f;
     Colors::SettingColor enemy = IM_COL32(178, 52, 48, 255);
@@ -183,27 +182,19 @@ namespace {
         layout.font = plate.target ? Fonts::QuestBold() : Fonts::Quest();
         layout.width = options.width * size.scale;
         layout.name_y = plate.target ? 12.f * size.scale : 0.f;
-        layout.level = plate.target && options.show_level && plate.level ? std::to_string(plate.level) : std::string{};
+        layout.level = options.show_level && plate.level ? std::to_string(plate.level) : std::string{};
         const auto level_width = layout.level.empty() ? 0.f :
             layout.font->CalcTextSizeA(size.name, FLT_MAX, 0.f, layout.level.c_str()).x + 5.f * size.scale;
         const auto badge = plate.boss ? 10.f * size.scale : 0.f;
         const auto title_width = layout.font->CalcTextSizeA(size.name, FLT_MAX, 0.f, plate.name->c_str()).x;
         layout.name_width = std::min(layout.width - badge - level_width, title_width);
-        const bool show_health = plate.target || plate.health < 0.995f || options.show_full_health || plate.name->empty();
-        if (plate.target && options.show_percent) {
+        if (options.show_percent) {
             layout.percent = std::format("{}%", static_cast<int>(std::lround(plate.health * 100.f)));
         }
-        layout.width = std::min(layout.width, std::max(layout.name_width + badge + level_width + 4.f * size.scale,
-                                                      (plate.cast ? 108.f : show_health ? 62.f : 28.f) * size.scale));
 
         layout.height = layout.name_y + (plate.name->empty() ? 0.f : size.name);
-        if (show_health) {
-            layout.health_y = layout.height + 2.f * size.scale;
-            layout.height = layout.health_y + size.health;
-        }
-        if (!layout.percent.empty()) {
-            layout.height += size.percent + size.scale;
-        }
+        layout.health_y = layout.height + 2.f * size.scale;
+        layout.height = layout.health_y + size.health;
         if (plate.cast) {
             layout.cast_y = layout.height + 3.f * size.scale;
             layout.height = layout.cast_y + size.cast + 3.f * size.scale;
@@ -246,12 +237,11 @@ namespace {
             Lettering(list, font, size.name, {title_left + badge_width + layout.name_width + level_gap, name_top}, level_width, gold, layout.level);
         }
         if (layout.health_y > 0.f) {
-            const float bar_width = std::min(layout.width, (plate.target ? 96.f : 62.f) * size.scale);
             const float y = top + layout.health_y;
-            Meter(list, {centre - bar_width / 2.f, y}, {centre + bar_width / 2.f, y + size.health}, plate.health, plate.color);
+            Meter(list, {left, y}, {right, y + size.health}, plate.health, plate.color);
             if (!layout.percent.empty()) {
                 const auto wide = font->CalcTextSizeA(size.percent, FLT_MAX, 0.f, layout.percent.c_str()).x;
-                Lettering(list, font, size.percent, {centre - wide / 2.f, y + size.health + size.scale},
+                Lettering(list, font, size.percent, {centre - wide / 2.f, y + (size.health - size.percent) / 2.f},
                           wide + size.scale, IM_COL32(227, 203, 185, 255), layout.percent);
             }
         }
@@ -263,15 +253,20 @@ namespace {
             const float row_y = top + layout.cast_y;
             const float side = size.cast;
             const float gap = 3.f * size.scale;
-            const float label_width = std::min(layout.width - side - gap, font->CalcTextSizeA(size.cast, FLT_MAX, 0.f, label.c_str()).x);
-            const float start = centre - (side + gap + label_width) / 2.f;
+            const auto time = interrupted ? std::string{} : std::format("{:.1f}", plate.cast->remaining);
+            const float time_width = time.empty() ? 0.f : font->CalcTextSizeA(size.cast, FLT_MAX, 0.f, time.c_str()).x + gap;
+            const float label_width = layout.width - side - gap - time_width;
+            const float start = left;
             const auto icon = GameData::SkillIcon(plate.cast->skill);
             list->AddRectFilled({start - 1.f, row_y - 1.f}, {start + side + 1.f, row_y + side + 1.f}, IM_COL32(20, 13, 11, 235));
             if (icon && *icon) {
                 list->AddImage(*icon, {start, row_y}, {start + side, row_y + side});
             }
             Lettering(list, font, size.cast, {start + side + gap, row_y}, label_width + size.scale, color, label);
-            Meter(list, {start, row_y + side + size.scale}, {start + side + gap + label_width, row_y + side + 3.f * size.scale},
+            if (!time.empty()) {
+                Lettering(list, font, size.cast, {right - time_width + gap, row_y}, time_width, color, time);
+            }
+            Meter(list, {start, row_y + side + size.scale}, {right, row_y + side + 3.f * size.scale},
                   plate.cast->progress, meter);
         }
     }
@@ -284,13 +279,12 @@ namespace {
         Toggle("Replace native enemy tags", &options.replace_native, "Hide native hostile tags throughout PvE explorable areas, including beyond the Companion's display range.");
         SliderFloat("Display range", &options.range, 500.f, GW::Constants::Range::Compass, "%.0f", "Maximum distance from your character in game units. Spellcasting range is about 1,250.");
         Toggle("Stack overlapping plates", &options.stack, "Give the current target and casting enemies room first.");
-        Toggle("Show target level", &options.show_level);
-        Toggle("Show target health percentage", &options.show_percent);
-        Toggle("Show full health bars", &options.show_full_health, "Give full-health enemies a health line even before they take damage.");
+        Toggle("Show enemy levels", &options.show_level);
+        Toggle("Show health percentage", &options.show_percent);
         Toggle("Show active casts", &options.show_casts);
         SliderFloat("Size", &options.scale, 0.7f, 1.8f);
-        SliderFloat("Maximum plate width", &options.width, 90.f, 240.f, "%.0f px");
-        SliderFloat("Health line thickness", &options.health_line_height, 2.f, 9.f, "%.1f px");
+        SliderFloat("Bar width", &options.width, 90.f, 240.f, "%.0f px");
+        SliderFloat("Bar height", &options.health_height, 7.f, 23.f, "%.0f px");
         ColorRow("Enemy health", &options.enemy.value);
         ColorRow("Caster health", &options.caster.value);
         ColorRow("Boss health", &options.boss.value);
@@ -314,7 +308,11 @@ void Nameplates::Update(float)
     const bool active = options.replace_native && CanShow();
     static ULONGLONG next_scan = 0;
     static bool was_active = false;
+    static uint32_t previous_focus = 0;
     const auto now = GetTickCount64();
+    const auto focus = active ? GW::Agents::GetEvaluatedTargetId() : 0u;
+    const bool focus_changed = focus != previous_focus;
+    previous_focus = focus;
     std::vector<uint32_t> hide, restore;
     {
         std::scoped_lock lock(tags_mutex);
@@ -325,7 +323,7 @@ void Nameplates::Update(float)
             next_scan = 0;
             return;
         }
-        if (active == was_active && now < next_scan) {
+        if (active == was_active && !focus_changed && now < next_scan) {
             return;
         }
         was_active = active;
@@ -343,11 +341,18 @@ void Nameplates::Update(float)
             }
         }
         std::ranges::set_difference(wanted, suppressed, std::back_inserter(hide));
+        if (focus_changed && wanted.contains(focus)) {
+            hide.push_back(focus);
+        }
+        // A refresh can recreate a tag even if we sent a hide earlier in this encounter.
+        std::ranges::set_intersection(intercepted, wanted, std::back_inserter(hide));
         suppressed.merge(intercepted);
         intercepted.clear();
         std::ranges::set_difference(suppressed, wanted, std::back_inserter(restore));
         suppressed.swap(wanted);
     }
+    std::ranges::sort(hide);
+    hide.erase(std::unique(hide.begin(), hide.end()), hide.end());
     for (const auto id : hide) {
         GW::UI::SendUIMessage(GW::UI::UIMessage::kHideAgentNameTag, reinterpret_cast<void*>(static_cast<uintptr_t>(id)));
     }
@@ -417,7 +422,8 @@ void Nameplates::Draw(IDirect3DDevice9*)
 
     auto* list = ImGui::GetBackgroundDrawList();
     const float scale = GwUi::Scale() * options.scale;
-    const Layout size{scale, TextSizes::plateName * scale, options.health_line_height * scale, TextSizes::plateCast * scale, TextSizes::plateHealth * scale};
+    const float health_height = options.show_percent ? std::max(options.health_height, TextSizes::plateHealth) : options.health_height;
+    const Layout size{scale, TextSizes::plateName * scale, health_height * scale, TextSizes::plateCast * scale, TextSizes::plateHealth * scale};
     struct PositionedPlate {
         const Plate& plate;
         Bounds box;
