@@ -70,7 +70,7 @@ New in v0.10.0, below each skill description, and switched off in settings if yo
 
 ### Nameplates
 
-![Two Abyssals with overhead health bars at 15% and 58%, white damage trails and a marker above the selected enemy](docs/screenshots/nameplates.png)
+![Three Echo enemies with overhead health bars, a target marker on Wavering Echo, and cast bars for Life Siphon and Power Shot](docs/screenshots/nameplates.png)
 
 Hover a nameplate to highlight it. Click the name, health bar or cast bar to select that creature.
 Enemy plates show casts and briefly flag interruptions. Smaller friendly plates appear when allies
