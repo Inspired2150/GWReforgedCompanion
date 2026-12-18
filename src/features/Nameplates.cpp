@@ -66,6 +66,10 @@ namespace {
     };
     FoeNameSetting foe_names;
 
+    std::atomic<float> target_screen_x{0.f};
+    std::atomic<float> target_screen_y{0.f};
+    std::atomic<uint32_t> target_screen_id{0};
+
     std::mutex tags_mutex;
     std::set<uint32_t> suppressed;
     std::set<uint32_t> intercepted;
@@ -90,7 +94,7 @@ namespace {
         return living && living->allegiance == GW::Constants::Allegiance::Enemy;
     }
 
-    // True when this call first took ownership of the agent's disabled flag.
+    // True when this call first took ownership of the agent's disabled bit.
     bool DisableNativeTag(GW::Agent& agent)
     {
         auto it = owned_name_flags.find(agent.agent_id);
@@ -98,15 +102,16 @@ namespace {
             owned_name_flags.erase(it);
             it = owned_name_flags.end();
         }
-        if (agent.name_properties & GW::NameTagFlags_Disabled) {
-            return false;
-        }
         const bool owned = it != owned_name_flags.end();
-        if (!owned) {
+        const bool newly = !owned && !(agent.name_properties & GW::NameTagFlags_Disabled);
+        if (newly) {
             owned_name_flags[agent.agent_id] = &agent;
         }
-        agent.name_properties = static_cast<GW::NameTagFlags>(agent.name_properties | GW::NameTagFlags_Disabled);
-        return !owned;
+        constexpr auto visible_flags = static_cast<uint32_t>(GW::NameTagFlags_InRange | GW::NameTagFlags_EvaluatedTarget | GW::NameTagFlags_ManualTarget |
+                                                             GW::NameTagFlags_PassesFilter | GW::NameTagFlags_PassesTransientFilter);
+        constexpr auto hide_flags = static_cast<uint32_t>(GW::NameTagFlags_Disabled | GW::NameTagFlags_Suppressed);
+        agent.name_properties = static_cast<GW::NameTagFlags>((static_cast<uint32_t>(agent.name_properties) & ~visible_flags) | hide_flags);
+        return newly;
     }
 
     void RestoreNativeTagFlag(const uint32_t id)
@@ -395,6 +400,33 @@ namespace {
         }
     }
 
+    void LogFramesNear(const uint32_t target, const float x, const float y)
+    {
+        int lines = 0;
+        Log::Log("nameplates: visible frames near target %u at %.0f,%.0f:", target, x, y);
+        for (uint32_t id = 1; id < 4096 && lines < 200; id++) {
+            const auto* frame = GW::UI::GetFrameById(id);
+            if (!frame || !frame->IsCreated() || frame->IsBeingDestroyed() || !frame->IsVisible()) {
+                continue;
+            }
+            const auto top_left = frame->position.GetTopLeftOnScreen(frame);
+            const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
+            if (bottom_right.x < x - 250.f || top_left.x > x + 250.f || bottom_right.y < y - 200.f || top_left.y > y + 200.f) {
+                continue;
+            }
+            int depth = 0;
+            for (auto parent = frame->relation.GetParent(); parent && depth < 40; parent = parent->relation.GetParent()) {
+                depth++;
+            }
+            const auto parent = frame->relation.GetParent();
+            Log::Log("nameplates:   %4u parent %4u depth %2d hash %10u child %3u type %u/%u state 0x%X flags 0x%X rect %.0f,%.0f-%.0f,%.0f (%.0f x %.0f)", id, parent ? parent->frame_id : 0u, depth,
+                     frame->relation.frame_hash_id, frame->child_offset_id, frame->type, frame->template_type, frame->frame_state, frame->visibility_flags, top_left.x, top_left.y, bottom_right.x, bottom_right.y,
+                     bottom_right.x - top_left.x, bottom_right.y - top_left.y);
+            lines++;
+        }
+        Log::Log("nameplates: %d frames near target", lines);
+    }
+
     void DrawSettings()
     {
         using namespace GwUi;
@@ -528,6 +560,13 @@ void Nameplates::Update(float)
                  agent ? static_cast<unsigned>(agent->name_properties) : 0u,
                  GW::UI::GetPreference(GW::UI::FlagPreference::AlwaysShowFoeNames) ? 1 : 0,
                  display_found ? "found" : "missing", display_visible ? "visible" : "hidden");
+        if (target_screen_id.load() == focus) {
+            static uint32_t logged_frame_target = 0;
+            if (logged_frame_target != focus) {
+                logged_frame_target = focus;
+                LogFramesNear(focus, target_screen_x.load(), target_screen_y.load());
+            }
+        }
     }
 }
 
@@ -584,6 +623,11 @@ void Nameplates::Draw(IDirect3DDevice9*)
             name = &name_it->second.string();
         }
         const auto id = living->agent_id;
+        if (id == target) {
+            target_screen_x.store(anchor.x);
+            target_screen_y.store(anchor.y);
+            target_screen_id.store(id);
+        }
         const auto health = std::clamp(living->hp, 0.f, 1.f);
         const auto recent_health = options.damage_cutaway ? health_trails[id].Update(health, now) : health;
         plates.push_back({id, anchor, distance_sq, health, recent_health, HealthColor(*living),
