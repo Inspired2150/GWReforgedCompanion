@@ -68,6 +68,18 @@ New in v0.10.0, below each skill description, and switched off in settings if yo
 | --- | --- |
 | ![Character inventory and equipment](docs/screenshots/hero-window-character.jpg) | ![Hero inventory and equipment](docs/screenshots/hero-window.jpg) |
 
+### Nameplates
+
+![Two Abyssals with overhead health bars at 15% and 58%, white damage trails and a marker above the selected enemy](docs/screenshots/nameplates.png)
+
+Hover a nameplate to highlight it. Click the name, health bar or cast bar to select that creature.
+Enemy plates show casts and briefly flag interruptions. Smaller friendly plates appear when allies
+take damage. Heroes have blue bars, pets and other allies green.
+
+Priority casters such as Chill of Darkness have purple bars. To give a foe its own color, open
+**Nameplates → Enemy colors** and choose **Use current enemy**, or type its full English name and
+press **Add enemy**. Pick a color to apply it to every enemy with that name.
+
 ### Combat and exploration
 
 | Pet bar, energy and action bar | Unit frames |
@@ -96,8 +108,10 @@ New in v0.10.0, below each skill description, and switched off in settings if yo
   estimates maximum health from level, equipment, morale and death penalty.
 - Short buffs appear as pennants, buffs lasting at least 30 seconds as squares, and conditions, hexes and death
   penalty as shields beneath them. Death penalty and morale boost show their percentages.
-- The game's own Party window closes when you leave a town and comes back when you return. Press P to open it while
-  you are out.
+- Click a hero's profession icon to show or hide their skill bar below the party frame.
+  The game's Party window is hidden by default. You can bring it back in Unit Frames settings.
+- When you return to an outpost with a larger party limit, Companion can restore heroes who left because
+  of a smaller limit. It only fills empty slots while you lead the same group.
 - A bottom action bar with a health globe, your skills split to either side and your energy shown as gems. If you
   have a pet, its bar sits above it with fight, guard and avoid combat buttons.
 - Weapon sets I to IV sit beside the skill bar, showing the equipped pair and the active set. Click one to switch;
@@ -135,7 +149,8 @@ New in v0.10.0, below each skill description, and switched off in settings if yo
 - **Daily Quests** (a page in the Companion window) shows today's Zaishen Mission, Bounty and Vanquish quests, whether
   their zones are open to you, and buttons to travel there or be led there.
 - Fast travel: hold a key to open a wheel of your cities and let go to travel there.
-- On the world map every dungeon is marked clearly, you can hover and right-click quest markers to make a quest
+- Hover a dungeon entrance on the world map to check its quest requirements and whether you have the quest.
+  You can hover and right-click quest markers to make a quest
   active, and see where the elite skill bosses are, filtered by profession and by whether you have the skill. A panel in the top left corner shows how much
   of the world you have completed (missions, cities and outposts, vanquishes, elite skills, bonus objectives) and your
   Hall of Monuments points. The rest of the interface steps aside while the map is open.
