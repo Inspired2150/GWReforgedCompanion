@@ -3,9 +3,11 @@
 
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Map.h>
+#include <GWCA/GameEntities/Party.h>
 #include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/GameThreadMgr.h>
 #include <GWCA/Managers/MapMgr.h>
+#include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 #include <GWCA/Utilities/Hook.h>
 #include <GWCA/Utilities/Hooker.h>
@@ -46,6 +48,7 @@ struct NameplateOptions {
     bool injured_only = true;
     float ally_scale = .76f;
     Colors::SettingColor ally = IM_COL32(77, 158, 95, 255);
+    Colors::SettingColor hero = IM_COL32(66, 144, 212, 255);
 };
 
 namespace {
@@ -230,8 +233,18 @@ namespace {
                (side == Side::Ally && options.show_allies && (!options.injured_only || agent.hp < 1.f));
     }
 
-    ImU32 HealthColor(const GW::AgentLiving& agent)
+    ImU32 HealthColor(const GW::AgentLiving& agent, Side side, const GW::PartyInfo* party)
     {
+        if (side == Side::Ally) {
+            if (party && party->heroes.valid()) {
+                for (const auto& hero : party->heroes) {
+                    if (hero.agent_id == agent.agent_id) {
+                        return options.hero.value;
+                    }
+                }
+            }
+            return options.ally.value;
+        }
         using GW::Constants::Profession;
         switch (static_cast<Profession>(agent.primary)) {
             case Profession::Mesmer:
@@ -529,7 +542,8 @@ namespace {
         Toggle("Only show injured allies", &options.injured_only, "Hide friendly plates when allies reach full health.");
         Toggle("Replace native friendly tags", &options.replace_allies, "Hide the game's friendly names and overhead bars, including at full health.");
         SliderFloat("Friendly size", &options.ally_scale, .6f, 1.f, "%.2fx", "Relative to the main nameplate size.");
-        ColorRow("Friendly health", &options.ally.value);
+        ColorRow("Hero health", &options.hero.value);
+        ColorRow("Other friendly health", &options.ally.value);
         EndCard();
         BeginCard("Hostile nameplates", ICON_FA_CROSSHAIRS);
         Toggle("Show hostile nameplates", &options.enabled, "Show nearby enemies in PvE explorable areas.");
@@ -716,6 +730,7 @@ void Nameplates::Draw(IDirect3DDevice9*)
         last_generation = generation;
     }
     const auto target = GW::Agents::GetTargetId();
+    const auto* party = GW::PartyMgr::GetPartyInfo();
     const auto now = GetTickCount64();
     std::vector<Plate> plates;
     const float range = std::clamp(options.range, 500.f, GW::Constants::Range::Compass);
@@ -756,7 +771,7 @@ void Nameplates::Draw(IDirect3DDevice9*)
         auto* trail = options.damage_cutaway ? &health_trails[id] : nullptr;
         const auto recent_health = trail ? trail->Update(health, now) : health;
         plates.push_back({id, anchor, distance_sq, health, recent_health, trail ? trail->flash : 0.f,
-                          ally ? options.ally.value : HealthColor(*living), living->level, id == target, ally,
+                          HealthColor(*living, side, party), living->level, id == target, ally,
                           !ally && living->GetHasBossGlow(), !ally && options.show_casts ? TargetFrame::CastFor(id) : std::nullopt, name});
     }
     std::erase_if(health_trails, [now](const auto& entry) { return now - entry.second.seen > 900; });
