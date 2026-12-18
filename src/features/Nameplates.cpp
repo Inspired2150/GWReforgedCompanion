@@ -39,36 +39,13 @@ struct NameplateOptions {
 namespace {
     NameplateOptions options;
 
-    // The game's persistent "always show foe names" option also drives its overhead health bars and target arrow.
-    struct FoeNameSetting {
-        bool owned = false;
-        bool original = false;
-
-        void SetSuppressed(const bool suppressed)
-        {
-            if (suppressed) {
-                if (!owned) {
-                    original = GW::UI::GetPreference(GW::UI::FlagPreference::AlwaysShowFoeNames);
-                    owned = true;
-                    Log::Log("nameplates: AlwaysShowFoeNames was %s", original ? "on" : "off");
-                }
-                if (GW::UI::GetPreference(GW::UI::FlagPreference::AlwaysShowFoeNames)) {
-                    GW::UI::SetPreference(GW::UI::FlagPreference::AlwaysShowFoeNames, false);
-                }
-            }
-            else if (owned) {
-                if (original) {
-                    GW::UI::SetPreference(GW::UI::FlagPreference::AlwaysShowFoeNames, true);
-                }
-                owned = false;
-            }
-        }
+    struct PlateAnchor {
+        uint32_t id;
+        float x, y;
+        bool target;
     };
-    FoeNameSetting foe_names;
-
-    std::atomic<float> target_screen_x{0.f};
-    std::atomic<float> target_screen_y{0.f};
-    std::atomic<uint32_t> target_screen_id{0};
+    std::mutex anchors_mutex;
+    std::vector<PlateAnchor> plate_anchors;
 
     std::mutex tags_mutex;
     std::set<uint32_t> suppressed;
@@ -456,13 +433,24 @@ namespace {
         }
     }
 
+    bool UnderKnownMonitor(const GW::UI::Frame* frame)
+    {
+        for (const auto* at = frame; at; at = at->relation.GetParent()) {
+            const auto hash = at->relation.frame_hash_id;
+            if (hash == 470205785u || hash == 1914120972u || hash == 2044388929u) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void LogFramesNear(const uint32_t target, const float x, const float y)
     {
         int lines = 0;
-        Log::Log("nameplates: small visible frames near target %u at %.0f,%.0f:", target, x, y);
-        for (uint32_t id = 1; id < 4096 && lines < 200; id++) {
+        Log::Log("nameplates: small visible frames near %u at %.0f,%.0f:", target, x, y);
+        for (uint32_t id = 1; id < 4096 && lines < 80; id++) {
             const auto* frame = GW::UI::GetFrameById(id);
-            if (!frame || !frame->IsCreated() || frame->IsBeingDestroyed() || !frame->IsVisible()) {
+            if (!frame || !frame->IsCreated() || frame->IsBeingDestroyed() || !frame->IsVisible() || UnderKnownMonitor(frame)) {
                 continue;
             }
             const auto top_left = frame->position.GetTopLeftOnScreen(frame);
@@ -481,7 +469,7 @@ namespace {
             LogAncestors(frame);
             lines++;
         }
-        Log::Log("nameplates: %d small frames near target", lines);
+        Log::Log("nameplates: %d small frames near %u", lines, target);
         LogTargetDisplayTree();
     }
 
@@ -522,7 +510,6 @@ void Nameplates::Update(float)
 {
     const auto map = GW::Map::GetMapID();
     const bool active = options.replace_native && CanShow();
-    foe_names.SetSuppressed(active);
     static ULONGLONG next_scan = 0;
     static ULONGLONG next_hide = 0;
     static bool was_active = false;
@@ -614,15 +601,30 @@ void Nameplates::Update(float)
                 break;
             }
         }
-        Log::Log("nameplates: target %u name_properties 0x%X, AlwaysShowFoeNames %d, target display frame %s/%s", focus,
-                 agent ? static_cast<unsigned>(agent->name_properties) : 0u,
-                 GW::UI::GetPreference(GW::UI::FlagPreference::AlwaysShowFoeNames) ? 1 : 0,
+        Log::Log("nameplates: target %u name_properties 0x%X, target display frame %s/%s", focus, agent ? static_cast<unsigned>(agent->name_properties) : 0u,
                  display_found ? "found" : "missing", display_visible ? "visible" : "hidden");
-        if (target_screen_id.load() == focus) {
-            static uint32_t logged_frame_target = 0;
-            if (logged_frame_target != focus) {
-                logged_frame_target = focus;
-                LogFramesNear(focus, target_screen_x.load(), target_screen_y.load());
+        std::vector<PlateAnchor> anchors;
+        {
+            std::scoped_lock lock(anchors_mutex);
+            anchors = plate_anchors;
+        }
+        static uint32_t logged_frame_target = 0;
+        for (const auto& anchor : anchors) {
+            if (anchor.target) {
+                if (anchor.id == focus && logged_frame_target != focus) {
+                    logged_frame_target = focus;
+                    LogFramesNear(anchor.id, anchor.x, anchor.y);
+                }
+            }
+        }
+        static ULONGLONG next_other = 0;
+        if (now >= next_other) {
+            next_other = now + 3000;
+            int count = 0;
+            for (const auto& anchor : anchors) {
+                if (!anchor.target && count++ < 2) {
+                    LogFramesNear(anchor.id, anchor.x, anchor.y);
+                }
             }
         }
     }
@@ -681,16 +683,24 @@ void Nameplates::Draw(IDirect3DDevice9*)
             name = &name_it->second.string();
         }
         const auto id = living->agent_id;
-        if (id == target) {
-            target_screen_x.store(anchor.x);
-            target_screen_y.store(anchor.y);
-            target_screen_id.store(id);
-        }
         const auto health = std::clamp(living->hp, 0.f, 1.f);
         const auto recent_health = options.damage_cutaway ? health_trails[id].Update(health, now) : health;
         plates.push_back({id, anchor, distance_sq, health, recent_health, HealthColor(*living),
                           living->level, id == target, living->GetHasBossGlow(),
                           options.show_casts ? TargetFrame::CastFor(id) : std::nullopt, name});
+    }
+    {
+        std::scoped_lock lock(anchors_mutex);
+        plate_anchors.clear();
+        int others = 0;
+        for (const auto& plate : plates) {
+            if (plate.target || others < 4) {
+                plate_anchors.push_back({plate.id, plate.anchor.x, plate.anchor.y, plate.target});
+                if (!plate.target) {
+                    others++;
+                }
+            }
+        }
     }
     std::erase_if(health_trails, [now](const auto& entry) { return now - entry.second.seen > 900; });
     std::ranges::sort(plates, [](const Plate& a, const Plate& b) {
@@ -744,7 +754,6 @@ void Nameplates::Draw(IDirect3DDevice9*)
 
 void Nameplates::Shutdown()
 {
-    foe_names.SetSuppressed(false);
     GW::UI::RemoveUIMessageCallback(&native_entry);
     std::set<uint32_t> restore;
     {

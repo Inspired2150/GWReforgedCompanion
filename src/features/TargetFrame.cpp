@@ -79,7 +79,6 @@ namespace {
     std::map<uint32_t, GW::Constants::SkillID> seen_elites; // by the one who used it
     GW::HookEntry hook_entry;
     GW::HookEntry cast_entry;
-    GW::HookEntry render_entry;
 
     struct Warmup {
         GW::Constants::SkillID skill{};
@@ -572,61 +571,7 @@ namespace {
         }
     };
     NativeMonitor player_monitor{L"SkillWarmup"}, target_monitor{L"SkillMonitor"}, damage_monitor{L"DamageMonitor"};
-    GameFrame game_display{2044388929u, true};
-
-    struct GameWindowHider {
-        bool hidden = false;
-        bool known = false;
-        bool restore_visible = true;
-
-        void SetHidden(const bool hide)
-        {
-            const auto* position = GW::UI::GetWindowPosition(GW::UI::WindowID_TargetDisplay);
-            const bool visible = position && position->visible();
-            if (hide) {
-                if (!known) {
-                    restore_visible = visible;
-                    known = true;
-                }
-                if (visible) {
-                    GW::UI::SetWindowVisible(GW::UI::WindowID_TargetDisplay, false);
-                    hidden = true;
-                }
-            }
-            else if (hidden) {
-                if (restore_visible) {
-                    GW::UI::SetWindowVisible(GW::UI::WindowID_TargetDisplay, true);
-                }
-                hidden = false;
-            }
-        }
-    };
-    GameWindowHider target_display_window;
-
-    bool InTargetDisplay(const GW::UI::Frame* frame)
-    {
-        int steps = 0;
-        for (auto at = frame; at && steps < 40; at = at->relation.GetParent(), steps++) {
-            if (at->relation.frame_hash_id == 2044388929u) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // Hiding the target display frame leaves its children painted; block the paint messages for the whole subtree too.
-    void OnTargetDisplayRender(GW::HookStatus* status, const GW::UI::Frame* frame, const GW::UI::UIMessage message, void*, void*)
-    {
-        if (!frame || !options.visible || !options.hide_game_display || !GW::Agents::GetTargetId() || !InTargetDisplay(frame)) {
-            return;
-        }
-        status->blocked = true;
-        static int told = 0;
-        if (told < 12) {
-            told++;
-            Log::Log("target display: blocked paint message 0x%X on frame %u", static_cast<unsigned>(message), frame->frame_id);
-        }
-    }
+    GameFrame game_display{2044388929u};
 } // namespace
 
 void TargetFrame::Init()
@@ -636,9 +581,6 @@ void TargetFrame::Init()
     for (const auto message : {Message::kAgentSkillStartedCast, Message::kAgentSkillActivated, Message::kAgentSkillCancelled, Message::kAgentSkillInterrupted}) {
         GW::UI::RegisterUIMessageCallback(&cast_entry, message, OnWarmup, 0x8000);
     }
-    for (const auto message : {Message::kRenderFrame_0x30, Message::kRenderFrame_0x31, Message::kRenderFrame_0x43}) {
-        GW::UI::RegisterFrameUIMessageCallback(&render_entry, message, OnTargetDisplayRender);
-    }
     CompanionWindow::RegisterPage("Target Frame", ICON_FA_CROSSHAIRS, "Your target's name, health and effects", [this] { DrawPage(); }, 13.f);
     CompanionWindow::RegisterPage("Damage Monitor", ICON_FA_HEART_BROKEN, "The skills that have just damaged you", [this] { DrawMonitorPage(); }, 13.5f);
     GW::StoC::RegisterPacketCallback<GW::Packet::StoC::GenericValue>(&hook_entry, OnGenericValue, 0x8000);
@@ -647,9 +589,7 @@ void TargetFrame::Init()
 
 void TargetFrame::Shutdown()
 {
-    GW::UI::RemoveFrameUIMessageCallback(&render_entry);
     GW::UI::RemoveUIMessageCallback(&cast_entry);
-    target_display_window.SetHidden(false);
     player_monitor.Hide(false);
     target_monitor.Hide(false);
     damage_monitor.Hide(false);
@@ -717,11 +657,9 @@ void TargetFrame::Update(float)
             const auto life = static_cast<ULONGLONG>(std::clamp(options.incoming_seconds, 1.f, 20.f) * 1000.f);
             std::erase_if(incoming, [now, life](const Hit& hit) { return !options.incoming_skills || now - hit.time >= life; });
         }
-        const bool hide_game_display = options.visible && options.hide_game_display;
-        target_display_window.SetHidden(hide_game_display);
         // without a target the game has nothing to show, so there is nothing to bring back either
         if (GW::Agents::GetTargetId()) {
-            game_display.SetHidden(hide_game_display);
+            game_display.SetHidden(options.visible && options.hide_game_display);
         }
     }
 }
