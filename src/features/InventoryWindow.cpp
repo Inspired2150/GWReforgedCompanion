@@ -2092,11 +2092,6 @@ namespace {
         delayed.push_back({GetTickCount64() + milliseconds, std::move(action)});
     }
 
-    void ActivateWeaponSet(const int set)
-    {
-        GW::GameThread::Enqueue([set] { GW::UI::Keypress(static_cast<GW::UI::ControlAction>(static_cast<uint32_t>(GW::UI::ControlAction_ActivateWeaponSet1) + static_cast<uint32_t>(set))); });
-    }
-
     bool IsWeaponOrOffhand(const GW::Item* item)
     {
         using GW::Constants::ItemType;
@@ -2324,7 +2319,7 @@ namespace {
         if (!carried) {
             // a plain click on a weapon set takes that set in hand
             if (from.kind == Spot::WeaponSet && static_cast<uint32_t>(from.a) != active_set) {
-                ActivateWeaponSet(from.a);
+                InventoryWindow::ActivateWeaponSet(from.a);
             }
             return;
         }
@@ -2460,7 +2455,7 @@ namespace {
                     }
                     // the game equips into the set in hand, so that set is taken first
                     if (static_cast<uint32_t>(to.a) != active_set) {
-                        ActivateWeaponSet(to.a);
+                        InventoryWindow::ActivateWeaponSet(to.a);
                         EquipLater(item_id, agent_id, 450);
                     }
                     else {
@@ -4127,6 +4122,41 @@ namespace {
     }
 
 } // namespace
+
+void InventoryWindow::ActivateWeaponSet(const int set)
+{
+    if (set < 0 || set >= 4) return;
+    GW::GameThread::Enqueue([set] {
+        GW::UI::Keypress(static_cast<GW::UI::ControlAction>(static_cast<uint32_t>(GW::UI::ControlAction_ActivateWeaponSet1) + static_cast<uint32_t>(set)));
+    });
+}
+
+InventoryWindow::SetPictures InventoryWindow::WeaponPictures(const GW::WeaponSet& set)
+{
+    const auto picture = [](const GW::Item* item) {
+        const auto texture = item ? ItemIcon(item) : nullptr;
+        return texture ? *texture : nullptr;
+    };
+    return {picture(set.weapon), set.weapon && IsTwoHanded(set.weapon) ? nullptr : picture(set.offhand)};
+}
+
+void InventoryWindow::WeaponSetTip(const GW::WeaponSet& set, int index, bool active)
+{
+    GwTooltip::Panel panel;
+    panel.name = std::format("Weapon Set {}{}", index + 1, active ? " (Equipped)" : "");
+    panel.name_color = IM_COL32(255, 209, 113, 255);
+    const auto add = [&](const GW::Item* item, bool unused) {
+        if (!item) return;
+        const auto& name = Decoded(item->complete_name_enc ? item->complete_name_enc : item->name_enc);
+        const auto text = name.empty() ? std::string(ItemTools::TypeName(item->type)) : name;
+        panel.lines.push_back({{{unused ? text + " (inactive)" : text, unused ? IM_COL32(160, 160, 160, 255) : ItemTools::RarityColor(item)}}});
+    };
+    add(set.weapon, false);
+    add(set.offhand, set.weapon && IsTwoHanded(set.weapon));
+    if (!set.weapon && !set.offhand)
+        panel.lines.push_back({{{"Empty", IM_COL32(190, 186, 175, 255)}}});
+    GwTooltip::Show({panel});
+}
 
 void InventoryWindow::WithGameKeys(const std::function<void()>& act)
 {

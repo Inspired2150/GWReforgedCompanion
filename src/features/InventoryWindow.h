@@ -3,6 +3,10 @@
 #include "../core/Feature.h"
 #include "../core/WindowLook.h"
 
+namespace GW {
+    struct WeaponSet;
+}
+
 // The inventory window in the manner of Guild Wars 2's Hero: Equipment window, drawn over the game's own. The game's
 // window stays open underneath, because it is what draws the live 3D character; ours covers it and leaves a hole where
 // the character is. Everything else comes from the game's item data.
@@ -54,6 +58,15 @@ public:
 
     // Game thread: runs `act`, and any key it has the game press goes to the game, not to the Hero window
     static void WithGameKeys(const std::function<void()>& act);
+
+    // The action bar uses the same item pictures and equip action as Equipment.
+    struct SetPictures {
+        IDirect3DTexture9* main;
+        IDirect3DTexture9* offhand;
+    };
+    static SetPictures WeaponPictures(const GW::WeaponSet& set);
+    static void WeaponSetTip(const GW::WeaponSet& set, int index, bool active);
+    static void ActivateWeaponSet(int set);
 
 private:
     void DrawInventory(IDirect3DDevice9*);

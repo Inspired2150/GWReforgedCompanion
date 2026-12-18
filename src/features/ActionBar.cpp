@@ -6,10 +6,12 @@
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameContainers/Array.h>
 #include <GWCA/GameEntities/Agent.h>
+#include <GWCA/GameEntities/Item.h>
 #include <GWCA/GameEntities/Skill.h>
 #include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/EffectMgr.h>
 #include <GWCA/Managers/GameThreadMgr.h>
+#include <GWCA/Managers/ItemMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/SkillbarMgr.h>
 #include <GWCA/Managers/UIMgr.h>
@@ -23,6 +25,7 @@
 #include "../ui/EffectIcon.h"
 #include "../ui/GwUi.h"
 #include "ActionBar.h"
+#include "InventoryWindow.h"
 
 namespace {
     ActionBar::Options options;
@@ -30,12 +33,15 @@ namespace {
     // ---- the game's own bars, hidden while ours show ----
     // Frames, not the game's window settings: nothing about your saved interface changes, and unloading brings them back.
 
-    const wchar_t* const game_frames[] = {L"Skillbar", L"Effects", L"SkillUpkeep"};
+    constexpr wchar_t weapon_bar[] = L"WeaponBar";
+    const wchar_t* const game_frames[] = {L"Skillbar", L"Effects", L"SkillUpkeep", weapon_bar};
+    std::atomic<bool> weapons_drawn = false;
     std::set<std::wstring> hidden_frames;
 
-    void SetGameBarsHidden(const bool hidden)
+    void SetGameBarsHidden(const bool showing)
     {
         for (const auto* label : game_frames) {
+            const bool hidden = showing && (label == weapon_bar ? weapons_drawn.load() : options.hide_game_bars);
             const auto frame = GW::UI::GetFrameByLabel(label);
             if (!frame || !frame->IsCreated()) {
                 continue;
@@ -318,6 +324,59 @@ namespace {
         }
     }
 
+    // Four direct choices occupy the space of the original weapon circles.
+    // Only the game's confirmed selection gets the gold frame.
+    bool DrawWeapons(ImDrawList* dl, float left, float bottom, float scale)
+    {
+        const auto inventory = GW::Items::GetInventory();
+        if (!inventory || inventory->active_weapon_set >= 4 || left < 166.f * scale)
+            return false;
+
+        constexpr const char* labels[] = {"I", "II", "III", "IV"};
+        constexpr auto gold = IM_COL32(241, 210, 135, 255);
+        const auto ink = Textures::FromAsset("gw2/tooltip/background.png");
+        const auto arrows = Textures::FromAsset("gw2/inventory/swap.png");
+        for (int i = 0; i < 4; ++i) {
+            const auto& set = inventory->weapon_sets[i];
+            const bool active = inventory->active_weapon_set == static_cast<uint32_t>(i);
+            const bool empty = !set.weapon && !set.offhand;
+            const float x = left - (8.f + (4 - i) * 39.f) * scale;
+            const auto p = [&](float u, float v) { return ImVec2{std::round(x + u * scale), std::round(bottom + (v - 52.f) * scale)}; };
+            const bool over = Hovering(p(0, 0), p(38, 52));
+            const auto edge = active ? gold : over ? IM_COL32(238, 230, 199, 255) : IM_COL32(107, 98, 79, 205);
+            dl->AddRectFilled(p(-1, -1), p(39, 53), IM_COL32(0, 0, 0, 226));
+            if (ink && *ink)
+                dl->AddImage(*ink, p(0, 0), p(38, 52), {.25f * i, 0}, {.25f * (i + 1), .5f});
+            const auto light = active ? IM_COL32(224, 185, 106, 170) : IM_COL32(115, 116, 105, empty ? 18 : 74);
+            dl->AddRectFilledMultiColor(p(0, 0), p(38, 38), light, light, IM_COL32(0, 0, 0, 75), IM_COL32(0, 0, 0, 145));
+            const auto icons = InventoryWindow::WeaponPictures(set);
+            const auto tint = active || over ? IM_COL32_WHITE : IM_COL32(213, 213, 213, 255);
+            if (icons.main && icons.offhand) {
+                dl->AddImage(icons.main, p(1, 1), p(32, 32), {0, 0}, {1, 1}, tint);
+                dl->AddImage(icons.offhand, p(16, 16), p(37, 37), {0, 0}, {1, 1}, tint);
+            }
+            else if (const auto icon = icons.main ? icons.main : icons.offhand) {
+                dl->AddImage(icon, p(1, 1), p(37, 37), {0, 0}, {1, 1}, tint);
+            }
+            dl->AddRectFilled(p(0, 38), p(38, 52), active ? IM_COL32(94, 66, 27, 194) : IM_COL32(0, 0, 0, 171));
+            dl->AddRect(p(0, 0), p(38, 52), edge, 0, 0, std::max(1.f, scale));
+            if (active) {
+                dl->AddTriangleFilled(p(14, -2), p(19, -8), p(24, -2), gold);
+                dl->AddRectFilled(p(1, 37), p(37, 39), gold);
+            }
+            const bool swap = over && !active && arrows && *arrows;
+            if (swap)
+                dl->AddImage(*arrows, p(3, 39), p(15, 51), {0, 0}, {1, 1}, gold);
+            CentredText(dl, 13.f * scale, p(swap ? 25.f : 19.f, 45), active || over ? gold : IM_COL32(205, 200, 187, empty ? 134 : 255), labels[i]);
+            if (over) {
+                InventoryWindow::WeaponSetTip(set, i, active);
+                if (!active && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                    InventoryWindow::ActivateWeaponSet(i);
+            }
+        }
+        return true;
+    }
+
     // ---- effects ----
 
     struct Shown {
@@ -459,7 +518,9 @@ void ActionBar::Update(float)
         return;
     }
     const bool showing = Showing();
-    SetGameBarsHidden(options.hide_game_bars && showing);
+    if (!showing || !options.weapon_sets)
+        weapons_drawn = false;
+    SetGameBarsHidden(showing);
     health_frame.SetHidden(options.hide_health_bar && showing);
     energy_frame.SetHidden(options.hide_energy_bar && showing);
 }
@@ -493,6 +554,7 @@ void ActionBar::Draw(IDirect3DDevice9*)
     const auto slot_top = slot_bottom - slot;
     const auto left_x = std::round(centre_x - globe / 2.f - side - half_width);
     const auto right_x = std::round(centre_x + globe / 2.f + side);
+    weapons_drawn = options.weapon_sets && DrawWeapons(draw_list, left_x, slot_bottom, scale);
 
     for (int i = 0; i < 8; i++) {
         const auto x = i < 4 ? left_x + static_cast<float>(i) * (slot + gap) : right_x + static_cast<float>(i - 4) * (slot + gap);
@@ -534,6 +596,7 @@ void ActionBar::DrawPage()
     Toggle("Boons and conditions", &options.show_effects);
     Toggle("Key numbers on the skills", &options.show_numbers);
     Toggle("Click a skill to use it", &options.clickable);
+    Toggle("Weapon sets", &options.weapon_sets, "Click a set to equip it. Switch this off to restore the game's weapon bar.");
     SliderFloat("Health number size", &options.hp_text_size, 10.f, 44.f, "%.0f px");
     SliderFloat("Regeneration number size", &options.regen_text_size, 8.f, 32.f, "%.0f px", "The +3 or -4 under your health.");
     EndCard();

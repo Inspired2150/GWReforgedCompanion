@@ -28,6 +28,7 @@ public:
         bool hide_game_bars = true;  // the game's skill bar and effect icons
         bool hide_health_bar = true;
         bool hide_energy_bar = true;
+        bool weapon_sets = true;
     };
 
     void Init() override;
