@@ -41,6 +41,11 @@ struct NameplateOptions {
     Colors::SettingColor enemy = IM_COL32(178, 52, 48, 255);
     Colors::SettingColor caster = IM_COL32(146, 83, 190, 255);
     Colors::SettingColor boss = IM_COL32(197, 116, 49, 255);
+    bool show_allies = true;
+    bool replace_allies = true;
+    bool injured_only = true;
+    float ally_scale = .76f;
+    Colors::SettingColor ally = IM_COL32(77, 158, 95, 255);
 };
 
 namespace {
@@ -58,16 +63,55 @@ namespace {
     bool CanShow()
     {
         const auto area = GW::Map::GetCurrentMapInfo();
-        return options.enabled && area && !area->GetIsPvP() &&
+        return (options.enabled || options.show_allies) && area && !area->GetIsPvP() &&
                GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable &&
                GW::Map::GetIsMapLoaded() && !GW::Map::GetIsInCinematic() &&
                !GW::UI::GetIsWorldMapShowing() && GW::UI::GetIsUIDrawn();
     }
 
-    bool IsEnemy(const GW::Agent* agent)
+    enum class Side { Other, Enemy, Ally };
+
+    Side SideOf(const GW::AgentLiving& agent, uint32_t self)
     {
-        const auto* living = agent ? agent->GetAsAgentLiving() : nullptr;
-        return living && living->allegiance == GW::Constants::Allegiance::Enemy;
+        using GW::Constants::Allegiance;
+        switch (agent.allegiance) {
+            case Allegiance::Enemy:
+                return Side::Enemy;
+            case Allegiance::Ally_NonAttackable:
+            case Allegiance::Spirit_Pet:
+            case Allegiance::Minion:
+                return self && agent.agent_id != self ? Side::Ally : Side::Other;
+            default:
+                return Side::Other;
+        }
+    }
+
+    // Hide the native ally mesh even at full health, when our plate deliberately disappears.
+    struct NativeFilter {
+        uint32_t self = 0;
+        bool enemies = false;
+        bool allies = false;
+
+        bool operator==(const NativeFilter&) const = default;
+
+        bool Covers(const GW::Agent* agent) const
+        {
+            const auto* living = agent ? agent->GetAsAgentLiving() : nullptr;
+            if (!living) {
+                return false;
+            }
+            const auto side = SideOf(*living, self);
+            return (enemies && side == Side::Enemy) || (allies && side == Side::Ally);
+        }
+    };
+
+    NativeFilter CurrentFilter()
+    {
+        if (!CanShow()) {
+            return {};
+        }
+        return {GW::Agents::GetControlledCharacterId(), options.enabled && options.replace_native,
+                options.show_allies && options.replace_allies};
     }
 
     // AvChar submits a world-space health mesh and, for the evaluated target, an arrow.
@@ -76,13 +120,13 @@ namespace {
     using DrawOverhead = void(__fastcall*)(void*, void*, const void*, uint32_t, void*);
     DrawOverhead draw_overhead = nullptr;
     DrawOverhead original_overhead = nullptr;
-    std::atomic<bool> replace_overheads = false;
+    std::atomic<NativeFilter> replace_overheads{NativeFilter{}};
 
     void __fastcall OnDrawOverhead(void* mesh, void* unused, const void* position, uint32_t flags, void* queue)
     {
         GW::Hook::EnterHook();
         const auto* agent = reinterpret_cast<const GW::Agent*>(reinterpret_cast<uintptr_t>(mesh) - offsetof(GW::AgentLiving, h0160));
-        if (!replace_overheads.load(std::memory_order_relaxed) || !IsEnemy(agent)) {
+        if (!replace_overheads.load(std::memory_order_relaxed).Covers(agent)) {
             original_overhead(mesh, unused, position, flags, queue);
         }
         GW::Hook::LeaveHook();
@@ -165,11 +209,11 @@ namespace {
             intercepted.erase(id);
             return;
         }
-        if (!data || !options.replace_native || !CanShow()) {
+        if (!data) {
             return;
         }
         const auto id = static_cast<const GW::UI::AgentNameTagInfo*>(data)->agent_id;
-        if (const auto agent = GW::Agents::GetAgentByID(id); IsEnemy(agent)) {
+        if (const auto agent = GW::Agents::GetAgentByID(id); CurrentFilter().Covers(agent)) {
             std::scoped_lock lock(tags_mutex);
             DisableNativeTag(*agent);
             intercepted.insert(id);
@@ -177,11 +221,13 @@ namespace {
         }
     }
 
-    bool WantsPlate(const GW::AgentLiving& agent, const float distance_sq, const float range_sq)
+    bool WantsPlate(const GW::AgentLiving& agent, Side side, const float distance_sq, const float range_sq)
     {
-        using namespace GW;
-        return agent.allegiance == Constants::Allegiance::Enemy && agent.GetIsAlive() &&
-               !agent.GetIsDeadByTypeMap() && distance_sq <= range_sq;
+        if (!agent.GetIsAlive() || agent.GetIsDeadByTypeMap() || distance_sq > range_sq) {
+            return false;
+        }
+        return (side == Side::Enemy && options.enabled) ||
+               (side == Side::Ally && options.show_allies && (!options.injured_only || agent.hp < 1.f));
     }
 
     ImU32 HealthColor(const GW::AgentLiving& agent)
@@ -250,6 +296,7 @@ namespace {
         ImU32 color;
         unsigned level;
         bool target;
+        bool ally;
         bool boss;
         std::optional<TargetFrame::ActiveCast> cast;
         const std::string* name;
@@ -370,13 +417,13 @@ namespace {
         layout.font = plate.target ? Fonts::QuestBold() : Fonts::Quest();
         layout.width = options.width * size.scale;
         layout.name_y = plate.target ? 12.f * size.scale : 0.f;
-        layout.level = options.show_level && plate.level ? std::to_string(plate.level) : std::string{};
+        layout.level = !plate.ally && options.show_level && plate.level ? std::to_string(plate.level) : std::string{};
         const auto level_width = layout.level.empty() ? 0.f :
             layout.font->CalcTextSizeA(size.name, FLT_MAX, 0.f, layout.level.c_str()).x + 5.f * size.scale;
         const auto badge = plate.boss ? 10.f * size.scale : 0.f;
         const auto title_width = layout.font->CalcTextSizeA(size.name, FLT_MAX, 0.f, plate.name->c_str()).x;
         layout.name_width = std::min(layout.width - badge - level_width, title_width);
-        if (options.show_percent) {
+        if (!plate.ally && options.show_percent) {
             layout.percent = std::format("{}%", static_cast<int>(std::lround(plate.health * 100.f)));
         }
 
@@ -399,13 +446,14 @@ namespace {
         auto* font = Fonts::Quest();
         constexpr auto gold = IM_COL32(241, 196, 123, 255);
         const auto name_color = hovered ? IM_COL32(255, 235, 190, 255) :
+                                plate.ally ? (plate.target ? IM_COL32(190, 255, 175, 255) : IM_COL32(148, 217, 149, 255)) :
                                 plate.target ? IM_COL32(255, 149, 122, 255) : IM_COL32(238, 120, 108, 255);
         if (plate.target) {
-            // A small red pointer gives focus without adding a frame around the label.
+            // A small pointer gives focus without adding a frame around the label.
             const float s = size.scale;
             const ImVec2 a{centre - 5.f * s, top + 2.f * s}, b{centre, top + 5.f * s},
                          c{centre + 5.f * s, a.y}, d{centre, top + 10.f * s};
-            list->AddQuadFilled(a, b, c, d, IM_COL32(231, 82, 59, 255));
+            list->AddQuadFilled(a, b, c, d, plate.ally ? IM_COL32(139, 224, 135, 255) : IM_COL32(231, 82, 59, 255));
             list->AddQuad(a, b, c, d, IM_COL32(45, 22, 18, 245));
         }
         const float level_gap = 5.f * size.scale;
@@ -467,19 +515,28 @@ namespace {
     void DrawSettings()
     {
         using namespace GwUi;
-        BeginCard("Hostile nameplates", ICON_FA_CROSSHAIRS);
-        Toggle("Show hostile nameplates", &options.enabled, "Show nearby enemies in PvE explorable areas.");
-        Toggle("Click to target", &options.click_to_target, "Highlight a plate on hover. Left-click its name, health or cast bar to select the enemy.");
-        Toggle("Replace native enemy tags", &options.replace_native, "Hide native hostile tags throughout PvE explorable areas, including beyond the Companion's display range.");
+        BeginCard("Nameplates", ICON_FA_CROSSHAIRS);
+        Toggle("Click to target", &options.click_to_target, "Highlight a plate on hover. Left-click its name, health or cast bar to select it.");
         SliderFloat("Display range", &options.range, 500.f, GW::Constants::Range::Compass, "%.0f", "Maximum distance from your character in game units. Spellcasting range is about 1,250.");
         Toggle("Stack overlapping plates", &options.stack, "Give the current target and casting enemies room first.");
-        Toggle("Show enemy levels", &options.show_level);
-        Toggle("Show health percentage", &options.show_percent);
         Toggle("Damage cutaway", &options.damage_cutaway, "Briefly show recently lost health behind the current health fill.");
-        Toggle("Show active casts", &options.show_casts);
         SliderFloat("Size", &options.scale, 0.7f, 1.8f);
         SliderFloat("Bar width", &options.width, 90.f, 240.f, "%.0f px");
         SliderFloat("Bar height", &options.health_height, 7.f, 23.f, "%.0f px");
+        EndCard();
+        BeginCard("Friendly nameplates", ICON_FA_USERS);
+        Toggle("Show friendly nameplates", &options.show_allies, "Show allies, pets, spirits and minions in PvE explorable areas.");
+        Toggle("Only show injured allies", &options.injured_only, "Hide friendly plates when allies reach full health.");
+        Toggle("Replace native friendly tags", &options.replace_allies, "Hide the game's friendly names and overhead bars, including at full health.");
+        SliderFloat("Friendly size", &options.ally_scale, .6f, 1.f, "%.2fx", "Relative to the main nameplate size.");
+        ColorRow("Friendly health", &options.ally.value);
+        EndCard();
+        BeginCard("Hostile nameplates", ICON_FA_CROSSHAIRS);
+        Toggle("Show hostile nameplates", &options.enabled, "Show nearby enemies in PvE explorable areas.");
+        Toggle("Replace native enemy tags", &options.replace_native, "Hide native hostile tags throughout PvE explorable areas, including beyond the Companion's display range.");
+        Toggle("Show enemy levels", &options.show_level);
+        Toggle("Show health percentage", &options.show_percent);
+        Toggle("Show active casts", &options.show_casts);
         ColorRow("Enemy health", &options.enemy.value);
         ColorRow("Caster health", &options.caster.value);
         ColorRow("Boss health", &options.boss.value);
@@ -492,7 +549,7 @@ void Nameplates::Init()
     native_map = GW::Map::GetMapID();
     InstallOverheadHook();
     Settings::Register("Nameplates", &options);
-    CompanionWindow::RegisterPage(Name(), Icon(), "Enemy health and casts above creatures in the world", DrawSettings, 13.2f);
+    CompanionWindow::RegisterPage(Name(), Icon(), "Friendly health, enemy health and casts in the world", DrawSettings, 13.2f);
     using Message = GW::UI::UIMessage;
     for (const auto message : {Message::kShowAgentNameTag, Message::kSetAgentNameTagAttribs, Message::kAgentDestroy, Message::kMapLoaded}) {
         GW::UI::RegisterUIMessageCallback(&native_entry, message, OnNativeTag);
@@ -502,11 +559,12 @@ void Nameplates::Init()
 void Nameplates::Update(float)
 {
     const auto map = GW::Map::GetMapID();
-    const bool active = options.replace_native && CanShow();
-    replace_overheads.store(active, std::memory_order_relaxed);
+    const auto filter = CurrentFilter();
+    const bool active = filter.enemies || filter.allies;
+    replace_overheads.store(filter, std::memory_order_relaxed);
     static ULONGLONG next_scan = 0;
     static ULONGLONG next_hide = 0;
-    static bool was_active = false;
+    static NativeFilter previous_filter;
     static uint32_t previous_focus = 0;
     const auto now = GetTickCount64();
     const auto focus = active ? GW::Agents::GetEvaluatedTargetId() : 0u;
@@ -527,22 +585,22 @@ void Nameplates::Update(float)
         const auto agents = active ? GW::Agents::GetAgentArray() : nullptr;
         const bool have_agents = agents && agents->valid() && agents->begin();
         if (have_agents) {
-            // The client recomputes name tag properties as it runs, so keep covered enemies marked every frame.
+            // The client recomputes name tag properties as it runs, so keep covered agents marked every frame.
             for (auto* agent : *agents) {
-                if (IsEnemy(agent) && DisableNativeTag(*agent)) {
+                if (filter.Covers(agent) && DisableNativeTag(*agent)) {
                     refresh.push_back(agent->agent_id);
                 }
             }
         }
-        if (active == was_active && !focus_changed && now < next_scan) {
+        if (filter == previous_filter && !focus_changed && now < next_scan) {
             return;
         }
-        was_active = active;
+        previous_filter = filter;
         next_scan = now + 150;
         std::set<uint32_t> wanted;
         if (active && have_agents) {
             for (auto* agent : *agents) {
-                if (IsEnemy(agent)) {
+                if (filter.Covers(agent)) {
                     wanted.insert(agent->agent_id);
                     DisableNativeTag(*agent);
                 }
@@ -559,7 +617,7 @@ void Nameplates::Update(float)
         std::ranges::set_difference(suppressed, wanted, std::back_inserter(restore));
         suppressed.swap(wanted);
         if (active && !suppressed.empty() && now >= next_hide) {
-            // Some tags return without a message; ask again for every enemy the replacement covers.
+            // Some tags return without a message; ask again for every agent the replacement covers.
             hide.insert(hide.end(), suppressed.begin(), suppressed.end());
             next_hide = now + 500;
         }
@@ -628,7 +686,7 @@ bool Nameplates::WndProc(UINT message, WPARAM wparam, LPARAM lparam)
         if (living && player) {
             const float dx = living->x - player->x, dy = living->y - player->y;
             const float range = std::clamp(options.range, 500.f, GW::Constants::Range::Compass);
-            if (WantsPlate(*living, dx * dx + dy * dy, range * range)) {
+            if (WantsPlate(*living, SideOf(*living, player->agent_id), dx * dx + dy * dy, range * range)) {
                 GW::Agents::ChangeTarget(id);
             }
         }
@@ -669,7 +727,12 @@ void Nameplates::Draw(IDirect3DDevice9*)
         }
         const float dx = living->x - player->x, dy = living->y - player->y;
         const float distance_sq = dx * dx + dy * dy;
-        if (!WantsPlate(*living, distance_sq, range * range)) {
+        const auto side = SideOf(*living, player->agent_id);
+        const bool ally = side == Side::Ally;
+        if (!WantsPlate(*living, side, distance_sq, range * range)) {
+            if (ally && living->hp >= 1.f) {
+                health_trails.erase(living->agent_id);
+            }
             continue;
         }
         const auto height = living->height1 > 10.f && living->height1 < 500.f ? living->height1 : 100.f;
@@ -692,28 +755,34 @@ void Nameplates::Draw(IDirect3DDevice9*)
         const auto health = std::clamp(living->hp, 0.f, 1.f);
         auto* trail = options.damage_cutaway ? &health_trails[id] : nullptr;
         const auto recent_health = trail ? trail->Update(health, now) : health;
-        plates.push_back({id, anchor, distance_sq, health, recent_health, trail ? trail->flash : 0.f, HealthColor(*living),
-                          living->level, id == target, living->GetHasBossGlow(),
-                          options.show_casts ? TargetFrame::CastFor(id) : std::nullopt, name});
+        plates.push_back({id, anchor, distance_sq, health, recent_health, trail ? trail->flash : 0.f,
+                          ally ? options.ally.value : HealthColor(*living), living->level, id == target, ally,
+                          !ally && living->GetHasBossGlow(), !ally && options.show_casts ? TargetFrame::CastFor(id) : std::nullopt, name});
     }
     std::erase_if(health_trails, [now](const auto& entry) { return now - entry.second.seen > 900; });
     std::ranges::sort(plates, [](const Plate& a, const Plate& b) {
-        return std::tuple(!a.target, !a.cast.has_value(), a.distance_sq, a.id) <
-               std::tuple(!b.target, !b.cast.has_value(), b.distance_sq, b.id);
+        return std::tuple(!a.target, a.ally, !a.cast.has_value(), a.distance_sq, a.id) <
+               std::tuple(!b.target, b.ally, !b.cast.has_value(), b.distance_sq, b.id);
     });
 
     auto* list = ImGui::GetBackgroundDrawList();
     const float scale = GwUi::Scale() * options.scale;
     const float health_height = options.show_percent ? std::max(options.health_height, TextSizes::plateHealth) : options.health_height;
-    const Layout size{scale, TextSizes::plateName * scale, health_height * scale, TextSizes::plateCast * scale, TextSizes::plateHealth * scale};
+    const Layout enemy_size{scale, TextSizes::plateName * scale, health_height * scale, TextSizes::plateCast * scale, TextSizes::plateHealth * scale};
+    const float ally_scale = scale * options.ally_scale;
+    // Keep lettering readable even on the narrowest ally bars.
+    const Layout ally_size{ally_scale, TextSizes::plateName * std::max(.88f * scale, ally_scale),
+                           options.health_height * .8f * ally_scale, 0.f, 0.f};
     struct PositionedPlate {
         const Plate& plate;
+        const Layout& size;
         Bounds box;
         PlateLayout layout;
     };
     std::vector<Bounds> used;
     std::vector<PositionedPlate> positioned;
     for (const auto& plate : plates) {
+        const auto& size = plate.ally ? ally_size : enemy_size;
         auto layout = MeasurePlate(plate, size);
         const float width = layout.width;
         const float height = layout.height;
@@ -739,7 +808,7 @@ void Nameplates::Draw(IDirect3DDevice9*)
             }
         }
         used.push_back(box);
-        positioned.push_back({plate, box, std::move(layout)});
+        positioned.push_back({plate, size, box, std::move(layout)});
     }
     const auto mouse = ImGui::GetMousePos();
     const bool can_hover = options.click_to_target && !ImGui::GetIO().WantCaptureMouse &&
@@ -761,13 +830,13 @@ void Nameplates::Draw(IDirect3DDevice9*)
         }
     }
     for (auto it = positioned.rbegin(); it != positioned.rend(); ++it) {
-        PaintPlate(list, it->plate, it->box, size, it->layout, it->plate.id == hovered);
+        PaintPlate(list, it->plate, it->box, it->size, it->layout, it->plate.id == hovered);
     }
 }
 
 void Nameplates::Shutdown()
 {
-    replace_overheads = false;
+    replace_overheads = NativeFilter{};
     if (draw_overhead) {
         GW::Hook::RemoveHook(draw_overhead);
         draw_overhead = nullptr;
