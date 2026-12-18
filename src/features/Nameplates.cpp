@@ -27,6 +27,13 @@
 #include "MissionMap.h"
 #include "TargetFrame.h"
 
+struct EnemyNameLess {
+    bool operator()(const std::string& a, const std::string& b) const
+    {
+        return _stricmp(a.c_str(), b.c_str()) < 0;
+    }
+};
+
 struct NameplateOptions {
     bool enabled = true;
     bool replace_native = true;
@@ -50,7 +57,7 @@ struct NameplateOptions {
     Colors::SettingColor ally = IM_COL32(77, 158, 95, 255);
     Colors::SettingColor hero = IM_COL32(66, 144, 212, 255);
     int caster_mode = 0;
-    std::map<std::string, Colors::SettingColor> enemy_colors;
+    std::map<std::string, Colors::SettingColor, EnemyNameLess> enemy_colors;
 };
 
 namespace {
@@ -557,6 +564,24 @@ namespace {
         }
     }
 
+    std::string CleanEnemyName(std::string_view input)
+    {
+        std::string result;
+        bool space = false;
+        for (char c : input) {
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                space = !result.empty();
+                continue;
+            }
+            if (space) {
+                result += ' ';
+                space = false;
+            }
+            result += c;
+        }
+        return result;
+    }
+
     void DrawEnemyColors()
     {
         using namespace GwUi;
@@ -567,6 +592,24 @@ namespace {
         ColorRow("Caster health", &options.caster.value);
 
         static std::string selected = "Chill of Darkness";
+        static char draft[160]{};
+        Row("Add enemy", "Enter the full English enemy name. New entries start with the caster color.");
+        const float button_width = ImGui::CalcTextSize("Add enemy").x + 2.f * ImGui::GetStyle().FramePadding.x;
+        ImGui::SetCursorScreenPos({Card().inner_left, ImGui::GetCursorScreenPos().y});
+        ImGui::SetNextItemWidth(RowWidth() - button_width - ImGui::GetStyle().ItemSpacing.x);
+        const bool entered = ImGui::InputTextWithHint("##new_enemy", "Full English enemy name", draft, sizeof(draft),
+                                                      ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_EscapeClearsAll);
+        const auto typed = CleanEnemyName(draft);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(typed.empty());
+        const bool add = ImGui::Button("Add enemy");
+        ImGui::EndDisabled();
+        RowTooltip("Add with the caster color, or select an existing entry without changing its color.");
+        if ((entered || add) && !typed.empty()) {
+            selected = options.enemy_colors.try_emplace(typed, options.caster).first->first;
+            draft[0] = '\0';
+        }
+
         const auto* target = GW::Agents::GetTarget();
         const auto* living = target ? target->GetAsAgentLiving() : nullptr;
         const auto* encoded = living && living->allegiance == GW::Constants::Allegiance::Enemy
@@ -579,14 +622,14 @@ namespace {
         ImGui::EndDisabled();
         RowTooltip("Target a foe to edit the health color of all enemies with that name.");
 
-        std::set<std::string> choices;
+        std::set<std::string, EnemyNameLess> choices;
         for (auto name : priority_casters) {
             choices.emplace(name);
         }
         for (const auto& entry : options.enemy_colors) {
             choices.insert(entry.first);
         }
-        choices.insert(selected);
+        selected = *choices.insert(selected).first;
         std::vector<const char*> labels;
         int index = 0;
         for (const auto& name : choices) {
@@ -607,8 +650,11 @@ namespace {
             options.enemy_colors[selected] = color;
         }
         ImGui::BeginDisabled(!options.enemy_colors.contains(selected));
-        if (Button("Reset enemy color")) {
+        if (Button(priority ? "Reset enemy color" : "Remove enemy")) {
             options.enemy_colors.erase(selected);
+            if (!priority) {
+                selected = priority_casters[0];
+            }
         }
         ImGui::EndDisabled();
         EndCard();
