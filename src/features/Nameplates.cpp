@@ -433,6 +433,54 @@ namespace {
         }
     }
 
+    bool UnderHash(const GW::UI::Frame* frame, const uint32_t hash)
+    {
+        for (const auto* at = frame; at; at = at->relation.GetParent()) {
+            if (at->relation.frame_hash_id == hash) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void LogGameChildren()
+    {
+        GW::UI::Frame* target_display = nullptr;
+        for (uint32_t id = 1; id < 4096 && !target_display; id++) {
+            auto* frame = GW::UI::GetFrameById(id);
+            if (frame && frame->IsCreated() && frame->relation.frame_hash_id == 2044388929u) {
+                target_display = frame;
+            }
+        }
+        if (!target_display) {
+            Log::Log("nameplates: no target display for game child probe");
+            return;
+        }
+        auto* game = target_display->relation.GetParent();
+        if (!game) {
+            Log::Log("nameplates: target display has no game parent");
+            return;
+        }
+        Log::Log("nameplates: small children of game frame %u:", game->frame_id);
+        int lines = 0;
+        for (auto& relation : game->relation.children) {
+            auto* child = relation.GetFrame();
+            if (!child || !child->IsCreated() || child->IsBeingDestroyed() || (lines >= 100)) {
+                continue;
+            }
+            const auto top_left = child->position.GetTopLeftOnScreen(child);
+            const auto bottom_right = child->position.GetBottomRightOnScreen(child);
+            const auto width = bottom_right.x - top_left.x, height = bottom_right.y - top_left.y;
+            if (width > 400.f || height > 60.f || (!child->IsVisible() && child->template_type != 7)) {
+                continue;
+            }
+            Log::Log("nameplates:   game child %4u offset %u hash %10u type %u/%u %s rect %.0f,%.0f-%.0f,%.0f (%.0f x %.0f)", child->frame_id, child->child_offset_id, child->relation.frame_hash_id, child->type,
+                     child->template_type, child->IsVisible() ? "visible" : "hidden", top_left.x, top_left.y, bottom_right.x, bottom_right.y, width, height);
+            lines++;
+        }
+        Log::Log("nameplates: %d small game children", lines);
+    }
+
     bool UnderKnownMonitor(const GW::UI::Frame* frame)
     {
         for (const auto* at = frame; at; at = at->relation.GetParent()) {
@@ -601,8 +649,24 @@ void Nameplates::Update(float)
                 break;
             }
         }
-        Log::Log("nameplates: target %u name_properties 0x%X, target display frame %s/%s", focus, agent ? static_cast<unsigned>(agent->name_properties) : 0u,
-                 display_found ? "found" : "missing", display_visible ? "visible" : "hidden");
+        int visible_descendants = 0;
+        if (display_found) {
+            for (uint32_t id = 1; id < 4096; id++) {
+                const auto* frame = GW::UI::GetFrameById(id);
+                if (frame && frame->IsCreated() && frame->IsVisible() && frame->relation.frame_hash_id != 2044388929u && UnderHash(frame, 2044388929u)) {
+                    visible_descendants++;
+                }
+            }
+        }
+        Log::Log("nameplates: target %u name_properties 0x%X, target display frame %s/%s, visible descendants %d", focus, agent ? static_cast<unsigned>(agent->name_properties) : 0u,
+                 display_found ? "found" : "missing", display_visible ? "visible" : "hidden", visible_descendants);
+        static int game_child_logs = 0;
+        static ULONGLONG next_game_child_log = 0;
+        if (game_child_logs < 3 && now >= next_game_child_log) {
+            next_game_child_log = now + 5000;
+            game_child_logs++;
+            LogGameChildren();
+        }
         std::vector<PlateAnchor> anchors;
         {
             std::scoped_lock lock(anchors_mutex);
