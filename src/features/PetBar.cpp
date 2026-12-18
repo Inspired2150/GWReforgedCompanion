@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 #include "../core/GwTooltip.h"
 
 #include <GWCA/Context/WorldContext.h>
@@ -277,7 +278,7 @@ void PetBar::Draw(IDirect3DDevice9*)
     else {
         snprintf(number, sizeof(number), "%.0f%%", std::ceil(health * 100.f));
     }
-    const auto text_size = 13.5f * scale;
+    const auto text_size = TextSizes::petHealth * scale;
     const auto text_width = font->CalcTextSizeA(text_size, FLT_MAX, 0.f, number).x;
     Text(draw_list, text_size, {bar_min.x + (bar_width - text_width) / 2.f, bar_min.y + (bar_height - text_size) / 2.f - 1.f}, IM_COL32(244, 232, 226, 255), number, font);
 

@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 #include <GWCA/Managers/ChatMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/UIMgr.h>
@@ -168,7 +169,7 @@ namespace
         ImVec2 p(float x, float y) const { return {origin.x + x, origin.y + y}; }
         void box(float x, float y, float w, float h, ImU32 c) const { dl->AddRectFilled(p(x, y), p(x + w, y + h), c); }
         void outline(float x, float y, float w, float h, ImU32 c) const { dl->AddRect(p(x, y), p(x + w, y + h), c); }
-        void label(float x, float y, const char *s, ImU32 color = white, float size = 16) const
+        void label(float x, float y, const char *s, ImU32 color = white, float size = TextSizes::chatMenu) const
         {
             dl->AddText(font, size, p(x + 1, y + 1), IM_COL32(0, 0, 0, 235), s);
             dl->AddText(font, size, p(x, y), color, s);
@@ -184,7 +185,7 @@ namespace
             if (auto t = Textures::FromAsset(asset); t && *t) {
                 dl->AddImage(*t, p(-3, y - 6), p(29, y + 26));
             }
-            label(24, y + 2, text, over ? cream : white, width < 200 ? 15.f : 16.f);
+            label(24, y + 2, text, over ? cream : white, TextSizes::chatMenu - (width < 200 ? 1.f : 0.f));
         }
         void menu(float width, float height) const
         {
@@ -254,7 +255,7 @@ namespace
     {
         constexpr float sizes[] = {13, 15, 17, 20};
         constexpr ULONGLONG times[] = {10000, 30000, 60000, 0};
-        const auto size = sizes[options.size];
+        const auto size = sizes[options.size] * TextSizes::chatHistory;
         const float spacing = size - 1;
         const auto duration = times[options.fade];
         const bool closed = options.collapsed;
@@ -434,7 +435,7 @@ namespace
         for (int i = 0; i < n; ++i) {
             const auto &tab = options.tabs[i];
             const bool active = i == options.selected;
-            const auto len = c.font->CalcTextSizeA(16, FLT_MAX, 0, tab.name.c_str()).x;
+            const auto len = c.font->CalcTextSizeA(TextSizes::chatTab, FLT_MAX, 0, tab.name.c_str()).x;
             const float width = std::min(cap, std::max(70.f, len + 44));
             const bool hover = c.hover(x, 0, width, 24);
             if (active) {
@@ -465,7 +466,7 @@ namespace
             }
             const float pad = active ? std::min(21.f, width * .35f) : 4;
             c.dl->PushClipRect(c.p(x + pad, 0), c.p(x + width - pad, 24), true);
-            c.label(x + std::max(pad, (width - len) * .5f), 2, tab.name.c_str());
+            c.label(x + std::max(pad, (width - len) * .5f), (20.f - TextSizes::chatTab) / 2.f, tab.name.c_str(), white, TextSizes::chatTab);
             c.dl->PopClipRect();
             if (hover && (ImGui::IsMouseClicked(1) || (active && c.hit(x, 0, 20, 24)))) {
                 editing_tab = i;
@@ -516,8 +517,8 @@ namespace
     {
         const auto &ch = channel == 0 && in_outpost ? district : channels[channel];
         const auto name = std::format("[{}]", ch.name);
-        const float left = std::max(70.f, 36 + c.font->CalcTextSizeA(16, FLT_MAX, 0, name.c_str()).x);
-        c.label(32, h - 20, name.c_str(), ch.color, 16);
+        const float left = std::max(70.f, 36 + c.font->CalcTextSizeA(TextSizes::chatChannel, FLT_MAX, 0, name.c_str()).x);
+        c.label(32, h - 12 - TextSizes::chatChannel / 2, name.c_str(), ch.color, TextSizes::chatChannel);
         ImGui::SetCursorScreenPos(c.p(29, h - 25));
         if (ImGui::InvisibleButton("##channel", {left - 29, 25}))
             ImGui::OpenPopup("Channel");
@@ -549,8 +550,12 @@ namespace
         ImGui::PushStyleColor(ImGuiCol_FrameBg, tint);
         if (focus.exchange(false))
             ImGui::SetKeyboardFocusHere();
+        ImGui::PushFont(Fonts::Quest(), TextSizes::chatInput / ImGui::GetStyle().FontScaleMain);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {5, (22.f - TextSizes::chatInput) / 2});
         const bool send = ImGui::InputTextWithHint("##chat", channel == 5 ? "Name,message" : "", draft, sizeof(draft),
                                                    ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_EscapeClearsAll);
+        ImGui::PopStyleVar();
+        ImGui::PopFont();
         ImGui::PopStyleColor();
         if (ImGui::IsItemEdited())
             error.clear();
@@ -613,7 +618,7 @@ namespace
         const float bottom = display.y - std::round(39 * HudLayout::Scale(display.y));
         const bool closed = options.collapsed;
         const auto now = GetTickCount64();
-        ImGui::PushFont(Fonts::Quest(), 16.f / ImGui::GetStyle().FontScaleMain);
+        ImGui::PushFont(Fonts::Quest(), TextSizes::chatMenu / ImGui::GetStyle().FontScaleMain);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
         ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, {1, 1});
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {5, 3});

@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Context/WorldContext.h>
@@ -264,18 +265,18 @@ namespace {
             }
         }
         place.draw_list->PushClipRect(place.At(LIST_LEFT + 66.f, 104.f), place.At(LIST_RIGHT, 162.f), true);
-        Write(place, LIST_LEFT + 66.f, 112.f, 18.f, CREAM, Text::Utf8(data.name));
+        Write(place, LIST_LEFT + 66.f, 112.f, 18.f * TextSizes::trainingDetail, CREAM, Text::Utf8(data.name));
         std::string professions = data.primary && data.primary < 11 ? PROFESSIONS[data.primary] : "";
         if (data.secondary && data.secondary < 11) {
             professions += std::string(" / ") + PROFESSIONS[data.secondary];
         }
-        Write(place, LIST_LEFT + 66.f, 138.f, 14.f, MUTED, professions);
+        Write(place, LIST_LEFT + 66.f, 138.f, TextSizes::trainingLabel, MUTED, professions);
         place.draw_list->PopClipRect();
 
-        Write(place, LIST_LEFT + 2.f, 170.f, 15.f, CREAM, std::format("Level {}", data.level));
+        Write(place, LIST_LEFT + 2.f, 170.f, 15.f * TextSizes::trainingDetail, CREAM, std::format("Level {}", data.level));
         const auto points = Grouped(data.skill_points);
-        const float points_x = LIST_RIGHT - 4.f - WidthOf(place, 17.f, points);
-        Write(place, points_x, 168.f, 17.f, WHITE, points);
+        const float points_x = LIST_RIGHT - 4.f - WidthOf(place, 17.f * TextSizes::trainingDetail, points);
+        Write(place, points_x, 168.f, 17.f * TextSizes::trainingDetail, WHITE, points);
         Image(place, Art("gw2/skill_point.png"), points_x - 24.f, 167.f, 20.f);
         Hit(place, "##points", points_x - 26.f, 164.f, LIST_RIGHT, 188.f);
         if (ImGui::IsItemHovered()) {
@@ -284,7 +285,7 @@ namespace {
 
         const auto progress = Experience::Of(data.experience);
         Bar(place, LIST_LEFT + 2.f, 192.f, LIST_RIGHT - 2.f, 210.f, progress.fraction, XP_GREEN);
-        Centred(place, (LIST_LEFT + LIST_RIGHT) / 2.f, 194.f, 13.f, WHITE, Grouped(data.experience) + " xp");
+        Centred(place, (LIST_LEFT + LIST_RIGHT) / 2.f, 194.f, 13.f * TextSizes::trainingDetail, WHITE, Grouped(data.experience) + " xp");
         Hit(place, "##experience", LIST_LEFT, 190.f, LIST_RIGHT, 212.f);
         if (ImGui::IsItemHovered()) {
             const auto towards = progress.at_max_level ? std::string("the next skill point") : std::format("level {}", progress.next_level);
@@ -299,10 +300,10 @@ namespace {
         const bool clicked = Hit(place, "##row", from, y, right, y + 42.f);
         const bool hovered = ImGui::IsItemHovered();
         Fill(place, LIST_LEFT, y, right, y + 42.f, is_chosen ? IM_COL32(120, 100, 56, 160) : hovered ? IM_COL32(52, 46, 36, 190) : IM_COL32(12, 11, 10, 130));
-        const float value_x = right - 6.f - WidthOf(place, 12.f, value);
-        Write(place, value_x, y + 8.f, 12.f, MUTED, value);
+        const float value_x = right - 6.f - WidthOf(place, TextSizes::trainingNumber, value);
+        Write(place, value_x, y + 8.f, TextSizes::trainingNumber, MUTED, value);
         place.draw_list->PushClipRect(place.At(from, y), place.At(value_x - 6.f, y + 30.f), true);
-        Write(place, from + 8.f, y + 7.f, 14.f, label_colour, label);
+        Write(place, from + 8.f, y + 7.f, TextSizes::trainingLabel, label_colour, label);
         place.draw_list->PopClipRect();
         Bar(place, from + 8.f, y + 29.f, right - 6.f, y + 34.f, fraction, colour);
         return clicked;
@@ -317,7 +318,7 @@ namespace {
         ImGui::PopID();
         Fill(place, LIST_LEFT, y, right, y + 30.f, IM_COL32(14, 11, 9, 240));
         Rim(place, LIST_LEFT, y, right, y + 30.f, IM_COL32(58, 48, 30, 255));
-        Write(place, LIST_LEFT + 8.f, y + 7.f, 14.f, hovered ? IM_COL32_WHITE : CREAM, label);
+        Write(place, LIST_LEFT + 8.f, y + 7.f, TextSizes::trainingLabel, hovered ? IM_COL32_WHITE : CREAM, label);
         Triangle(place, right - 14.f, y + 15.f, open_section[section]);
         if (clicked) {
             open_section[section] = !open_section[section];
@@ -361,7 +362,7 @@ namespace {
             y += 44.f;
         }
         if (rows.empty()) {
-            Write(place, LIST_LEFT + 10.f, y + 4.f, 13.f, MUTED, "No progress towards any yet.");
+            Write(place, LIST_LEFT + 10.f, y + 4.f, 13.f * TextSizes::trainingDetail, MUTED, "No progress towards any yet.");
             y += 28.f;
         }
     }
@@ -472,10 +473,10 @@ namespace {
     void Head(const Place& place, const std::string& name, const std::string& figure)
     {
         Plate(place, BODY_LEFT, 104.f, BODY_RIGHT, 140.f, 190);
-        const float figure_x = BODY_RIGHT - 12.f - WidthOf(place, 20.f, figure);
-        Write(place, figure_x, 112.f, 20.f, WHITE, figure);
+        const float figure_x = BODY_RIGHT - 12.f - WidthOf(place, 20.f * TextSizes::trainingDetail, figure);
+        Write(place, figure_x, 112.f, 20.f * TextSizes::trainingDetail, WHITE, figure);
         place.draw_list->PushClipRect(place.At(BODY_LEFT, 104.f), place.At(figure_x - 10.f, 140.f), true);
-        Write(place, BODY_LEFT + 12.f, 111.f, 22.f, WHITE, name);
+        Write(place, BODY_LEFT + 12.f, 111.f, TextSizes::trainingTitle, WHITE, name);
         place.draw_list->PopClipRect();
     }
 
@@ -494,8 +495,8 @@ namespace {
             Image(place, Art(art), x + 8.f, Y + 9.f, 42.f);
         }
         place.draw_list->PushClipRect(place.At(x, Y), place.At(x + 186.f, Y + 60.f), true);
-        Write(place, text_x, Y + 10.f, 14.f, CREAM, label);
-        Write(place, text_x, Y + 32.f, 16.f, WHITE, value);
+        Write(place, text_x, Y + 10.f, TextSizes::trainingLabel, CREAM, label);
+        Write(place, text_x, Y + 32.f, 16.f * TextSizes::trainingDetail, WHITE, value);
         place.draw_list->PopClipRect();
         return clicked;
     }
@@ -507,8 +508,8 @@ namespace {
         Ring(place, purse.Fraction(), BAR);
         Image(place, Art(FACTIONS[which].art), MIDDLE - 52.f, RING_Y - 108.f, 104.f);
         Centred(place, MIDDLE, RING_Y + 22.f, 30.f, WHITE, Grouped(purse.held) + " / " + Grouped(purse.most));
-        Centred(place, MIDDLE, RING_Y + 66.f, 14.f, MUTED, "held, out of the most you can hold");
-        Centred(place, MIDDLE, 588.f, 15.f, CREAM, Grouped(purse.earned) + " earned in all");
+        Centred(place, MIDDLE, RING_Y + 66.f, TextSizes::trainingLabel, MUTED, "held, out of the most you can hold");
+        Centred(place, MIDDLE, 588.f, 15.f * TextSizes::trainingDetail, CREAM, Grouped(purse.earned) + " earned in all");
         int at = 0;
         for (uint32_t i = 0; i < 4; i++) {
             if (i == which) {
@@ -526,17 +527,17 @@ namespace {
         Head(place, name, Percent(track.Fraction()));
         Ring(place, track.Fraction(), track.Maxed() ? BAR_DONE : BAR);
         if (track.rank) {
-            Centred(place, MIDDLE, RING_Y - 104.f, 16.f, MUTED, "Rank");
-            Centred(place, MIDDLE, RING_Y - 84.f, 58.f, GOLD, std::to_string(track.rank));
+            Centred(place, MIDDLE, RING_Y - 104.f, 16.f * TextSizes::trainingDetail, MUTED, "Rank");
+            Centred(place, MIDDLE, RING_Y - 84.f, 58.f * TextSizes::trainingDetail, GOLD, std::to_string(track.rank));
         }
         const auto figure = track.Maxed()       ? Value(track)
                             : track.percentage ? Value(track) + " / " + Percent(static_cast<float>(track.next) / 1000.f)
                                                : Grouped(track.points) + " / " + Grouped(track.next);
-        Centred(place, MIDDLE, RING_Y + 8.f, 28.f, WHITE, figure);
+        Centred(place, MIDDLE, RING_Y + 8.f, 28.f * TextSizes::trainingDetail, WHITE, figure);
         const auto tier = track.rank ? Decoded(track.tier) : std::string("No rank yet");
-        Centred(place, MIDDLE, RING_Y + 52.f, 15.f, CREAM, tier);
-        Centred(place, MIDDLE, RING_Y + 76.f, 13.f, MUTED, track.Maxed() ? std::string("the highest rank") : std::format("to rank {}", track.rank + 1));
-        Centred(place, MIDDLE, 588.f, 15.f, CREAM, Decoded(track.line));
+        Centred(place, MIDDLE, RING_Y + 52.f, 15.f * TextSizes::trainingDetail, CREAM, tier);
+        Centred(place, MIDDLE, RING_Y + 76.f, 13.f * TextSizes::trainingDetail, MUTED, track.Maxed() ? std::string("the highest rank") : std::format("to rank {}", track.rank + 1));
+        Centred(place, MIDDLE, 588.f, 15.f * TextSizes::trainingDetail, CREAM, Decoded(track.line));
 
         Card(place, 0, nullptr, "Rank", track.ranks ? std::format("{} of {}", track.rank, track.ranks) : std::to_string(track.rank));
         Card(place, 1, nullptr, "Points", Value(track));
@@ -555,8 +556,8 @@ namespace {
         const auto total = Total(counts);
         Head(place, name, Percent(total.Fraction()));
         Ring(place, total.Fraction(), BAR);
-        Centred(place, MIDDLE, RING_Y - 34.f, 34.f, WHITE, Grouped(total.has) + " / " + Grouped(total.of));
-        Centred(place, MIDDLE, RING_Y + 14.f, 14.f, MUTED, "unlocked on this account");
+        Centred(place, MIDDLE, RING_Y - 34.f, 34.f * TextSizes::trainingDetail, WHITE, Grouped(total.has) + " / " + Grouped(total.of));
+        Centred(place, MIDDLE, RING_Y + 14.f, TextSizes::trainingLabel, MUTED, "unlocked on this account");
         for (int i = 1; i <= 11; i++) {
             const auto profession = i % 11; // the professions, then what is common to all
             const auto& count = counts[profession];
@@ -564,9 +565,9 @@ namespace {
             const int column = (i - 1) / 6;
             const float x = BODY_LEFT + 8.f + static_cast<float>(column) * 305.f;
             const float y = 588.f + static_cast<float>(row) * 32.f;
-            Write(place, x, y, 13.f, CREAM, PROFESSIONS[profession]);
+            Write(place, x, y, 13.f * TextSizes::trainingDetail, CREAM, PROFESSIONS[profession]);
             const auto figure = Grouped(count.has) + " / " + Grouped(count.of);
-            Write(place, x + 290.f - WidthOf(place, 12.f, figure), y + 1.f, 12.f, MUTED, figure);
+            Write(place, x + 290.f - WidthOf(place, TextSizes::trainingNumber, figure), y + 1.f, TextSizes::trainingNumber, MUTED, figure);
             Bar(place, x, y + 20.f, x + 290.f, y + 25.f, count.Fraction(), count.has >= count.of && count.of ? BAR_DONE : BAR);
         }
     }
@@ -575,8 +576,8 @@ namespace {
     {
         Head(place, "Tournament", "");
         Plate(place, BODY_LEFT, 150.f, BODY_RIGHT, 300.f, 150);
-        Write(place, BODY_LEFT + 14.f, 164.f, 14.f, CREAM, "Tournament reward points and the account name for competitive play");
-        Write(place, BODY_LEFT + 14.f, 186.f, 14.f, CREAM, "are kept in the game's own Hero window.");
+        Write(place, BODY_LEFT + 14.f, 164.f, TextSizes::trainingLabel, CREAM, "Tournament reward points and the account name for competitive play");
+        Write(place, BODY_LEFT + 14.f, 186.f, TextSizes::trainingLabel, CREAM, "are kept in the game's own Hero window.");
         if (Button(place, "##game_window", BODY_LEFT + 14.f, 232.f, 260.f, 36.f, "Open the game's Hero window")) {
             InventoryWindow::Instance().ShowGameHeroWindow();
         }

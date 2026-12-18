@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 
 #include "../core/Fonts.h"
 #include "../core/GwTooltip.h"
@@ -56,8 +57,8 @@ namespace HeroWidgets {
         const bool hovered = enabled && ImGui::IsItemHovered();
         Fill(place, x, y, x + width, y + height, lit ? IM_COL32(66, 56, 36, 255) : hovered ? IM_COL32(44, 38, 28, 250) : IM_COL32(9, 8, 8, 238));
         Rim(place, x, y, x + width, y + height, lit || hovered ? IM_COL32(168, 148, 100, 255) : IM_COL32(70, 62, 46, 255));
-        const auto wide = WidthOf(place, 14.f, label);
-        Write(place, x + (width - wide) / 2.f, y + (height - 14.f) / 2.f - 1.f, 14.f, !enabled ? IM_COL32(110, 106, 98, 255) : lit ? GOLD : WHITE, label);
+        const auto wide = WidthOf(place, TextSizes::heroButton, label);
+        Write(place, x + (width - wide) / 2.f, y + (height - TextSizes::heroButton) / 2.f - 1.f, TextSizes::heroButton, !enabled ? IM_COL32(110, 106, 98, 255) : lit ? GOLD : WHITE, label);
         return clicked;
     }
 

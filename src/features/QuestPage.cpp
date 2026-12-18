@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Context/WorldContext.h>
@@ -108,7 +109,7 @@ namespace {
     // Words in their colours, wrapped to a width. Returns the height used; with `draw` off, only that.
     float Rich(const Place& place, const float x, const float y, const float width, const float size, const std::vector<GwTooltip::Span>& spans, const ImU32 base, const bool draw = true)
     {
-        const auto step = size * 1.25f;
+        const auto step = size * std::max(1.25f, Fonts::HudScale());
         float at_x = 0.f;
         float at_y = 0.f;
         for (const auto& span : spans) {
@@ -254,7 +255,7 @@ namespace {
         Image(place, "gw2/journal/star_active.png", LIST_LEFT + 2.f, 108.f, 48.f);
         Write(place, LIST_LEFT + 60.f, 112.f, 16.f, WHITE, "Currently:");
         place.draw_list->PushClipRect(place.At(LIST_LEFT + 60.f, 130.f), place.At(LIST_RIGHT, 156.f), true);
-        Write(place, LIST_LEFT + 60.f, 134.f, 14.f, GREEN, current == list.end() ? std::string("No quest") : on_mission ? GroupName(*current) : Decoded(current->name));
+        Write(place, LIST_LEFT + 60.f, 134.f, TextSizes::journalList, GREEN, current == list.end() ? std::string("No quest") : on_mission ? GroupName(*current) : Decoded(current->name));
         place.draw_list->PopClipRect();
 
         SearchBar(place, 164.f);
@@ -291,7 +292,7 @@ namespace {
                     const bool clicked = Hit(inner, "##group", LIST_LEFT, y, right, y + 30.f);
                     Band(inner, LIST_LEFT, y, right, y + 30.f, GroupColour(entry));
                     Triangle(inner, LIST_LEFT + 10.f, y + 15.f, open);
-                    Write(inner, LIST_LEFT + 22.f, y + 7.f, 15.f, ImGui::IsItemHovered() ? IM_COL32_WHITE : CREAM, GroupName(entry));
+                    Write(inner, LIST_LEFT + 22.f, y + 7.f, TextSizes::journalGroup, ImGui::IsItemHovered() ? IM_COL32_WHITE : CREAM, GroupName(entry));
                     if (clicked && !searching) {
                         if (open) {
                             folded.insert(entry.group);
@@ -317,7 +318,7 @@ namespace {
                         Image(inner, is_active ? "gw2/journal/star_active.png" : "gw2/journal/star.png", LIST_LEFT + 4.f, y + 4.f, 20.f);
                     }
                     inner.draw_list->PushClipRect(inner.At(LIST_LEFT + 28.f, y), inner.At(right - 4.f, y + 28.f), true);
-                    Write(inner, LIST_LEFT + 30.f, y + 7.f, 14.f, is_active ? GREEN : entry.Completed() ? CREAM : WHITE, TitleOf(entry));
+                    Write(inner, LIST_LEFT + 30.f, y + 7.f, TextSizes::journalList, is_active ? GREEN : entry.Completed() ? CREAM : WHITE, TitleOf(entry));
                     inner.draw_list->PopClipRect();
                     if (hovered && entry.Completed()) {
                         Tip("Done: go and claim the reward");
@@ -333,7 +334,7 @@ namespace {
                 ImGui::PopID();
             }
             if (!any) {
-                Write(inner, LIST_LEFT + 10.f, y + 8.f, 14.f, MUTED, list.empty() ? "Your quest log is empty." : "Nothing in your log matches.");
+                Write(inner, LIST_LEFT + 10.f, y + 8.f, TextSizes::journalList, MUTED, list.empty() ? "Your quest log is empty." : "Nothing in your log matches.");
             }
             ImGui::SetCursorScreenPos(start);
             ImGui::Dummy({1.f, (y - TOP) * place.k});
@@ -412,15 +413,15 @@ namespace {
         const auto colour = GroupColour(entry) | (static_cast<ImU32>(255) << IM_COL32_A_SHIFT);
         place.draw_list->AddRectFilledMultiColor(place.At(BODY_LEFT + 1.f, 105.f), place.At(BODY_LEFT + 380.f, 185.f), (colour & 0x00FFFFFFu) | (static_cast<ImU32>(130) << IM_COL32_A_SHIFT), colour & 0x00FFFFFFu,
                                                  colour & 0x00FFFFFFu, (colour & 0x00FFFFFFu) | (static_cast<ImU32>(130) << IM_COL32_A_SHIFT));
-        Write(place, BODY_LEFT + 14.f, 122.f, 14.f, IM_COL32(236, 160, 190, 255), GroupName(entry));
+        Write(place, BODY_LEFT + 14.f, 122.f, TextSizes::journalList, IM_COL32(236, 160, 190, 255), GroupName(entry));
         std::string where;
         if (entry.to != GW::Constants::MapID{} && GW::Map::GetMapInfo(entry.to)) {
             where = GameData::MapName(entry.to)->string();
         }
-        const auto where_width = where.empty() ? 0.f : WidthOf(place, 20.f, where);
-        Write(place, BODY_RIGHT - 14.f - where_width, 150.f, 20.f, CREAM, where);
+        const auto where_width = where.empty() ? 0.f : WidthOf(place, TextSizes::journalPlace, where);
+        Write(place, BODY_RIGHT - 14.f - where_width, 150.f, TextSizes::journalPlace, CREAM, where);
         place.draw_list->PushClipRect(place.At(BODY_LEFT, 140.f), place.At(BODY_RIGHT - 30.f - where_width, 184.f), true);
-        Write(place, BODY_LEFT + 14.f, 142.f, 30.f, WHITE, TitleOf(entry));
+        Write(place, BODY_LEFT + 14.f, 142.f, TextSizes::journalTitle, WHITE, TitleOf(entry));
         place.draw_list->PopClipRect();
 
         // what can be done with it (a mission is neither given up nor travelled to: you are there)
@@ -431,7 +432,7 @@ namespace {
         const bool outpost = GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost;
         if (!where.empty()) {
             const auto label = "Travel to " + where;
-            const auto width = std::min(300.f, WidthOf(place, 14.f, label) + 24.f);
+            const auto width = std::min(300.f, WidthOf(place, TextSizes::heroButton, label) + 24.f);
             if (Button(place, "##travel", BODY_LEFT + 182.f, 196.f, width, 34.f, label, false, outpost)) {
                 GW::GameThread::Enqueue([to = entry.to] { QuestTracker::TravelTo(to); });
             }
@@ -471,10 +472,10 @@ namespace {
                 if (!objective.plain) {
                     Image(inner, objective.done ? "gw2/journal/star.png" : "gw2/journal/star_active.png", BODY_LEFT + 4.f, y - 1.f, 18.f, objective.done ? IM_COL32(150, 150, 150, 255) : IM_COL32_WHITE);
                 }
-                const auto height = Rich(inner, BODY_LEFT + indent, y, room, 15.f, {{words, objective.done ? MUTED : WHITE}}, WHITE);
+                const auto height = Rich(inner, BODY_LEFT + indent, y, room, TextSizes::journalGoal, {{words, objective.done ? MUTED : WHITE}}, WHITE);
                 if (objective.done) {
-                    const auto struck = std::min(room, WidthOf(inner, 15.f, words));
-                    inner.draw_list->AddLine(inner.At(BODY_LEFT + indent, y + 9.f), inner.At(BODY_LEFT + indent + struck, y + 9.f), MUTED, std::max(1.f, inner.k));
+                    const auto struck = std::min(room, WidthOf(inner, TextSizes::journalGoal, words));
+                    inner.draw_list->AddLine(inner.At(BODY_LEFT + indent, y + TextSizes::journalGoal * 0.6f), inner.At(BODY_LEFT + indent + struck, y + TextSizes::journalGoal * 0.6f), MUTED, std::max(1.f, inner.k));
                 }
                 y += height + 6.f;
             }
@@ -496,10 +497,10 @@ namespace {
                         span.color = GOLD;
                     }
                 }
-                y += Rich(inner, BODY_LEFT + 6.f, y, width - 6.f, 14.f, spans, STORY) + (speaker ? 2.f : 10.f);
+                y += Rich(inner, BODY_LEFT + 6.f, y, width - 6.f, TextSizes::journalBody, spans, STORY) + (speaker ? 2.f : 10.f);
             }
             if (story.empty()) {
-                Write(inner, BODY_LEFT + 6.f, y, 14.f, MUTED, entry.description.empty() ? "The game has not told this quest's story yet." : "...");
+                Write(inner, BODY_LEFT + 6.f, y, TextSizes::journalBody, MUTED, entry.description.empty() ? "The game has not told this quest's story yet." : "...");
                 y += 20.f;
             }
             ImGui::SetCursorScreenPos(start);
@@ -509,13 +510,13 @@ namespace {
 
         if (paid) {
             Plate(place, 882.f, 240.f, BODY_RIGHT, 270.f, 200);
-            Write(place, 892.f, 246.f, 15.f, WHITE, "Rewards");
+            Write(place, 892.f, 246.f, TextSizes::journalGroup, WHITE, "Rewards");
             float y = 278.f;
             for (const auto& reward : rewards) {
                 // each box is as tall as its words come to, which wrap to its width; one with no picture uses the room left for it
                 const float text_x = reward.art ? 926.f : 892.f;
                 const float text_wide = BODY_RIGHT - text_x - 6.f;
-                const float text_tall = Rich(place, text_x, y, text_wide, 14.f, {{reward.words, CREAM}}, CREAM, false);
+                const float text_tall = Rich(place, text_x, y, text_wide, TextSizes::journalReward, {{reward.words, CREAM}}, CREAM, false);
                 const float tall = std::max(40.f, text_tall + 14.f);
                 if (y + tall > BOTTOM) {
                     break;
@@ -524,7 +525,7 @@ namespace {
                 if (reward.art) {
                     Image(place, reward.art, 888.f, y + (tall - 30.f) / 2.f, 30.f);
                 }
-                Rich(place, text_x, y + (tall - text_tall) / 2.f + 1.f, text_wide, 14.f, {{reward.words, CREAM}}, CREAM);
+                Rich(place, text_x, y + (tall - text_tall) / 2.f + 1.f, text_wide, TextSizes::journalReward, {{reward.words, CREAM}}, CREAM);
                 y += tall + 4.f;
             }
         }

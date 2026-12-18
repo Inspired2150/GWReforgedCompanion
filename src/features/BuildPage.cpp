@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Constants/Skills.h>
@@ -427,7 +428,7 @@ namespace {
         const bool hovered = enabled && ImGui::IsItemHovered();
         Fill(place, x, y, x + width, y + 24.f, IM_COL32(8, 6, 5, 245));
         Rim(place, x, y, x + width, y + 24.f, hovered ? IM_COL32(170, 152, 118, 255) : IM_COL32(48, 40, 28, 255));
-        Write(place, x + 7.f, y + 4.f, 14.f, enabled ? WHITE : MUTED, label);
+        Write(place, x + 7.f, y + 4.f, TextSizes::buildFilter, enabled ? WHITE : MUTED, label);
         Image(place, "drop.png", x + width - 24.f, y + 2.f, x + width - 4.f, y + 22.f, enabled ? IM_COL32_WHITE : IM_COL32(120, 120, 120, 255));
         return clicked;
     }
@@ -718,8 +719,8 @@ namespace {
         const auto& place = page.place;
         const auto primary = page.reading.build.primary;
 
-        Write(place, LIST_LEFT + 2.f, 106.f, 14.f, WHITE, "Show:");
-        Write(place, LIST_LEFT + 134.f, 106.f, 14.f, WHITE, "Sort by:");
+        Write(place, LIST_LEFT + 2.f, 106.f, TextSizes::buildFilter, WHITE, "Show:");
+        Write(place, LIST_LEFT + 134.f, 106.f, TextSizes::buildFilter, WHITE, "Sort by:");
         if (Drop(place, "##show", LIST_LEFT, 126.f, 124.f, all_professions ? std::string("All") : std::string(ProfessionName(primary)))) {
             all_professions = !all_professions;
         }
@@ -770,7 +771,7 @@ namespace {
                 inner.draw_list->AddLine(inner.At(LIST_LEFT, y), inner.At(right, y), IM_COL32(0, 0, 0, 160));
                 ProfessionMark(inner, entry->build.primary, LIST_LEFT + 8.f, y + 8.f, 22.f);
                 inner.draw_list->PushClipRect(inner.At(LIST_LEFT + 36.f, y), inner.At(right - 4.f, y + STEP), true);
-                Write(inner, LIST_LEFT + 37.f, y + 10.f, 15.f, same ? GOLD : entry->build.primary != primary ? MUTED : CREAM, entry->name);
+                Write(inner, LIST_LEFT + 37.f, y + 10.f, TextSizes::buildList, same ? GOLD : entry->build.primary != primary ? MUTED : CREAM, entry->name);
                 inner.draw_list->PopClipRect();
                 if (hovered) {
                     GwTooltip::Begin();
@@ -800,7 +801,7 @@ namespace {
             }
             if (shown.empty()) {
                 const std::string words = list.empty() ? "No saved builds yet" : "None match";
-                Write(inner, (LIST_LEFT + right - WidthOf(inner, 14.f, words)) / 2.f, y + 10.f, 14.f, MUTED, words);
+                Write(inner, (LIST_LEFT + right - WidthOf(inner, TextSizes::buildFilter, words)) / 2.f, y + 10.f, TextSizes::buildFilter, MUTED, words);
             }
             ImGui::SetCursorScreenPos(start);
             ImGui::Dummy({1.f, (STEP * static_cast<float>(shown.size())) * place.k});
@@ -859,7 +860,7 @@ namespace {
         }
         SavePopup(page);
         const auto match = std::ranges::find_if(list, [&build](const Saved& entry) { return entry.build == build; });
-        Write(place, BODY_LEFT + 44.f, 153.f, 18.f, WHITE, match != list.end() ? match->name : page.who);
+        Write(place, BODY_LEFT + 44.f, 153.f, TextSizes::buildTitle, WHITE, match != list.end() ? match->name : page.who);
 
         const auto before = first_seen.find(page.agent);
         const bool changed = before != first_seen.end() && !(before->second == build);
@@ -873,8 +874,8 @@ namespace {
         constexpr float SECOND = 140.f;
         const float drop_x = revert_x - 8.f - SECOND;
         const auto professions = std::string(ProfessionName(build.primary)) + "  /";
-        ProfessionMark(place, build.primary, drop_x - 18.f - WidthOf(place, 15.f, professions) - 26.f, 151.f, 22.f);
-        Write(place, drop_x - 10.f - WidthOf(place, 15.f, professions), 154.f, 15.f, CREAM, professions);
+        ProfessionMark(place, build.primary, drop_x - 18.f - WidthOf(place, TextSizes::buildList, professions) - 26.f, 151.f, 22.f);
+        Write(place, drop_x - 10.f - WidthOf(place, TextSizes::buildList, professions), 154.f, TextSizes::buildList, CREAM, professions);
         if (Drop(place, "##secondary", drop_x, 150.f, SECOND, ProfessionName(build.secondary), page.editable)) {
             ImGui::OpenPopup("##secondaries");
         }
@@ -989,7 +990,7 @@ namespace {
         Banner(place, id, X, y, END, y + tall, END - 386.f, 255, focus_y_by_attribute[id] / 120.f);
         if (!trainable) {
             // Secondary professions can supply skills from their primary attribute, but cannot buy ranks in it.
-            Write(place, END - 268.f, y + tall / 2.f - 10.f, 18.f, WHITE, AttributeName(id));
+            Write(place, END - 268.f, y + tall / 2.f - 10.f, TextSizes::buildAttribute, WHITE, AttributeName(id));
             return;
         }
         const auto& build = page.reading.build;
@@ -1004,7 +1005,7 @@ namespace {
         const bool selected = filter == Filter::Attribute && filter_attribute == id;
         Rim(place, X, y, END, y + tall, selected ? GOLD : hovered ? CREAM : IM_COL32(0, 0, 0, 220));
         const float middle = y + tall / 2.f;
-        Write(place, END - 268.f, middle - 20.f, 18.f, WHITE, AttributeName(id));
+        Write(place, END - 268.f, middle - 20.f, TextSizes::buildAttribute, WHITE, AttributeName(id));
         for (int mark = 0; mark < BuildRules::HIGHEST; mark++) {
             const float mx = END - 263.f + 13.f * static_cast<float>(mark);
             const float my = middle + 11.f;
@@ -1020,7 +1021,7 @@ namespace {
         const bool less = Button(place, "##less", END - 75.f, middle - 11.f, 20.f, 22.f, "-", false, can_lower);
         // the rank it works at, green where runes and the like add to what was bought
         const auto figure = std::to_string(level);
-        Write(place, END - 39.f - WidthOf(place, 17.f, figure) / 2.f, middle - 10.f, 17.f, level > rank ? GREEN : WHITE, figure);
+        Write(place, END - 39.f - WidthOf(place, TextSizes::buildRank, figure) / 2.f, middle - 10.f, TextSizes::buildRank, level > rank ? GREEN : WHITE, figure);
         const bool more = Button(place, "##more", END - 23.f, middle - 11.f, 20.f, 22.f, "+", false, can_raise);
         if (less || more) {
             if (!rank_edit) {
@@ -1046,7 +1047,7 @@ namespace {
         }
         float x = BODY_LEFT + 262.f;
         const auto chip = [&](const char* label, const Filter mode) {
-            const float width = WidthOf(place, 14.f, label) + 16.f;
+            const float width = WidthOf(place, TextSizes::buildFilter, label) + 16.f;
             if (Button(place, label, x, 287.f, width, 24.f, label, filter == mode)) {
                 filter = mode;
             }
@@ -1057,7 +1058,7 @@ namespace {
         chip("Missing", Filter::Missing);
         chip("Ranks only", Filter::Ranks);
         const auto unused = std::format("{} unused points", std::max(0, page.reading.budget - BuildRules::Spent(build)));
-        Write(place, BODY_RIGHT - 10.f - WidthOf(place, 14.f, unused), 292.f, 14.f, CREAM, unused);
+        Write(place, BODY_RIGHT - 10.f - WidthOf(place, TextSizes::buildFilter, unused), 292.f, TextSizes::buildFilter, CREAM, unused);
         const bool ranks_only = filter == Filter::Ranks;
 
         // the groups: each attribute of the two professions, what of theirs has none, and what belongs to no profession
@@ -1150,7 +1151,7 @@ namespace {
                 }
                 else {
                     Fill(inner, left + 2.f, row, head, row + 30.f, IM_COL32(44, 40, 34, 235));
-                    Write(inner, left + 12.f, row + 7.f, 15.f, WHITE, group.title);
+                    Write(inner, left + 12.f, row + 7.f, TextSizes::buildList, WHITE, group.title);
                     row += 34.f;
                 }
                 if (group.skills.empty()) {
@@ -1205,7 +1206,7 @@ namespace {
                 row += STRIDE * static_cast<float>((static_cast<int>(group.skills.size()) + across - 1) / across) + 6.f;
             }
             if (row == top) {
-                Write(inner, left + 6.f, row + 8.f, 14.f, MUTED, missing ? "Nothing is missing here." : "No skill matches.");
+                Write(inner, left + 6.f, row + 8.f, TextSizes::buildFilter, MUTED, missing ? "Nothing is missing here." : "No skill matches.");
             }
             ImGui::SetCursorScreenPos(start);
             ImGui::Dummy({1.f, (row - top) * place.k});
@@ -1358,17 +1359,17 @@ void BuildPage::DrawContent(const HeroFrame::Place& place, const uint32_t agent_
             DrawLacking(page);
             const auto& at = page.place;
             if (GetTickCount64() < message_until) {
-                Write(at, BODY_LEFT + 4.f, 757.f, 14.f, GOLD, message);
+                Write(at, BODY_LEFT + 4.f, 757.f, TextSizes::buildFilter, GOLD, message);
             }
             else if (!page.editable) {
-                Write(at, BODY_LEFT + 4.f, 757.f, 13.f, MUTED, "Changes apply in towns and outposts. Here the page only shows what you have.");
+                Write(at, BODY_LEFT + 4.f, 757.f, TextSizes::buildHelp, MUTED, "Changes apply in towns and outposts. Here the page only shows what you have.");
             }
             else {
-                Write(at, BODY_LEFT + 4.f, 757.f, 13.f, MUTED, "Click a skill to put it in the chosen place, or drag it. Right-click a place to empty it.");
+                Write(at, BODY_LEFT + 4.f, 757.f, TextSizes::buildHelp, MUTED, "Click a skill to put it in the chosen place, or drag it. Right-click a place to empty it.");
             }
         }
         else {
-            Write(page.place, BODY_LEFT + 10.f, 160.f, 15.f, MUTED, "Waiting for the game...");
+            Write(page.place, BODY_LEFT + 10.f, 160.f, TextSizes::buildList, MUTED, "Waiting for the game...");
         }
     }
     ImGui::End();

@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 #include "../core/GwTooltip.h"
 
 #include <GWCA/GameEntities/Agent.h>
@@ -1143,9 +1144,9 @@ void Navigation::Draw(IDirect3DDevice9*)
                 const auto& name = GameData::MapName(map)->string();
                 if (leaving && !name.empty()) {
                     const auto label = std::string(ICON_FA_ARROW_RIGHT "  ") + name;
-                    const ImVec2 where{at.x + dx * (reach + 6.f), at.y + dy * (reach + 6.f) - 7.f};
-                    draw_list->AddText({where.x + 1.f, where.y + 1.f}, IM_COL32(0, 0, 0, 200), label.c_str());
-                    draw_list->AddText(where, gold, label.c_str());
+                    const ImVec2 where{at.x + dx * (reach + 6.f), at.y + dy * (reach + 6.f) - 7.f * TextSizes::route};
+                    draw_list->AddText(ImGui::GetFont(), ImGui::GetFontSize() * TextSizes::route, {where.x + 1.f, where.y + 1.f}, IM_COL32(0, 0, 0, 200), label.c_str());
+                    draw_list->AddText(ImGui::GetFont(), ImGui::GetFontSize() * TextSizes::route, where, gold, label.c_str());
                 }
             };
             for (size_t i = 0; i + 1 < segments.size(); i++) {
@@ -1214,7 +1215,7 @@ void Navigation::Draw(IDirect3DDevice9*)
                 name = GameData::MapName(destination.map)->string();
             }
             if (!name.empty()) {
-                draw_list->AddText({at.x + 10.f, at.y - 7.f}, GwUi::kGold, name.c_str());
+                draw_list->AddText(ImGui::GetFont(), ImGui::GetFontSize() * TextSizes::route, {at.x + 10.f, at.y - 7.f * TextSizes::route}, GwUi::kGold, name.c_str());
             }
         }
     }

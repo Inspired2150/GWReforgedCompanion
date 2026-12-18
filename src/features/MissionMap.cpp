@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 
 #include <fstream>
 #include <windowsx.h>
@@ -1206,7 +1207,7 @@ namespace {
             return;
         }
         const auto font = ImGui::GetFont();
-        const auto size = ImGui::GetFontSize() * 0.82f;
+        const auto size = ImGui::GetFontSize() * TextSizes::mapDetail * 0.82f;
         const auto extent = font->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str());
         const ImVec2 pos{below.x - extent.x / 2.f, below.y};
         draw_list->AddText(font, size, {pos.x + 1.f, pos.y + 1.f}, IM_COL32(0, 0, 0, 220), text.c_str());
@@ -1495,7 +1496,7 @@ namespace {
             }
             else if (point.kind == PointKind::Statue) {
                 Badge(draw_list, pos, radius, LandmarkGlyph(point.name), tint(IM_COL32(236, 206, 120, 255)), scale);
-                const auto size = 13.f * scale;
+                const auto size = TextSizes::mapLabel * scale;
                 const ImVec2 at{pos.x + radius + 4.f * scale, pos.y - size / 2.f};
                 draw_list->AddText(ImGui::GetFont(), size, {at.x + 1.f, at.y + 1.f}, IM_COL32(0, 0, 0, 220), point.name.c_str());
                 draw_list->AddText(ImGui::GetFont(), size, at, tint(IM_COL32(246, 232, 190, 255)), point.name.c_str());
@@ -1738,7 +1739,7 @@ namespace {
         constexpr auto flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus;
         bool hovered = false;
         if (ImGui::Begin("##mission_map_toggles", nullptr, flags)) {
-            const auto font_size = ImGui::GetFontSize() * 0.9f;
+            const auto font_size = ImGui::GetFontSize() * TextSizes::mapDetail * 0.9f;
             const auto row_height = font_size + 6.f * scale;
             const auto dot_area = 16.f * scale;
             float width = 0.f;
@@ -1867,8 +1868,8 @@ std::string MissionMap::DrawPlaces(ImDrawList* draw_list, const std::function<Im
             if (point.kind == PointKind::Statue) {
                 Badge(draw_list, at, radius, LandmarkGlyph(point.name), IM_COL32(236, 206, 120, point.seen ? 255 : 150), scale);
                 const ImVec2 label{at.x + radius + 3.f * scale, at.y - 6.f * scale};
-                draw_list->AddText(ImGui::GetFont(), 11.f * scale, {label.x + 1.f, label.y + 1.f}, IM_COL32(0, 0, 0, 220), point.name.c_str());
-                draw_list->AddText(ImGui::GetFont(), 11.f * scale, label, IM_COL32(246, 232, 190, 255), point.name.c_str());
+                draw_list->AddText(ImGui::GetFont(), TextSizes::mapLabel * (11.f / 13.f) * scale, {label.x + 1.f, label.y + 1.f}, IM_COL32(0, 0, 0, 220), point.name.c_str());
+                draw_list->AddText(ImGui::GetFont(), TextSizes::mapLabel * (11.f / 13.f) * scale, label, IM_COL32(246, 232, 190, 255), point.name.c_str());
                 hover(at, point.name);
                 continue;
             }

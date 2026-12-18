@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 #include "../core/GwTooltip.h"
 #include "../core/PartyMembers.h"
 
@@ -212,7 +213,7 @@ namespace {
         if (player->max_energy) {
             char text[32];
             snprintf(text, sizeof(text), "%.0f", std::floor(fraction * static_cast<float>(player->max_energy)));
-            const auto size = 17.f * scale;
+            const auto size = TextSizes::energy * scale;
             const auto extent = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, text);
             ShadowedText(draw_list, size, {min.x - extent.x - 8.f * scale, min.y + art_height / 2.f - extent.y / 2.f}, IM_COL32(178, 214, 255, 255), text);
         }
@@ -244,7 +245,7 @@ namespace {
         if (player->max_energy) {
             char text[32];
             snprintf(text, sizeof(text), "%.0f", std::floor(fraction * static_cast<float>(player->max_energy)));
-            const auto size = 17.f * scale;
+            const auto size = TextSizes::energy * scale;
             const auto extent = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, text);
             ShadowedText(draw_list, size, {min.x - extent.x - 8.f * scale, min.y + half - extent.y / 2.f}, IM_COL32(178, 214, 255, 255), text);
         }
@@ -288,7 +289,7 @@ namespace {
                 // a skill locked by an effect counts down from something absurd; no number for that
                 if (seconds < 1000.f) {
                     snprintf(text, sizeof(text), seconds < 3.f ? "%.1f" : "%.0f", seconds < 3.f ? seconds : std::ceil(seconds));
-                    CentredText(draw_list, 20.f * scale, {min.x + size / 2.f, min.y + size / 2.f - 3.f * scale}, IM_COL32_WHITE, text);
+                    CentredText(draw_list, TextSizes::cooldown * scale, {min.x + size / 2.f, min.y + size / 2.f - 3.f * scale}, IM_COL32_WHITE, text);
                 }
             }
             if (data->IsElite()) {
@@ -318,10 +319,10 @@ namespace {
 
         if (options.show_numbers) {
             const ImVec2 badge{min.x + size / 2.f, max.y - 3.f * scale};
-            draw_list->AddCircleFilled(badge, 8.5f * scale, IM_COL32(12, 12, 12, 235), 24);
+            draw_list->AddCircleFilled(badge, (TextSizes::skillKey * 0.5f + 2.f) * scale, IM_COL32(12, 12, 12, 235), 24);
             char number[4];
             snprintf(number, sizeof(number), "%d", slot + 1);
-            CentredText(draw_list, 13.f * scale, badge, IM_COL32(236, 232, 222, 255), number);
+            CentredText(draw_list, TextSizes::skillKey * scale, badge, IM_COL32(236, 232, 222, 255), number);
         }
     }
 
@@ -368,7 +369,7 @@ namespace {
             const bool swap = over && !active && arrows && *arrows;
             if (swap)
                 dl->AddImage(*arrows, p(3, 39), p(15, 51), {0, 0}, {1, 1}, gold);
-            CentredText(dl, 13.f * scale, p(swap ? 25.f : 19.f, 45), active || over ? gold : IM_COL32(205, 200, 187, empty ? 134 : 255), labels[i]);
+            CentredText(dl, TextSizes::weaponKey * scale, p(swap ? 25.f : 19.f, 45), active || over ? gold : IM_COL32(205, 200, 187, empty ? 134 : 255), labels[i]);
             if (over) {
                 InventoryWindow::WeaponSetTip(set, i, active);
                 if (!active && ImGui::IsMouseClicked(ImGuiMouseButton_Left))

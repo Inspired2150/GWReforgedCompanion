@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Agent.h>
@@ -318,7 +319,7 @@ namespace {
         // moves an outgoing hit relative to the screen.
         const float fade = std::clamp((1.f - t) / .22f, 0.f, 1.f);
         const float pulse = std::max(0.f, 1.f - t * 6.f);
-        const float size = (number.critical ? 34.f : amount == 0 ? 16.f : heal ? 22.f : hurt ? 25.f : 28.f) * scale * (1.f + .09f * pulse * pulse);
+        const float size = (number.critical ? TextSizes::critical : amount == 0 ? TextSizes::zero : heal ? TextSizes::heal : hurt ? TextSizes::hurt : TextSizes::hit) * scale * (1.f + .09f * pulse * pulse);
         const int alpha = static_cast<int>(255.f * fade);
         at.y += number.Offset() * scale;
         if (number.block) {

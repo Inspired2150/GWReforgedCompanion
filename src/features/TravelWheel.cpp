@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Constants/Maps.h>
@@ -351,12 +352,12 @@ void TravelWheel::Draw(IDirect3DDevice9*)
             draw_list->AddCircleFilled(icon_at, half * 0.6f, fade(110, 210, 240, 255));
         }
         const auto& name = GameData::MapName(map)->string();
-        const auto text = (15.5f + 1.5f * lit) * scale;
+        const auto text = (TextSizes::travelPlace + 1.5f * lit) * scale;
         const auto widest = std::min(150.f * scale, reach * slice * 0.95f);
         const auto color = here ? IM_COL32(150, 146, 136, 255) : lit > 0.5f ? IM_COL32(255, 220, 130, 255) : IM_COL32(236, 232, 222, 255);
         const auto used = Lettering(draw_list, {at.x, at.y + 9.f * scale + 5.f * scale * lit}, text, color, name, widest, alpha);
         if (here) {
-            Lettering(draw_list, {at.x, at.y + 11.f * scale + used}, 12.f * scale, IM_COL32(150, 146, 136, 255), "you are here", widest, alpha);
+            Lettering(draw_list, {at.x, at.y + 11.f * scale + used}, TextSizes::travelHint * scale, IM_COL32(150, 146, 136, 255), "you are here", widest, alpha);
         }
     }
 
@@ -374,11 +375,11 @@ void TravelWheel::Draw(IDirect3DDevice9*)
     }
     if (chosen >= 0) {
         const auto& name = GameData::MapName(static_cast<MapID>(places[chosen]))->string();
-        const auto used = Lettering(draw_list, {centre.x, centre.y - 24.f * scale}, 18.f * scale, IM_COL32(255, 220, 130, 255), name, kHub * 1.55f * scale, alpha);
-        Lettering(draw_list, {centre.x, centre.y - 18.f * scale + used}, 12.f * scale, IM_COL32(196, 190, 176, 255), "release to travel", kHub * 1.6f * scale, alpha);
+        const auto used = Lettering(draw_list, {centre.x, centre.y - 24.f * scale}, TextSizes::travelTitle * scale, IM_COL32(255, 220, 130, 255), name, kHub * 1.55f * scale, alpha);
+        Lettering(draw_list, {centre.x, centre.y - 18.f * scale + used}, TextSizes::travelHint * scale, IM_COL32(196, 190, 176, 255), "release to travel", kHub * 1.6f * scale, alpha);
     }
     else {
-        Lettering(draw_list, {centre.x, centre.y - 10.f * scale}, 18.f * scale, IM_COL32(236, 232, 222, 255), count ? "Fast Travel" : "Nowhere yet", kHub * 1.7f * scale, alpha);
+        Lettering(draw_list, {centre.x, centre.y - 10.f * scale}, TextSizes::travelTitle * scale, IM_COL32(236, 232, 222, 255), count ? "Fast Travel" : "Nowhere yet", kHub * 1.7f * scale, alpha);
     }
 }
 

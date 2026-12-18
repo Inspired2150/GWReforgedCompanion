@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 #include "../core/GwTooltip.h"
 #include "../core/PartyMembers.h"
 
@@ -662,19 +663,22 @@ namespace {
 
         const auto font = ImGui::GetFont();
         const auto font_size = ImGui::GetFontSize() * settings.text_scale;
-        const auto text_y = bar_top + (bar_bottom - bar_top - font_size) / 2.f;
+        const auto name_size = font_size * TextSizes::unitName;
+        const auto health_size = font_size * TextSizes::unitHealth;
+        const auto name_y = bar_top + (bar_bottom - bar_top - name_size) / 2.f;
+        const auto text_y = bar_top + (bar_bottom - bar_top - health_size) / 2.f;
         const auto health_text = HealthText(view);
-        const auto text_width = font->CalcTextSizeA(font_size, FLT_MAX, 0.f, health_text.c_str()).x;
+        const auto text_width = font->CalcTextSizeA(health_size, FLT_MAX, 0.f, health_text.c_str()).x;
         const auto text_left = bar_right - text_width - 4.f * scale;
         const auto name_left = bar_left + 4.f * scale;
         const auto name = NameOf(view.agent);
         draw_list->PushClipRect({bar_left, bar_top}, {bar_right, bar_bottom}, true);
         draw_list->PushClipRect({name_left, bar_top}, {std::max(name_left, text_left - 4.f * scale), bar_bottom}, true);
-        draw_list->AddText(font, font_size, {name_left + 1.f, text_y + 1.f}, IM_COL32(0, 0, 0, 230), name.c_str());
-        draw_list->AddText(font, font_size, {name_left, text_y}, view.dead ? IM_COL32(170, 170, 170, 255) : IM_COL32_WHITE, name.c_str());
+        draw_list->AddText(font, name_size, {name_left + 1.f, name_y + 1.f}, IM_COL32(0, 0, 0, 230), name.c_str());
+        draw_list->AddText(font, name_size, {name_left, name_y}, view.dead ? IM_COL32(170, 170, 170, 255) : IM_COL32_WHITE, name.c_str());
         draw_list->PopClipRect();
-        draw_list->AddText(font, font_size, {text_left + 1.f, text_y + 1.f}, IM_COL32(0, 0, 0, 230), health_text.c_str());
-        draw_list->AddText(font, font_size, {text_left, text_y}, IM_COL32_WHITE, health_text.c_str());
+        draw_list->AddText(font, health_size, {text_left + 1.f, text_y + 1.f}, IM_COL32(0, 0, 0, 230), health_text.c_str());
+        draw_list->AddText(font, health_size, {text_left, text_y}, IM_COL32_WHITE, health_text.c_str());
         draw_list->PopClipRect();
 
         draw_list->AddRect(origin, max, view.highlighted ? settings.target_color.value : settings.border_color.value, 0.f, 0, view.highlighted ? 2.f : 1.f);
@@ -907,7 +911,7 @@ namespace {
         if (settings.show_names) {
             const auto name = NameOf(agent);
             draw_list->PushClipRect(portrait_min, portrait_max, true);
-            Outlined(draw_list, font, font_size * 0.85f, {portrait_min.x + 3.f * scale, portrait_min.y + 2.f * scale}, IM_COL32(244, 238, 224, 255), name.c_str());
+            Outlined(draw_list, font, font_size * 0.85f * TextSizes::unitName, {portrait_min.x + 3.f * scale, portrait_min.y + 2.f * scale}, IM_COL32(244, 238, 224, 255), name.c_str());
             draw_list->PopClipRect();
         }
 
@@ -929,8 +933,8 @@ namespace {
         }
 
         const auto health_text = HealthText(view);
-        const auto text_size = font->CalcTextSizeA(font_size * 0.8f, FLT_MAX, 0.f, health_text.c_str());
-        Outlined(draw_list, font, font_size * 0.8f, {(portrait_min.x + portrait_max.x - text_size.x) / 2.f, (bar_min.y + portrait_max.y - text_size.y) / 2.f}, IM_COL32(244, 244, 240, 255), health_text.c_str());
+        const auto text_size = font->CalcTextSizeA(font_size * 0.8f * TextSizes::unitHealth, FLT_MAX, 0.f, health_text.c_str());
+        Outlined(draw_list, font, font_size * 0.8f * TextSizes::unitHealth, {(portrait_min.x + portrait_max.x - text_size.x) / 2.f, (bar_min.y + portrait_max.y - text_size.y) / 2.f}, IM_COL32(244, 244, 240, 255), health_text.c_str());
 
         // Only the health bar is outlined; the portrait itself has no border. The Border color setting controls this outline.
         draw_list->AddRect(bar_min, portrait_max, settings.border_color.value);
@@ -940,7 +944,7 @@ namespace {
 
         // One dark rounded panel holding the profession icon, the level and the secondary profession, like the Guild Wars 2 frames
         const auto emblem = 15.f * scale;
-        const auto level_size = font_size * 0.8f;
+        const auto level_size = font_size * 0.8f * TextSizes::unitLevel;
         char level[12];
         snprintf(level, sizeof(level), "%u", static_cast<unsigned>(agent->level));
         const auto level_extent = font->CalcTextSizeA(level_size, FLT_MAX, 0.f, level);

@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 #include "../core/GwTooltip.h"
 
 #include <GWCA/Constants/Constants.h>
@@ -211,7 +212,7 @@ void ExperienceBar::Draw(IDirect3DDevice9*)
     const auto scale = HudLayout::Scale(display.y) * options.size;
     const auto draw_list = ImGui::GetBackgroundDrawList();
     const auto font = ImGui::GetFont();
-    const auto text_size = 16.f * scale;
+    const auto text_size = TextSizes::xp * scale;
     const auto progress = Experience::Of(world->experience);
 
     // what goes in the tabs

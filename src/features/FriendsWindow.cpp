@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/GameEntities/Friendslist.h>
@@ -282,12 +283,12 @@ namespace {
                     draw_list->AddRectFilled(inner.At(96.f, y + 9.f), inner.At(105.f, y + 18.f), StatusColour(row.contact->status));
                 }
                 const auto name_colour = tab == Tab::Ignored || online ? WHITE : MUTED;
-                Write(draw_list, inner, 122.f, y + 4.f, 15.f, name_colour, row.alias);
+                Write(draw_list, inner, 122.f, y + 4.f, TextSizes::friendsName, name_colour, row.alias);
                 if (online && !row.character.empty() && row.character != row.alias) {
-                    Write(draw_list, inner, 122.f + WidthOf(view, 15.f, row.alias) + 5.f, y + 4.f, 15.f, MUTED, row.character);
+                    Write(draw_list, inner, 122.f + WidthOf(view, TextSizes::friendsName, row.alias) + 5.f, y + 4.f, TextSizes::friendsName, MUTED, row.character);
                 }
                 if (!row.location.empty()) {
-                    Write(draw_list, inner, location_x, y + 4.f, 15.f, WHITE, row.location);
+                    Write(draw_list, inner, location_x, y + 4.f, TextSizes::friendsLocation, WHITE, row.location);
                 }
                 if (over) {
                     if (online && !row.character.empty() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
@@ -299,7 +300,7 @@ namespace {
                 }
             }
             if (rows.empty()) {
-                Write(draw_list, inner, 122.f, LIST_TOP + 6.f, 14.f, MUTED,
+                Write(draw_list, inner, 122.f, LIST_TOP + 6.f, TextSizes::friendsLabel, MUTED,
                       query[0] ? "No one by that name. The plus adds them." : tab == Tab::Friends ? "You have no friends listed yet." : "You are not ignoring anyone.");
             }
             ImGui::Dummy({1.f, ROW * static_cast<float>(rows.size()) * view.u});
@@ -498,11 +499,11 @@ void FriendsWindow::Draw(IDirect3DDevice9*)
     Picture(draw_list, view, "gw2/inventory/title_end.png", W - 88.f, 25.f, W + 2.f, 68.f, IM_COL32_WHITE, {13.f / 128.f, 2.f / 64.f}, {112.f / 128.f, 55.f / 64.f});
     Picture(draw_list, view, "gw2/contacts/header.png", -17.f, -18.f, 101.f, 100.f);
 
-    Write(draw_list, view, 98.f, 29.f, 30.f, CREAM, "Contacts");
-    const float after = 98.f + WidthOf(view, 30.f, "Contacts") + 17.f;
+    Write(draw_list, view, 98.f, 29.f, TextSizes::friendsTitle, CREAM, "Contacts");
+    const float after = 98.f + WidthOf(view, TextSizes::friendsTitle, "Contacts") + 17.f;
     const std::string page = tab == Tab::Friends ? "Friends" : "Ignored";
-    Write(draw_list, view, after, 39.f, 14.f, WHITE, page);
-    Write(draw_list, view, after + WidthOf(view, 14.f, page) + 16.f, 39.f, 14.f, WHITE, "[N]");
+    Write(draw_list, view, after, 39.f, TextSizes::friendsLabel, WHITE, page);
+    Write(draw_list, view, after + WidthOf(view, TextSizes::friendsLabel, page) + 16.f, 39.f, TextSizes::friendsLabel, WHITE, "[N]");
 
     const bool clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
     const bool over_close = Over(view, W - 34.f, 36.f, W - 12.f, 58.f);
@@ -539,7 +540,7 @@ void FriendsWindow::Draw(IDirect3DDevice9*)
     draw_list->AddRectFilled(view.At(90.f, 81.f), view.At(131.f, 101.f), IM_COL32(6, 4, 3, over_status ? 255 : 215));
     draw_list->AddRectFilled(view.At(96.f, 86.f), view.At(106.f, 96.f), StatusColour(now.status));
     draw_list->AddTriangleFilled(view.At(115.f, 88.f), view.At(125.f, 88.f), view.At(120.f, 95.f), over_status ? IM_COL32_WHITE : WHITE);
-    Write(draw_list, view, 133.f, 82.f, 15.f, IM_COL32_WHITE, Text::Utf8(now.me));
+    Write(draw_list, view, 133.f, 82.f, TextSizes::friendsName, IM_COL32_WHITE, Text::Utf8(now.me));
     if (over_status) {
         Tip("Your status");
     }
@@ -592,7 +593,7 @@ void FriendsWindow::Draw(IDirect3DDevice9*)
     draw_list->AddRectFilled(view.At(90.f, 142.f), view.At(W - ROWS_IN, 173.f), IM_COL32(16, 9, 6, 150));
     const auto column = [&](const int which, const float x, const float right, const char* words) {
         const bool over = Over(view, x - 24.f, 142.f, right, 173.f);
-        Write(draw_list, view, x, 149.f, 15.f, over ? WHITE : MUTED, words);
+        Write(draw_list, view, x, 149.f, TextSizes::friendsName, over ? WHITE : MUTED, words);
         const bool sorted = sort_column == which;
         const auto lit = IM_COL32(236, 232, 222, 255), dim = IM_COL32(236, 232, 222, 70);
         const float cx = x - 14.f;

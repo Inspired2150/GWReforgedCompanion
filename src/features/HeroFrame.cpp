@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 
 #include "../core/Fonts.h"
 #include "../core/Textures.h"
@@ -82,12 +83,12 @@ void HeroFrame::Paint(const Place& place, const char* page, const char* key, con
         draw_list->AddImage(emblem, place.At(122.f - 62.f, 70.f - 62.f), place.At(122.f + 62.f, 70.f + 62.f));
     }
 
-    Write(place, 179.f, 57.f, 30.f, IM_COL32(253, 236, 190, 255), "Hero");
+    Write(place, 179.f, 57.f, TextSizes::heroTitle, IM_COL32(253, 236, 190, 255), "Hero");
     const auto font = Fonts::Quest();
-    const auto hero_width = font->CalcTextSizeA(30.f / 1.15f * place.k * Fonts::HudScale(), FLT_MAX, 0.f, "Hero").x / place.k;
+    const auto hero_width = font->CalcTextSizeA(TextSizes::heroTitle / 1.15f * place.k * Fonts::HudScale(), FLT_MAX, 0.f, "Hero").x / place.k;
     const float after = 179.f + hero_width + 17.f;
-    const float width = Write(place, after, 66.f, 14.f, IM_COL32(235, 228, 210, 255), page);
-    Write(place, after + width + 16.f, 66.f, 14.f, IM_COL32(235, 228, 210, 255), key);
+    const float width = Write(place, after, 66.f, TextSizes::heroLabel, IM_COL32(235, 228, 210, 255), page);
+    Write(place, after + width + 16.f, 66.f, TextSizes::heroLabel, IM_COL32(235, 228, 210, 255), key);
 
     if (const auto picture = Art(close_hovered ? "close_hover.png" : "close.png")) {
         draw_list->AddImage(picture, place.At(right - 41.f, 60.f), place.At(right - 9.f, 92.f));

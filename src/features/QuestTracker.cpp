@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 #include "../ui/HudLayout.h"
 #include "../core/GwTooltip.h"
 
@@ -240,9 +241,9 @@ namespace {
     constexpr float INDENT = 94.f;       // where the lines under the description start
     constexpr float RIGHT_MARGIN = 9.f;
     constexpr float ICON_MIDDLE = 49.f;  // the middle of the small icons
-    constexpr float TITLE = 15.7f;       // font sizes
-    constexpr float LINE = 14.5f;
-    constexpr float SMALL = 13.4f;
+    const float& TITLE = TextSizes::questTitle;       // font sizes
+    const float& LINE = TextSizes::questLine;
+    const float& SMALL = TextSizes::questSmall;
     constexpr int AREA_LINES = 3;        // quests listed before "More"
 
     bool area_expanded = false;
@@ -963,9 +964,9 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             if (!options.collapsed) {
                 // what is to be done, in italics like a story step, and what is done, struck through, in the order the quest log has them
                 const bool anything_left = std::ranges::any_of(steps, [](const auto& objective) { return !objective->completed; });
-                y = DrawObjectives(paint, font, italic, steps, y, TEXT_LEFT, right, TITLE, SMALL, led, false);
+                y = DrawObjectives(paint, font, italic, steps, y, TEXT_LEFT, right, TextSizes::questObjective, SMALL, led, false);
                 if (!anything_left && !steps.empty()) {
-                    y += paint.Text(italic, TITLE, TEXT_LEFT, y, TEXT_COLOR, "All objectives complete.", wrap) + 3.f;
+                    y += paint.Text(italic, TextSizes::questObjective, TEXT_LEFT, y, TEXT_COLOR, "All objectives complete.", wrap) + 3.f;
                 }
                 if (steps.empty() && led) {
                     y += paint.Text(italic, SMALL, TEXT_LEFT, y, DONE_COLOR, "Loading the objectives...", wrap) + 3.f;
@@ -1070,29 +1071,29 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             const auto heading = paint.Fit(font, TITLE, place.empty() ? std::string("Quests here") : "Quests: " + place, wrap);
             paint.Icon("guide", ICON_MIDDLE - 12.f, y + 6.f, 24.f, 24.f); // the gold heart: what can be done around here
             paint.Text(font, TITLE, TEXT_LEFT, y + 11.f, TEXT_COLOR, heading);
-            y += 34.f;
+            y += std::max(34.f, TITLE + 14.f);
 
             const auto shown = area_expanded ? nearby.size() : std::min(nearby.size(), static_cast<size_t>(AREA_LINES));
             for (size_t i = 0; i < shown; i++) {
                 const auto& quest = nearby[i];
                 const auto distance = options.show_distance && quest.distance >= 0.f ? FormatDistance(quest.distance) : std::string();
                 const auto distance_width = distance.empty() ? 0.f : paint.Measure(font, LINE, distance).x;
-                if (paint.Row(y, 19.f, "Click to make this your active quest", hovered)) {
+                if (paint.Row(y, std::max(19.f, LINE + 4.f), "Click to make this your active quest", hovered)) {
                     MakeActive(quest.quest_id);
                 }
                 paint.Text(font, LINE, TEXT_LEFT, y + 2.f, hovered ? STORY_COLOR : TEXT_COLOR, paint.Fit(font, LINE, quest.name, wrap - distance_width - 10.f));
                 if (!distance.empty()) {
                     paint.Text(font, LINE, right - distance_width, y + 2.f, SOFT_COLOR, distance);
                 }
-                y += 19.f;
+                y += std::max(19.f, LINE + 4.f);
             }
             if (nearby.size() > AREA_LINES) {
-                if (paint.Row(y, 20.f, area_expanded ? "Show only the nearest" : "Show them all", hovered)) {
+                if (paint.Row(y, std::max(20.f, TITLE + 4.f), area_expanded ? "Show only the nearest" : "Show them all", hovered)) {
                     area_expanded = !area_expanded;
                 }
                 paint.Icon("more", ICON_MIDDLE - 0.9f, y, 20.f, 20.f);
                 paint.Text(font, TITLE, TEXT_LEFT, y + 2.f, hovered ? STORY_COLOR : TEXT_COLOR, area_expanded ? "Less" : "More");
-                y += 20.f;
+                y += std::max(20.f, TITLE + 4.f);
             }
         }
         paint.Separator(y + 7.f);

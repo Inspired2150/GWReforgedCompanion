@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Constants/Skills.h>
@@ -40,8 +41,8 @@ namespace {
     constexpr float WIDTH = 252.f;
     constexpr float BAR_TOP = 16.f;
     constexpr float BAR_HEIGHT = 14.f;
-    constexpr float NAME_SIZE = 14.5f;
-    constexpr float LEVEL_SIZE = 14.f;
+    const float& NAME_SIZE = TextSizes::targetName;
+    const float& LEVEL_SIZE = TextSizes::targetLevel;
     constexpr float OVERHANG = 1.1f; // the painted track runs a little past the bar before it has faded out
     constexpr float RING = 84.f;     // the boss mark, which sits over the right end of the bar
     constexpr float HEADROOM = 24.f; // how far it reaches above the name
@@ -445,7 +446,7 @@ namespace {
         const float left = at.x + side + 3.f * scale;
         const float length = width - (left - at.x);
         const auto name = GameData::SkillName(cast.skill)->string();
-        const float size = 14.f * scale;
+        const float size = TextSizes::cast * scale;
         Text(list, size * std::min(1.f, length / std::max(1.f, TextWidth(size, name.c_str()))), {left, at.y}, IM_COL32(255, 242, 207, 255), name.c_str());
         const float y = at.y + side - 7.f * scale;
         DrawBar(list, {left, y}, length, 7.f * scale, fraction, color);
@@ -496,7 +497,7 @@ namespace {
             }
             const int first = list->VtxBuffer.Size;
             const auto name = GameData::SkillName(hit.skill)->string();
-            const float size = 14.f * scale;
+            const float size = TextSizes::incoming * scale;
             const ImVec2 end{at.x + side + (options.incoming_names ? TextWidth(size, name.c_str()) + 36.f * scale : 0.f), at.y + side};
             // as the game's monitor does: the skill's description under the mouse, the row staying while it is read
             const bool hovered = ImGui::IsMouseHoveringRect(at, end, false);
@@ -740,7 +741,7 @@ void TargetFrame::Draw(IDirect3DDevice9*)
 
         // where Guild Wars 2 lists a champion's tricks: the elite skill they carry
         if (elite_line) {
-            const auto size = 14.f * scale;
+            const auto size = TextSizes::targetElite * scale;
             const ImVec2 at{origin.x + 2.f * scale, origin.y + 34.f * scale};
             const auto skill_name = GameData::SkillName(elite)->string();
             const char* label = "Elite  \xe2\x80\xa2  ";
@@ -753,7 +754,7 @@ void TargetFrame::Draw(IDirect3DDevice9*)
         }
 
         // the share left sits in the middle of the bar, the health itself on the left if asked for and known
-        const auto lettering = NAME_SIZE * scale;
+        const auto lettering = TextSizes::targetHealth * scale;
         const auto text_y = bar_min.y + (bar_height - lettering) / 2.f;
         char percent[8];
         snprintf(percent, sizeof(percent), "%.0f%%", std::ceil(health * 100.f));

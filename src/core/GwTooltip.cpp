@@ -1,4 +1,5 @@
 #include "Common.h"
+#include "../ui/TextSizes.h"
 
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/Managers/AgentMgr.h>
@@ -11,8 +12,8 @@ namespace {
     // measured from Guild Wars 2 on a screen 1440 high
     constexpr float PAD = 8.f;
     constexpr float ICON = 30.f;
-    constexpr float NAME = 17.f;
-    constexpr float BODY = 16.f;
+    const float& NAME = TextSizes::tipName;
+    const float& BODY = TextSizes::tipBody;
     constexpr float WIDEST = 330.f;
     constexpr float NARROWEST = 170.f;
 

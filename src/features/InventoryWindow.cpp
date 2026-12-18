@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 #include "../core/BuildRules.h"
 #include "../core/FigureCapture.h"
 #include "../core/WorldSnapshot.h"
@@ -607,7 +608,7 @@ namespace {
                     char text[12];
                     snprintf(text, sizeof(text), "%u", shown);
                     const auto font = Fonts::Quest();
-                    const auto font_size = 14.f * view.u;
+                    const auto font_size = TextSizes::stack * view.u;
                     Shadow(draw_list, font, font_size, {max.x - TextWidth(font, font_size, text) - 4.f, min.y + 1.f}, IM_COL32(255, 244, 214, 255), text);
                 }
             }
@@ -633,8 +634,8 @@ namespace {
                     char text[12];
                     snprintf(text, sizeof(text), "%u", static_cast<unsigned>(item->quantity));
                     const auto font = Fonts::QuestBold();
-                    const auto font_size = 11.f * view.u;
-                    Shadow(draw_list, font, font_size, {max.x - TextWidth(font, font_size, text) - 3.f, max.y - font_size - 2.f}, CREAM, text);
+                    const auto font_size = TextSizes::uses * view.u;
+                    Shadow(draw_list, font, font_size, {max.x - TextWidth(font, font_size, text) - 3.f, max.y - font_size * Fonts::HudScale() - 2.f}, CREAM, text);
                 }
             }
             else if (ghost && std::string_view(ghost) == "bag_20.png" && Art(ghost)) {
@@ -2182,7 +2183,7 @@ namespace {
             destroy_pending.store(0);
             return;
         }
-        const auto size = 14.f * u * Fonts::HudScale();
+        const auto size = TextSizes::inventoryDialog * u * Fonts::HudScale();
         const auto& name = Decoded(item->complete_name_enc);
         const std::string text = "Destroy " + (name.empty() ? std::string("this item") : name) + (item->quantity > 1 ? std::format(" (all {})", static_cast<unsigned>(item->quantity)) : std::string()) + " for good? It cannot be dropped here.";
         const auto text_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str()).x;
@@ -2231,7 +2232,7 @@ namespace {
             kit_pending.store(0);
             return;
         }
-        const auto size = 14.f * u * Fonts::HudScale();
+        const auto size = TextSizes::inventoryDialog * u * Fonts::HudScale();
         const std::string text = std::string(ItemTools::IsIdentificationKit(kit) ? "Click the item to identify" : "Click the item to salvage") + " with " + (Decoded(kit->complete_name_enc).empty() ? std::string("the kit") : Decoded(kit->complete_name_enc));
         const auto text_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str()).x;
         const auto cancel_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, "Cancel").x + 16.f * u;
@@ -3072,7 +3073,7 @@ namespace {
         {
             HeaderIcon(draw_list, view, "header_vault.png", 30.f, 36.f, 68.f, 63.5f, 78.f);
         }
-        Shadow(draw_list, bold, 24.f * u, view.At(66.f, 25.f), CREAM, "Vault");
+        Shadow(draw_list, bold, TextSizes::vaultTitle * u, view.At(66.f, 25.f), CREAM, "Vault");
         {
             const auto close_min = view.At(WIDTH - 58.f, 28.f);
             const auto close_max = view.At(WIDTH - 34.f, 52.f);
@@ -3108,7 +3109,7 @@ namespace {
         {
             char gold_text[96];
             snprintf(gold_text, sizeof(gold_text), "In the vault: %u gold     Carried: %u gold", GW::Items::GetGoldAmountInStorage(), GW::Items::GetGoldAmountOnCharacter());
-            Shadow(draw_list, font, 13.f * u, view.At(22.f, 74.f), MUTED, gold_text);
+            Shadow(draw_list, font, TextSizes::vaultLabel * u, view.At(22.f, 74.f), MUTED, gold_text);
             if (Button(draw_list, view, WIDTH - 238.f, 70.f, 96.f, 24.f, "Deposit gold")) {
                 GW::GameThread::Enqueue([] { GW::Items::DepositGold(0); });
             }
@@ -3257,7 +3258,7 @@ namespace {
         if (searching) {
             char found[64];
             snprintf(found, sizeof(found), "%zu found", matches.size());
-            Shadow(draw_list, bold, 13.f * u, view.At(22.f, row_at(y)), CREAM, found);
+            Shadow(draw_list, bold, TextSizes::vaultLabel * u, view.At(22.f, row_at(y)), CREAM, found);
             y += 22.f;
             for (size_t i = 0; i < matches.size(); i++) {
                 const auto& entry = matches[i];
@@ -3296,7 +3297,7 @@ namespace {
                         stacks.emplace_back(item, static_cast<int>(slot));
                     }
                 }
-                Shadow(draw_list, bold, 13.f * u, view.At(22.f, row_at(y)), CREAM, "Materials");
+                Shadow(draw_list, bold, TextSizes::vaultLabel * u, view.At(22.f, row_at(y)), CREAM, "Materials");
                 y += 22.f;
                 for (size_t i = 0; i < stacks.size(); i++) {
                     const auto result = cell(22.f + static_cast<float>(i % cols) * STRIDE, y + static_cast<float>(i / cols) * STRIDE, stacks[i].first, Spot{Spot::StorageSlot, -1, stacks[i].second}, true);
@@ -3377,7 +3378,7 @@ namespace {
         }
         // a notice, along the bottom of the window
         if (GetTickCount64() < toast_until) {
-            const auto size = 14.f * u * Fonts::HudScale();
+            const auto size = TextSizes::inventoryDialog * u * Fonts::HudScale();
             const auto text_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, toast.c_str()).x;
             const auto pad = 10.f * u;
             const ImVec2 box_min{std::round((min.x + max.x) / 2.f - text_width / 2.f - pad), std::round(max.y - 46.f * u)};
@@ -3671,12 +3672,12 @@ namespace {
 
         // the badge with the bag, standing over the corner
         HeaderIcon(draw_list, view, "header_bags.png", 18.f, 11.f, 64.f, 63.f, 124.f);
-        Shadow(draw_list, font, 27.f * u, view.At(68.f, 6.f), IM_COL32(253, 236, 190, 255), "Bags");
-        Shadow(draw_list, font, 12.f * u, {view.At(68.f, 0.f).x + TextWidth(font, 27.f * u, "Bags") + 14.f * u, view.At(0.f, 14.f).y}, IM_COL32(235, 228, 210, 255), "[B]");
+        Shadow(draw_list, font, TextSizes::inventoryTitle * u, view.At(68.f, 6.f), IM_COL32(253, 236, 190, 255), "Bags");
+        Shadow(draw_list, font, TextSizes::inventoryKey * u, {view.At(68.f, 0.f).x + TextWidth(font, TextSizes::inventoryTitle * u, "Bags") + TextSizes::bagFooter * u, view.At(0.f, 14.f).y}, IM_COL32(235, 228, 210, 255), "[B]");
         {
             char count_text[32];
             snprintf(count_text, sizeof(count_text), "%zu/%zu", used, places);
-            Shadow(draw_list, font, 14.f * u, view.At(53.f, 49.f), IM_COL32(240, 236, 226, 255), count_text);
+            Shadow(draw_list, font, TextSizes::bagLabel * u, view.At(53.f, 49.f), IM_COL32(240, 236, 226, 255), count_text);
         }
         // the close box
         {
@@ -3913,7 +3914,7 @@ namespace {
                         title = named;
                     }
                 }
-                Shadow(draw_list, font, 14.f * u, view.At(GRID_X + 10.f, bar_y + 5.f), IM_COL32(240, 236, 226, 255), title.c_str());
+                Shadow(draw_list, font, TextSizes::bagLabel * u, view.At(GRID_X + 10.f, bar_y + 5.f), IM_COL32(240, 236, 226, 255), title.c_str());
                 const auto triangle_centre = view.At(right_edge - 20.f, bar_y + CATEGORY / 2.f);
                 const float r = 5.f * u;
                 if (!pack_open) {
@@ -3951,9 +3952,9 @@ namespace {
                 }
                 right -= picture_size + 3.f;
                 const auto text = Grouped(value);
-                const float width = TextWidth(font, 14.f * u, text.c_str()) / u;
+                const float width = TextWidth(font, TextSizes::bagFooter * u, text.c_str()) / u;
                 right -= width;
-                Shadow(draw_list, font, 14.f * u, view.At(right, text_y), colour, text.c_str());
+                Shadow(draw_list, font, TextSizes::bagFooter * u, view.At(right, text_y), colour, text.c_str());
                 right -= 7.f;
             };
             const auto divider = [&] {
@@ -4014,13 +4015,13 @@ namespace {
                 }
                 if (stacks) {
                     const auto label = std::format("Junk ({})   {}", stacks, Grouped(worth));
-                    const float width = TextWidth(font, 14.f * u, label.c_str()) / u;
+                    const float width = TextWidth(font, TextSizes::bagFooter * u, label.c_str()) / u;
                     const bool footer = right >= 53.f + width + 44.f;
                     const float x = footer ? 53.f : 135.f;
                     const float y = footer ? text_y : 49.f;
                     const bool hover = !drag.active && Over(view.At(x - 3.f, y - 4.f), view.At(x + width + 40.f, y + 19.f));
                     Shadow(draw_list, Fonts::Main(), 13.f * u, view.At(x, y), hover ? CREAM : IM_COL32(181, 174, 161, 255), ICON_FA_TRASH);
-                    Shadow(draw_list, font, 14.f * u, view.At(x + 19.f, y), hover ? GOLD : CREAM, label.c_str());
+                    Shadow(draw_list, font, TextSizes::bagFooter * u, view.At(x + 19.f, y), hover ? GOLD : CREAM, label.c_str());
                     if (const auto coin = Art("coin_gold.png")) {
                         draw_list->AddImage(coin, view.At(x + width + 22.f, y), view.At(x + width + 37.f, y + 15.f));
                     }
@@ -4062,7 +4063,7 @@ namespace {
         DestroyPrompt(font, u, min, max, 190.f);
         // a notice, above the bottom bar
         if (GetTickCount64() < toast_until) {
-            const auto size = 14.f * u * Fonts::HudScale();
+            const auto size = TextSizes::inventoryDialog * u * Fonts::HudScale();
             const auto text_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, toast.c_str()).x;
             const auto pad = 10.f * u;
             const ImVec2 box_min{std::round((min.x + max.x) / 2.f - text_width / 2.f - pad), std::round(max.y - 96.f * u)};
@@ -4888,7 +4889,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         const auto drop_max = P(380.f, 197.f);
         draw_list->AddRectFilled(drop_min, drop_max, IM_COL32(9, 8, 8, 242));
         draw_list->AddRect(drop_min, drop_max, Over(drop_min, drop_max) ? IM_COL32(170, 152, 118, 255) : IM_COL32(64, 56, 46, 255));
-        text(170.f, 178.f, 14.f, CREAM, kinds[kind]);
+        text(170.f, 178.f, TextSizes::equipmentFilter, CREAM, kinds[kind]);
         draw_list->AddTriangleFilled(P(361.f, 183.f), P(373.f, 183.f), P(367.f, 190.f), IM_COL32(246, 242, 232, 255));
         const bool was_choosing = choosing;
         if (Over(drop_min, drop_max) && clicked()) {
@@ -5051,7 +5052,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 if (over) {
                     draw_list->AddRectFilled(P(163.f, y), P(379.f, y + 22.f), IM_COL32(92, 76, 48, 255));
                 }
-                text(170.f, y + 3.f, 14.f, i == kind ? GOLD : CREAM, kinds[i]);
+                text(170.f, y + 3.f, TextSizes::equipmentFilter, i == kind ? GOLD : CREAM, kinds[i]);
                 if (over && was_choosing && clicked()) {
                     kind = i;
                     choosing = false;
@@ -5168,8 +5169,8 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             const auto centre = P(x + 27.f, y + 56.f);
             draw_list->AddCircleFilled(centre, 9.f * k, IM_COL32(40, 26, 16, 255));
             draw_list->AddCircleFilled(centre, 7.5f * k, active ? IM_COL32(240, 192, 140, 255) : IM_COL32(176, 140, 108, 255));
-            const float wide = text_width(11.f, numerals[set], bold);
-            draw_list->AddText(bold, 11.f * k, {std::round(centre.x - wide * k / 2.f), std::round(centre.y - 6.f * k)}, IM_COL32(36, 20, 10, 255), numerals[set]);
+            const float wide = text_width(TextSizes::equipmentSet, numerals[set], bold);
+            draw_list->AddText(bold, TextSizes::equipmentSet * k, {std::round(centre.x - wide * k / 2.f), std::round(centre.y - TextSizes::equipmentSet * 0.5f * k)}, IM_COL32(36, 20, 10, 255), numerals[set]);
         }
     }
     if (!is_hero) {
@@ -5244,7 +5245,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         const auto profession_name = [](const uint32_t id) { return id < std::size(professions) ? professions[id] : ""; };
         const auto primary = static_cast<uint32_t>(living->primary);
         const auto secondary = static_cast<uint32_t>(living->secondary);
-        constexpr float HEADING = 17.5f;
+        const float HEADING = TextSizes::equipmentHeading;
         const auto shown_name = name.empty() ? std::string("...") : name;
         text(883.f, 149.f, std::min(HEADING, HEADING * 204.f / std::max(1.f, text_width(HEADING, shown_name))), CREAM, shown_name);
         text(883.f, 169.f, HEADING, IM_COL32(222, 214, 196, 255), std::format("Level {} {}", static_cast<unsigned>(living->level), profession_name(primary)));
@@ -5363,7 +5364,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             if (const auto icon = Textures::FromAsset(picture); icon && *icon) {
                 draw_list->AddImage(*icon, P(x - 14.f, y - 14.f), P(x + 14.f, y + 14.f), {0.f, 0.f}, {1.f, 1.f}, tint);
             }
-            text(x + 19.f, y - 10.f, 17.5f, CREAM, value);
+            text(x + 19.f, y - 10.f, TextSizes::equipmentStat, CREAM, value);
             row_tip(x - 14.f, y, 90.f, tip);
         };
         stat(902.f, 282.f, "gw2/inventory/stat_health.png", IM_COL32_WHITE, max_hp ? std::to_string(max_hp) : (stood_in ? std::string("-") : std::format("{:.0f}%", living->hp * 100.f)), max_hp ? "Maximum health" : "Health");
@@ -5381,10 +5382,10 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 draw_list->AddImage(*icon, P(891.f, row_y - 11.f), P(913.f, row_y + 11.f));
             }
             const auto colour = level > own ? IM_COL32(128, 224, 108, 255) : level < own ? IM_COL32(240, 118, 108, 255) : CREAM;
-            text(919.f, row_y - 10.f, 17.5f, colour, std::to_string(level));
+            text(919.f, row_y - 10.f, TextSizes::equipmentStat, colour, std::to_string(level));
             const std::string shown = attribute_name.empty() ? std::string("...") : attribute_name;
             // a long name is set a little smaller, to stay inside the panel
-            const float size = std::min(16.f, 16.f * 134.f / std::max(1.f, text_width(16.f, shown)));
+            const float size = std::min(TextSizes::equipmentLabel, TextSizes::equipmentLabel * 134.f / std::max(1.f, text_width(TextSizes::equipmentLabel, shown)));
             text(947.f, row_y - 9.f, size, IM_COL32(208, 200, 182, 255), shown);
             row_tip(890.f, row_y, 195.f, level == own ? std::format("{}: {}", shown, level) : std::format("{}: {} ({} of your own)", shown, level, own));
             row_y += step;
@@ -5429,7 +5430,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             upgrade_pending.store(0);
         }
         else {
-            const auto size = 14.f * k * Fonts::HudScale();
+            const auto size = TextSizes::inventoryDialog * k * Fonts::HudScale();
             const auto& upgrade_name = Decoded(upgrade->complete_name_enc);
             const std::string words = upgrade_mode.load() == 0xC ? "Click the piece of armour to dye with " + (upgrade_name.empty() ? std::string("the dye") : upgrade_name) : "Click the piece to give " + (upgrade_name.empty() ? std::string("the upgrade") : upgrade_name) + " to";
             const auto words_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, words.c_str()).x;
@@ -5455,7 +5456,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
 
     // a notice, along the bottom of the window where it can be read in full
     if (GetTickCount64() < toast_until) {
-        const auto size = 14.f * k * Fonts::HudScale();
+        const auto size = TextSizes::inventoryDialog * k * Fonts::HudScale();
         const auto words_width = font->CalcTextSizeA(size, FLT_MAX, 0.f, toast.c_str()).x;
         const auto pad = 10.f * k;
         const ImVec2 box_min{std::round((min.x + max.x) / 2.f - words_width / 2.f - pad), std::round(max.y - 46.f * k)};

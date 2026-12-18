@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 #include "HudLayout.h"
 
 #include "../core/Fonts.h"
@@ -54,6 +55,7 @@ namespace {
                 GwUi::CardTitle.clear();
                 ImGui::PushID(page.name.c_str());
                 page.draw();
+                TextSizes::Draw(page.name);
                 ImGui::PopID();
             }
             GwUi::Index = nullptr;
@@ -286,6 +288,7 @@ namespace {
 
 void CompanionWindow::Init()
 {
+    TextSizes::Init();
     Settings::Register("GW Companion", &settings);
     GwUi::HelpTip = [](const char* help) { GwTooltip::Tip("%s", help); };
     RegisterPage("Tooltips", ICON_FA_COMMENT_ALT, "The boxes that come up under the mouse: lettering, size and behaviour", DrawTooltipsPage, 900.f);
@@ -527,6 +530,7 @@ void CompanionWindow::DrawWindow()
             }
             else {
                 page.draw();
+                TextSizes::Draw(page.name);
             }
             ImGui::Dummy({1.f, 8.f});
         }

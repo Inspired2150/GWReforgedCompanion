@@ -1,4 +1,5 @@
 #include "Common.h"
+#include "../ui/TextSizes.h"
 
 #include <fstream>
 
@@ -309,9 +310,9 @@ namespace {
         const auto k = GwTooltip::Scale();
         const auto regular = Fonts::Tooltip();
         const auto italic = Fonts::TooltipItalic();
-        const auto title_size = 17.f * k;
-        const auto body_size = 16.f * k;
-        const auto cost_size = 15.f * k;
+        const auto title_size = TextSizes::skillName * k;
+        const auto body_size = TextSizes::skillBody * k;
+        const auto cost_size = TextSizes::skillCost * k;
         const auto icon_size = 15.f * k;
         const auto pad = std::floor(8.f * k);
         const auto widest = 310.f * k; // where the description wraps
@@ -361,7 +362,7 @@ namespace {
         std::vector<FactRow> rows;
         const auto picture_side = std::round(22.f * k);
         const auto fact_indent = picture_side + 7.f * k;
-        const auto note_size = 14.f * k;
+        const auto note_size = TextSizes::skillNote * k;
         if (GwTooltip::Look().facts) {
             for (const auto& fact : FactsOf(skill_id, skill, rank)) {
                 rows.push_back({&fact, SkillFacts::Line(fact)});

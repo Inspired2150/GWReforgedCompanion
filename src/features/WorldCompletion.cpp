@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 #include "../core/GwTooltip.h"
 #include "../core/GameTooltip.h"
 
@@ -283,7 +284,7 @@ namespace {
         }
 
         const auto left = min.x + std::round(16.f * u);
-        Text(draw_list, font, 10.f * u, {left, min.y + title_top}, IM_COL32(214, 196, 166, 255), title);
+        Text(draw_list, font, TextSizes::worldTitle * u, {left, min.y + title_top}, IM_COL32(214, 196, 166, 255), title);
 
         // the bar: an outlined trough, filled blue, the last of the fill turning pale; a pale tick when it is empty
         const ImVec2 bar_min{left, min.y + bar_top};
@@ -305,7 +306,7 @@ namespace {
         draw_list->AddRect(bar_min, bar_max, IM_COL32(8, 10, 10, 235), 0.f, 0, std::max(1.f, std::round(u)));
         char percent[16];
         snprintf(percent, sizeof(percent), "%.0f%%", std::floor(fraction * 100.f));
-        const auto percent_size = 9.5f * u;
+        const auto percent_size = TextSizes::worldPercent * u;
         const auto percent_width = font->CalcTextSizeA(percent_size, FLT_MAX, 0.f, percent).x;
         Text(draw_list, font, percent_size, {bar_min.x + (bar_width - percent_width) / 2.f, bar_min.y + (bar_height - percent_size) / 2.f}, WHITE, percent);
 
@@ -319,7 +320,7 @@ namespace {
         }
 
         // the icons and numbers
-        const auto text_size = 10.f * u;
+        const auto text_size = TextSizes::worldNumber * u;
         const auto icon_size = std::round(16.f * u);
         const auto column_width = std::round(68.f * u);
         for (size_t i = 0; i < CategoryCount; i++) {
@@ -638,7 +639,7 @@ namespace {
                                      1.4f * scale);
                 if (gate.gated && !collected) {
                     const auto font = ImGui::GetFont();
-                    const auto note_size = 14.f * scale;
+                    const auto note_size = TextSizes::worldNote * scale;
                     const char* first = unavailable ? "Unavailable now" : "Proof of Triumph";
                     const auto first_extent = font->CalcTextSizeA(note_size, FLT_MAX, 0.f, first);
                     const auto second_extent = font->CalcTextSizeA(note_size, FLT_MAX, 0.f, "Apr 22 - May 6");

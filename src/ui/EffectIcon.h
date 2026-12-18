@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 
 #include <array>
 
@@ -116,7 +117,7 @@ namespace EffectIcon {
         const float white = cell >= 34.f ? 2.f : 1.5f, gap = 1.f;
         // GW1's skill pictures have a black frame of their own, which would widen ours: it is left outside
         const float crop = effect.picture ? 0.f : 0.07f;
-        const float figures = std::max(10.f, cell * 0.44f);
+        const float figures = std::max(10.f, cell * 0.44f) * TextSizes::effectCount;
         char text[12] = "";
         if (effect.change) {
             snprintf(text, sizeof(text), "%+d", effect.change); // bare, as Guild Wars 2's counts are; the tooltip says percent

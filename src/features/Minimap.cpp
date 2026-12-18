@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/TextSizes.h"
 
 #include <deque>
 
@@ -912,14 +913,16 @@ void Minimap::Draw(IDirect3DDevice9*)
             // a small N on the edge that lies towards the true north
             const ImVec2 north{view.right.y, -view.forward.y};
             const auto t = std::min((box.x / 2.f - 11.f * scale) / std::max(std::abs(north.x), 0.0001f), (box.y / 2.f - 11.f * scale) / std::max(std::abs(north.y), 0.0001f));
-            draw_list->AddText({view.centre.x + north.x * t - 4.f, view.centre.y + north.y * t - 8.f}, GwUi::kGold, "N");
+            const float north_size = ImGui::GetFontSize() * TextSizes::north;
+            const auto extent = ImGui::GetFont()->CalcTextSizeA(north_size, FLT_MAX, 0.f, "N");
+            draw_list->AddText(ImGui::GetFont(), north_size, {view.centre.x + north.x * t - extent.x / 2.f, view.centre.y + north.y * t - extent.y / 2.f}, GwUi::kGold, "N");
         }
         if (options.show_zone_name) {
             // where Guild Wars 2 says whether it is day or night: the name of the place, in the bottom left
             const auto& name = GameData::MapName(GW::Map::GetMapID())->string();
             if (!name.empty()) {
                 const auto font = ImGui::GetFont();
-                const auto text_size = 15.f * screen;
+                const auto text_size = TextSizes::zone * screen;
                 const ImVec2 at{origin.x + 8.f * screen, max.y - text_size - 6.f * screen};
                 draw_list->PushClipRect(origin, max, true);
                 for (const auto& offset : {ImVec2(-1.f, 0.f), ImVec2(1.f, 0.f), ImVec2(0.f, -1.f), ImVec2(1.f, 1.f)}) {
