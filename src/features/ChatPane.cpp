@@ -21,17 +21,22 @@ namespace
         unsigned mask;
         ImU32 color;
         char prefix = 0;
+        ImU32 body = white;
     };
-    constexpr ChannelInfo channels[] = {{"Say", 1u << CHANNEL_ALL, IM_COL32(127, 244, 101, 255), '!'},
-                                        {"Guild", 1u << CHANNEL_GUILD, IM_COL32(232, 183, 83, 255), '@'},
-                                        {"Alliance", 1u << CHANNEL_ALLIANCE, IM_COL32(248, 142, 84, 255), '%'},
-                                        {"Party", 1u << CHANNEL_GROUP, IM_COL32(112, 203, 255, 255), '#'},
-                                        {"Trade", 1u << CHANNEL_TRADE, IM_COL32(255, 193, 139, 255), '$'},
-                                        {"Whisper", 1u << CHANNEL_WHISPER, IM_COL32(252, 143, 251, 255), '"'},
+    constexpr ChannelInfo channels[] = {{"Say", 1u << CHANNEL_ALL, IM_COL32(136, 255, 136, 255), '!'},
+                                        {"Guild", 1u << CHANNEL_GUILD, IM_COL32(255, 187, 68, 255), '@', IM_COL32(255, 238, 170, 255)},
+                                        {"Alliance", 1u << CHANNEL_ALLIANCE, IM_COL32(255, 153, 68, 255), '%', IM_COL32(255, 221, 170, 255)},
+                                        {"Party", 1u << CHANNEL_GROUP, IM_COL32(51, 170, 221, 255), '#', IM_COL32(187, 238, 255, 255)},
+                                        {"Trade", 1u << CHANNEL_TRADE, IM_COL32(238, 102, 85, 255), '$', IM_COL32(255, 221, 204, 255)},
+                                        {"Whisper", 1u << CHANNEL_WHISPER, IM_COL32(255, 102, 221, 255), '"', IM_COL32(255, 204, 238, 255)},
                                         {"Allies", 1u << CHANNEL_ALLIES, IM_COL32(162, 216, 238, 255)},
                                         {"Emotes", 1u << CHANNEL_EMOTE, IM_COL32(192, 194, 198, 255)},
-                                        {"Warnings", (1u << CHANNEL_WARNING) | (1u << CHANNEL_MODERATOR), IM_COL32(255, 112, 92, 255)},
-                                        {"Game Messages", 0xffffu, IM_COL32(236, 255, 72, 255)}};
+                                        {"Warnings", (1u << CHANNEL_WARNING) | (1u << CHANNEL_MODERATOR), IM_COL32(255, 34, 0, 255)},
+                                        {"Game Messages", 0xffffu, IM_COL32(221, 255, 119, 255)}};
+    // Local chat covers the whole district in an outpost. It shares the
+    // Say filter and send prefix, but uses the Map palette there.
+    constexpr ChannelInfo district{"Map", 1u << CHANNEL_ALL, IM_COL32(238, 102, 85, 255), '!', IM_COL32(255, 221, 204, 255)};
+    std::atomic<bool> in_outpost = false;
     constexpr int max_tabs = 6;
     ChatPane::Options options;
     bool hidden = false;
@@ -42,6 +47,8 @@ namespace
         int type;
         std::string time, text;
         ULONGLONG arrived;
+        bool map_chat = false;
+        bool unheard = false;
     };
     unsigned revision = 0;
     struct Slot
@@ -99,6 +106,10 @@ namespace
                 slot.line.arrived = initial ? 0 : now;
                 while (!(channels[slot.line.type].mask & (1u << std::min(m->channel, 15u))))
                     ++slot.line.type;
+                slot.line.map_chat = slot.channel == CHANNEL_ALL && in_outpost;
+                // Both localized "No one hears you" variants are logged as
+                // game messages. Keep the filter, but paint them as errors.
+                slot.line.unheard = m->message[0] == 0x87b || m->message[0] == 0x87c;
                 FILETIME local{};
                 SYSTEMTIME t{};
                 if (FileTimeToLocalFileTime(&m->timestamp, &local) && FileTimeToSystemTime(&local, &t)) {
@@ -243,20 +254,23 @@ namespace
         constexpr float sizes[] = {13, 15, 17, 20};
         constexpr ULONGLONG times[] = {10000, 30000, 60000, 0};
         const auto size = sizes[options.size];
+        const float spacing = size - 1;
         const auto duration = times[options.fade];
         const bool closed = options.collapsed;
         if (closed && !options.recent)
             return;
         auto &tab = options.tabs[options.selected];
         auto *dl = c.dl;
-        const float width = w - 28, height = h - 53;
+        const float width = w - 28, height = h - 51;
         // Scroll by visual lines. Cache line breaks so a long, wrapped entry
         // can be read all the way to its first line without reflow every frame.
         struct Layout
         {
             size_t index;
             std::string text;
-            float offset, height;
+            size_t prefix;
+            float offset;
+            ImU32 sender, body;
         };
         static std::vector<Layout> rows;
         static float total = 0;
@@ -269,40 +283,80 @@ namespace
                 const auto &line = messages[i];
                 if (!(tab.channels & (1u << line.type)))
                     continue;
+                const auto &ch = line.map_chat ? district : channels[line.type];
                 std::string text;
                 if (options.timestamps)
                     text += line.time;
                 if (options.tags)
-                    text += std::format("[{}] ", channels[line.type].name);
+                    text += std::format("[{}] ", ch.name);
+                size_t prefix = text.size();
+                if (ch.prefix) {
+                    const auto colon = line.text.find(':');
+                    if (colon < 96 && colon < line.text.find('\n'))
+                        prefix += colon;
+                }
                 text += line.text;
-                const float pixels = c.font->CalcTextSizeA(size, FLT_MAX, width, text.c_str()).y;
-                rows.push_back({i, std::move(text), total, pixels});
-                total += pixels;
+                const auto body = line.unheard ? IM_COL32(255, 34, 0, 255) : (ch.prefix ? ch.body : ch.color);
+                // Wrap the entire line before coloring its two parts. A name
+                // can itself wrap, and the next line must start at the margin.
+                const char *begin = text.data(), *end = begin + text.size();
+                const char *split = begin + prefix;
+                while (begin < end) {
+                    const char *stop = std::find(begin, end, '\n');
+                    const char *next = stop == begin ? stop : c.font->CalcWordWrapPosition(size, begin, stop, width);
+                    const auto count = static_cast<size_t>(std::clamp(split, begin, next) - begin);
+                    rows.push_back({i, std::string(begin, next), count, total, ch.color, body});
+                    total += spacing;
+                    begin = next;
+                    while (begin < stop && (*begin == ' ' || *begin == '\t'))
+                        ++begin;
+                    if (begin == stop && begin < end)
+                        ++begin;
+                }
             }
             previous = key;
         }
         const float limit = std::max(0.f, total - height);
         if (!closed && c.hover(0, 24, w, h - 49))
-            scroll += ImGui::GetIO().MouseWheel * 3 * size;
+            scroll += ImGui::GetIO().MouseWheel * 3 * spacing;
         scroll = std::clamp(scroll, 0.f, limit);
         if (!closed) {
             c.box(8, 26, 2, height, IM_COL32(0, 0, 0, 187));
             if (limit > 0) {
-                const float length = std::max(16.f, height * height / total);
-                ImGui::SetCursorScreenPos(c.p(0, 26));
-                ImGui::InvisibleButton("##scroll", {17, height});
-                if (ImGui::IsItemActive()) {
-                    const auto t = (ImGui::GetMousePos().y - c.p(0, 26).y - length / 2) / (height - length);
-                    scroll = std::round(limit * (1.f - std::clamp(t, 0.f, 1.f)));
+                const float track = height - 38;
+                for (int direction : {1, -1}) {
+                    const float y = direction > 0 ? 34.f : h - 42;
+                    const bool hot = c.hover(1, y - 2, 17, 14);
+                    c.box(4, y, 12, 10, IM_COL32(0, 0, 0, 220));
+                    dl->AddTriangleFilled(c.p(6, y + 5 + direction * 2), c.p(14, y + 5 + direction * 2),
+                                          c.p(10, y + 5 - direction * 3), hot ? cream : IM_COL32(137, 130, 99, 255));
+                    if (hot && ImGui::IsMouseClicked(0, true))
+                        scroll = std::clamp(scroll + direction * spacing, 0.f, limit);
                 }
-                c.box(6, 26 + (height - length) * (1 - scroll / limit), 6, length, IM_COL32(186, 175, 131, 165));
+                const float length = std::clamp(std::round(track * height / total), 22.f, track - 1);
+                ImGui::SetCursorScreenPos(c.p(0, 44));
+                ImGui::InvisibleButton("##scroll", {17, track});
+                const float travel = track - length;
+                float top = 44 + std::round(travel * (1 - scroll / limit));
+                if (ImGui::IsItemActive()) {
+                    static float grab = 0;
+                    const float mouse = ImGui::GetMousePos().y - c.origin.y;
+                    if (ImGui::IsItemActivated())
+                        grab = mouse >= top && mouse < top + length ? mouse - top : length / 2;
+                    top = std::clamp(mouse - grab, 44.f, 44.f + travel);
+                    scroll = std::round(limit * (1 - (top - 44) / travel));
+                }
+                c.box(4, top - 1, 12, length + 2, IM_COL32(0, 0, 0, 195));
+                c.box(5, top, 10, length, ImGui::IsItemHovered() ? cream : IM_COL32(126, 118, 90, 245));
+                for (float dy : {-3.f, 0.f, 3.f})
+                    c.box(7, std::floor(top + length / 2) + dy, 6, 1, IM_COL32_BLACK);
             }
         }
-        dl->PushClipRect(c.p(19, 26), c.p(w - 3, h - 27), true);
+        dl->PushClipRect(c.p(19, 25), c.p(w - 3, h - 25), true);
         const float start = h - 27 - total + (closed ? 0 : scroll);
         for (auto it = rows.rbegin(); it != rows.rend(); ++it) {
             const float y = start + it->offset;
-            if (y + it->height <= 26)
+            if (y + spacing <= 25)
                 break;
             if (y >= h - 27)
                 continue;
@@ -311,24 +365,41 @@ namespace
             if (closed && duration && (!line.arrived || age >= duration))
                 continue;
             const int a = closed && duration && duration - age < 1500 ? static_cast<int>((duration - age) * 255 / 1500) : 255;
-            const auto color = (channels[line.type].color & 0xffffff) | IM_COL32(0, 0, 0, a);
-            if (options.shadows)
-                dl->AddText(c.font, size, c.p(22, y + 1), IM_COL32(0, 0, 0, a), it->text.c_str(), nullptr, width);
-            dl->AddText(c.font, size, c.p(21, y), color, it->text.c_str(), nullptr, width);
+            const char *first = it->text.data(), *split = first + it->prefix, *last = first + it->text.size();
+            float x = 21;
+            const auto draw = [&](const char *from, const char *to, ImU32 color) {
+                if (from == to)
+                    return;
+                if (options.shadows) {
+                    dl->AddText(c.font, size, c.p(x, y + 1), IM_COL32(0, 0, 0, a / 2), from, to);
+                    dl->AddText(c.font, size, c.p(x + 1, y + 1), IM_COL32(0, 0, 0, a), from, to);
+                }
+                dl->AddText(c.font, size, c.p(x, y), (color & 0xffffff) | IM_COL32(0, 0, 0, a), from, to);
+                dl->AddText(c.font, size, c.p(x, y), (color & 0xffffff) | IM_COL32(0, 0, 0, a / 3), from, to);
+            };
+            draw(first, split, it->sender);
+            if (split != first)
+                x += c.font->CalcTextSizeA(size, FLT_MAX, 0, first, split).x;
+            draw(split, last, it->body);
         }
         dl->PopClipRect();
     }
 
     void Panel(const Canvas &c, float w, float h)
     {
-        c.dl->AddRectFilledMultiColor(c.p(0, 24), c.p(w, h), IM_COL32(14, 20, 23, 207), IM_COL32(32, 40, 44, 174), IM_COL32(15, 21, 24, 176),
-                                      IM_COL32(3, 4, 6, 228));
+        // Keep the brush grain visible over bright snow and let the scene
+        // through on the right, where there is less ink in the reference.
+        if (auto t = Textures::FromAsset("gw2/tooltip/background.png"); t && *t)
+            c.dl->AddImage(*t, c.p(0, 24), c.p(w, h), {0, .39f}, {1, .98f}, IM_COL32(157, 189, 199, 186));
+        c.dl->AddRectFilledMultiColor(c.p(0, 24), c.p(w, h), IM_COL32(8, 15, 20, 169), IM_COL32(12, 24, 31, 159),
+                                      IM_COL32(6, 12, 16, 26), IM_COL32(1, 2, 4, 200));
         if (auto t = Textures::FromAsset("gw2/inventory/cloud_wash.png"); t && *t)
-            c.dl->AddImage(*t, c.p(0, 24), c.p(w, h), {0, 1}, {1, 0}, IM_COL32(116, 142, 155, 106));
+            c.dl->AddImage(*t, c.p(0, 24), c.p(w, h), {0, 1}, {1, 0}, IM_COL32(82, 102, 117, 106));
         c.box(w - 1, 0, 1, h, IM_COL32(0, 0, 0, 145));
-        c.box(0, 0, 19, 24, IM_COL32(0, 0, 0, 205));
-        if (auto t = Textures::FromAsset("gw2/inventory/icon_settings.png"); t && *t)
-            c.dl->AddImage(*t, c.p(2, 3), c.p(18, 19), {.13f, .16f}, {.72f, .77f}, c.hover(0, 0, 20, 24) ? white : cream);
+        c.box(0, 0, 19, 24, IM_COL32(0, 0, 0, 220));
+        const auto gear = c.hover(0, 0, 20, 24) ? "gw2/menu/menu_hover.png" : "gw2/menu/menu.png";
+        if (auto t = Textures::FromAsset(gear); t && *t)
+            c.dl->AddImage(*t, c.p(0, 1), c.p(20, 21));
         ImGui::SetCursorScreenPos(c.p(0, 0));
         if (ImGui::InvisibleButton("##gear", {20, 24}))
             ImGui::OpenPopup("Options");
@@ -347,10 +418,8 @@ namespace
             options.width = std::clamp(w + delta.x, 360.f, std::max(360.f, ImGui::GetIO().DisplaySize.x));
             options.height = std::clamp(h - delta.y, 160.f, std::max(160.f, ImGui::GetIO().DisplaySize.y - 60));
         }
-        for (float i : {6.f, 11.f}) {
-            c.dl->AddLine(c.p(w - i - 2, 2), c.p(w - 2, i + 2), IM_COL32_BLACK, 4);
-            c.dl->AddLine(c.p(w - i - 1, 1), c.p(w - 1, i + 1), IM_COL32(224, 195, 99, 255), 1.6f);
-        }
+        if (auto t = Textures::FromAsset("gw2/inventory/resize.png"); t && *t)
+            c.dl->AddImage(*t, c.p(w - 124, 0), c.p(w, 124), {0, .96875f}, {.96875f, 0});
     }
 
     void Tabs(const Canvas &c, float w, ULONGLONG now)
@@ -370,8 +439,10 @@ namespace
             if (active) {
                 c.dl->PushClipRect(c.p(x, -22), c.p(x + width, 25), false);
                 const auto blue = IM_COL32(36, 46, 49, 188);
-                c.dl->AddRectFilledMultiColor(c.p(x, -22), c.p(x + width, 0), 0, 0, blue, blue);
+                c.dl->AddRectFilledMultiColor(c.p(x, -22), c.p(x + width, 0), IM_COL32(36,46,49,0), IM_COL32(36,46,49,0), blue, blue);
                 c.box(x, 0, width, 24, blue);
+                if (auto t = Textures::FromAsset("gw2/inventory/cloud_wash.png"); t && *t)
+                    c.dl->AddImage(*t, c.p(x, -19), c.p(x + width, 24), {.15f, 0}, {.4f, 1}, IM_COL32(112, 122, 128, 83));
                 c.box(x, 0, 1, 25, IM_COL32(210, 210, 210, 142));
                 c.box(x + width - 1, 0, 1, 25, IM_COL32(210, 210, 210, 142));
                 c.dl->PopClipRect();
@@ -385,7 +456,7 @@ namespace
             else {
                 const bool unread =
                     tab.flash && std::ranges::any_of(messages, [&](const Message &m) { return m.arrived > read_at[i] && (tab.channels & (1u << m.type)); });
-                c.box(x, 0, width, 24, hover ? IM_COL32(44, 46, 47, 218) : IM_COL32(0, 0, 0, 195));
+                c.box(x, 0, width, 24, hover ? IM_COL32(44, 46, 47, 218) : IM_COL32(0, 0, 0, 213));
                 if (unread)
                     c.box(x, 0, width, 24, IM_COL32(220, 162, 57, static_cast<int>(82 + 55 * std::sin(now * .005))));
                 c.box(x, 0, 1, 24, IM_COL32(89, 86, 81, 80));
@@ -422,6 +493,8 @@ namespace
         }
         if (n < max_tabs) {
             const auto col = c.hover(x, 0, 24, 24) ? white : cream;
+            c.box(x + 5, 9, 14, 5, IM_COL32(0, 0, 0, 115));
+            c.box(x + 10, 5, 5, 14, IM_COL32(0, 0, 0, 115));
             c.box(x + 7, 10, 10, 2, col);
             c.box(x + 11, 6, 2, 10, col);
             if (c.hit(x, 0, 24, 24)) {
@@ -440,7 +513,7 @@ namespace
 
     void Input(const Canvas &c, float w, float h)
     {
-        const auto &ch = channels[channel];
+        const auto &ch = channel == 0 && in_outpost ? district : channels[channel];
         const auto name = std::format("[{}]", ch.name);
         const float left = std::max(70.f, 36 + c.font->CalcTextSizeA(16, FLT_MAX, 0, name.c_str()).x);
         c.label(32, h - 20, name.c_str(), ch.color, 16);
@@ -453,10 +526,11 @@ namespace
             const Canvas menu;
             menu.menu(117, 139);
             for (int i = 0; channels[i].prefix; ++i) {
+                const auto &entry = i == 0 && in_outpost ? district : channels[i];
                 const float y = 4.f + i * 22;
                 if (menu.hover(3, y, 111, 22))
                     menu.box(3, y, 111, 22, IM_COL32(128, 115, 74, 175));
-                menu.label(10, y + 3, channels[i].name, channels[i].color);
+                menu.label(10, y + 3, entry.name, entry.color);
                 if (menu.hit(3, y, 111, 22)) {
                     channel = i;
                     focus = true;
@@ -469,7 +543,9 @@ namespace
         c.outline(left, h - 25, w - left, 25, IM_COL32(0, 0, 0, 215));
         ImGui::SetCursorScreenPos(c.p(left + 1, h - 24));
         ImGui::SetNextItemWidth(w - left - 2);
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, 0u);
+        const auto field = ImGui::GetID("##chat");
+        const auto tint = ImGui::GetActiveID() == field ? (ch.color & 0xffffff) | IM_COL32(0,0,0,92) : 0u;
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, tint);
         if (focus.exchange(false))
             ImGui::SetKeyboardFocusHere();
         const bool send = ImGui::InputTextWithHint("##chat", channel == 5 ? "Name,message" : "", draft, sizeof(draft),
@@ -588,6 +664,7 @@ void ChatPane::Update(float)
         std::lock_guard lock(guard);
         error = "The game could not send your message.";
     }
+    in_outpost = GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost;
     const auto log = GW::Chat::GetChatLog();
     ready = options.enabled && log && !GW::Chat::GetIsTyping() && !GW::Map::GetIsInCinematic() &&
             GW::Map::GetInstanceType() != GW::Constants::InstanceType::Loading && GW::UI::GetIsUIDrawn();
