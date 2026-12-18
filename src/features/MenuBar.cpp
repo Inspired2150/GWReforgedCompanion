@@ -133,17 +133,34 @@ void MenuBar::Init()
 
 void MenuBar::Update(float)
 {
-    if (!options.enabled || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
+    if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
         std::scoped_lock lock(mutex);
         button_min = button_max = menu_min = menu_max = {};
         return;
     }
     FindMenu();
+    if (!options.enabled) {
+        return;
+    }
     static ULONGLONG look_at = 0;
     if (const auto now = GetTickCount64(); now >= look_at) {
         look_at = now + 200;
         FindButton();
     }
+}
+
+bool MenuBar::PopupRect(ImVec2& min, ImVec2& max)
+{
+    std::scoped_lock lock(mutex);
+    min = menu_min;
+    max = menu_max;
+    return max.x > min.x && max.y > min.y;
+}
+
+bool MenuBar::PopupContains(const ImVec2& point)
+{
+    ImVec2 min, max;
+    return PopupRect(min, max) && point.x >= min.x && point.x < max.x && point.y >= min.y && point.y < max.y;
 }
 
 void MenuBar::Draw(IDirect3DDevice9*)

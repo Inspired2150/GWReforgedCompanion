@@ -37,6 +37,7 @@
 #include "WindowKeeper.h"
 #include "Worker.h"
 #include "WorldMap.h"
+#include "../features/MenuBar.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -86,6 +87,14 @@ namespace {
             return CallWindowProcW(previous_wndproc, window, message, wparam, lparam);
         }
         auto& io = ImGui::GetIO();
+        bool over_native_menu = false;
+        if (message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) {
+            POINT cursor{static_cast<short>(LOWORD(lparam)), static_cast<short>(HIWORD(lparam))};
+            if (message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL) {
+                ScreenToClient(window, &cursor);
+            }
+            over_native_menu = MenuBar::PopupContains({static_cast<float>(cursor.x), static_cast<float>(cursor.y)});
+        }
 
         if (message == WM_RBUTTONDOWN || message == WM_RBUTTONDBLCLK) {
             right_mouse_down = true;
@@ -106,13 +115,16 @@ namespace {
             const auto held = GetTickCount64() - right_press_time;
             const auto dx = static_cast<short>(LOWORD(lparam)) - static_cast<short>(LOWORD(right_press_lparam));
             const auto dy = static_cast<short>(HIWORD(lparam)) - static_cast<short>(HIWORD(right_press_lparam));
-            if (right_mouse_down && !moved_while_right_down && held < 450 && dx * dx + dy * dy < 36) {
+            if (right_mouse_down && !over_native_menu && !moved_while_right_down && held < 450 && dx * dx + dy * dy < 36) {
                 Input::PostRightClick({static_cast<float>(static_cast<short>(LOWORD(right_press_lparam))), static_cast<float>(static_cast<short>(HIWORD(right_press_lparam)))});
             }
             right_mouse_down = false;
         }
-        // While the camera is being turned with the right mouse button, or in a cinematic, the game keeps the mouse
-        const bool game_keeps_mouse = right_mouse_down || GW::Map::GetIsInCinematic();
+        // A new click in the native menu belongs to the game. Keep forwarding button releases to ImGui.
+        if (over_native_menu && (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK || message == WM_RBUTTONDOWN || message == WM_RBUTTONDBLCLK)) {
+            return CallWindowProcW(previous_wndproc, window, message, wparam, lparam);
+        }
+        const bool game_keeps_mouse = over_native_menu || right_mouse_down || GW::Map::GetIsInCinematic();
         if (ImGui_ImplWin32_WndProcHandler(window, message, wparam, lparam) && !game_keeps_mouse) {
             return TRUE;
         }

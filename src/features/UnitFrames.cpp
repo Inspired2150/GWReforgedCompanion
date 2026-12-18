@@ -1,7 +1,9 @@
 #include "../core/Common.h"
+#include "../core/GameTooltip.h"
 #include "../ui/TextSizes.h"
 #include "../core/GwTooltip.h"
 #include "../core/PartyMembers.h"
+#include "MenuBar.h"
 
 #include <fstream>
 
@@ -1116,6 +1118,10 @@ void UnitFrames::Draw(IDirect3DDevice9*)
     }
 
     const auto scale = GwUi::Scale();
+    ImVec2 menu_min, menu_max;
+    const bool menu_open = MenuBar::PopupRect(menu_min, menu_max);
+    const auto mouse = ImGui::GetMousePos();
+    const bool mouse_in_menu = menu_open && mouse.x >= menu_min.x && mouse.x < menu_max.x && mouse.y >= menu_min.y && mouse.y < menu_max.y;
     ImGui::PushStyleColor(ImGuiCol_WindowBg, 0);
     ImGui::PushStyleColor(ImGuiCol_Border, 0);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
@@ -1134,7 +1140,16 @@ void UnitFrames::Draw(IDirect3DDevice9*)
         const auto ordinal = group == PET_GROUP ? 3 : group == ALLY_GROUP ? 4 : group;
         const std::string window_name = group == 0 ? std::string("Unit Frames") : group == PET_GROUP ? std::string("Unit Frames Pets") : group == ALLY_GROUP ? std::string("Unit Frames Allies") : std::format("Unit Frames {}", group + 1);
         ImGui::SetNextWindowPos({40.f, 240.f + static_cast<float>(ordinal) * (4.f * row_height + 14.f) * scale}, ImGuiCond_FirstUseEver);
-        if (ImGui::Begin(window_name.c_str(), nullptr, WindowFlags(ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing))) {
+        auto flags = WindowFlags(ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing);
+        if (mouse_in_menu) {
+            flags |= ImGuiWindowFlags_NoMouseInputs;
+        }
+        if (ImGui::Begin(window_name.c_str(), nullptr, flags)) {
+            const auto draw_list = ImGui::GetWindowDrawList();
+            if (menu_open) {
+                draw_list->AddDrawCmd();
+            }
+            const int first_command = draw_list->CmdBuffer.Size - 1;
             for (size_t i = first; i < last; i++) {
                 if (settings.style == 1) {
                     DrawGuildWars2Frame(members[i], static_cast<int>(i), scale);
@@ -1142,6 +1157,9 @@ void UnitFrames::Draw(IDirect3DDevice9*)
                 else {
                     DrawFrame(members[i], static_cast<int>(i), scale);
                 }
+            }
+            if (menu_open) {
+                GameTooltip::CutOut(draw_list, first_command, menu_min, menu_max);
             }
         }
         ImGui::End();

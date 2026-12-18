@@ -26,6 +26,10 @@ public:
     void Update(float delta) override;
     void Draw(IDirect3DDevice9* device) override;
 
+    // The native drop-down also opens when the Companion menu bar is disabled.
+    static bool PopupRect(ImVec2& min, ImVec2& max);
+    static bool PopupContains(const ImVec2& point);
+
 private:
     void DrawSettings();
 };
