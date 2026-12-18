@@ -571,7 +571,7 @@ namespace {
         }
     };
     NativeMonitor player_monitor{L"SkillWarmup"}, target_monitor{L"SkillMonitor"}, damage_monitor{L"DamageMonitor"};
-    GameFrame game_display{2044388929u};
+    GameFrame game_display{2044388929u, true};
 } // namespace
 
 void TargetFrame::Init()
