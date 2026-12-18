@@ -49,6 +49,8 @@ struct NameplateOptions {
     float ally_scale = .76f;
     Colors::SettingColor ally = IM_COL32(77, 158, 95, 255);
     Colors::SettingColor hero = IM_COL32(66, 144, 212, 255);
+    int caster_mode = 0;
+    std::map<std::string, Colors::SettingColor> enemy_colors;
 };
 
 namespace {
@@ -62,6 +64,28 @@ namespace {
     GW::HookEntry native_entry;
     GW::Constants::MapID native_map{};
     std::map<std::wstring, EncString, std::less<>> names;
+    std::map<std::wstring, EncString, std::less<>> english_names;
+
+    // Match whole NPC names. A caster profession alone doesn't tell us its skill bar.
+    constexpr std::string_view priority_casters[] = {
+        "Burning Spirit", "Charr Flameshielder", "Chill of Darkness", "Duncan the Black",
+        "Fendi Nin", "Jade Brotherhood Mage", "Khabuus", "Margonite Anur Su",
+        "Mindblade Spectre", "Mursaat Elementalist", "Roaring Ether", "Shiro'ken Elementalist",
+        "Stone Summit Dominator", "Stone Summit Warder", "Terrorweb Dryder", "The Fury",
+        "Tortureweb Dryder"
+    };
+
+    const std::string& EnemyKey(const wchar_t* encoded)
+    {
+        if (GW::UI::GetTextLanguage() == GW::Constants::Language::English) {
+            return names.try_emplace(encoded, encoded).first->second.string();
+        }
+        auto [it, added] = english_names.try_emplace(encoded, encoded);
+        if (added) {
+            it->second.language(GW::Constants::Language::English);
+        }
+        return it->second.string();
+    }
 
     bool CanShow()
     {
@@ -233,7 +257,7 @@ namespace {
                (side == Side::Ally && options.show_allies && (!options.injured_only || agent.hp < 1.f));
     }
 
-    ImU32 HealthColor(const GW::AgentLiving& agent, Side side, const GW::PartyInfo* party)
+    ImU32 HealthColor(const GW::AgentLiving& agent, Side side, const GW::PartyInfo* party, const std::string& key)
     {
         if (side == Side::Ally) {
             if (party && party->heroes.valid()) {
@@ -245,6 +269,14 @@ namespace {
             }
             return options.ally.value;
         }
+        if (const auto it = options.enemy_colors.find(key); it != options.enemy_colors.end()) {
+            return it->second.value;
+        }
+        const auto normal = agent.GetHasBossGlow() ? options.boss.value : options.enemy.value;
+        if (options.caster_mode != 1) {
+            return options.caster_mode == 0 && std::ranges::binary_search(priority_casters, std::string_view(key))
+                       ? options.caster.value : normal;
+        }
         using GW::Constants::Profession;
         switch (static_cast<Profession>(agent.primary)) {
             case Profession::Mesmer:
@@ -253,7 +285,7 @@ namespace {
             case Profession::Ritualist:
                 return options.caster.value;
             default:
-                return agent.GetHasBossGlow() ? options.boss.value : options.enemy.value;
+                return normal;
         }
     }
 
@@ -525,6 +557,63 @@ namespace {
         }
     }
 
+    void DrawEnemyColors()
+    {
+        using namespace GwUi;
+        BeginCard("Enemy colors", ICON_FA_CROSSHAIRS);
+        constexpr const char* modes[] = {"Priority casters", "By profession", "Off"};
+        Choice("Caster highlighting", &options.caster_mode, modes, IM_ARRAYSIZE(modes),
+               "Priority highlights specific threats. By profession highlights every Mesmer, Elementalist, Necromancer and Ritualist. Custom colors always take precedence.");
+        ColorRow("Caster health", &options.caster.value);
+
+        static std::string selected = "Chill of Darkness";
+        const auto* target = GW::Agents::GetTarget();
+        const auto* living = target ? target->GetAsAgentLiving() : nullptr;
+        const auto* encoded = living && living->allegiance == GW::Constants::Allegiance::Enemy
+                                  ? GW::Agents::GetAgentEncName(living) : nullptr;
+        const std::string current = encoded && *encoded ? EnemyKey(encoded) : "";
+        ImGui::BeginDisabled(current.empty());
+        if (Button("Use current enemy")) {
+            selected = current;
+        }
+        ImGui::EndDisabled();
+        RowTooltip("Target a foe to edit the health color of all enemies with that name.");
+
+        std::set<std::string> choices;
+        for (auto name : priority_casters) {
+            choices.emplace(name);
+        }
+        for (const auto& entry : options.enemy_colors) {
+            choices.insert(entry.first);
+        }
+        choices.insert(selected);
+        std::vector<const char*> labels;
+        int index = 0;
+        for (const auto& name : choices) {
+            if (name == selected) {
+                index = static_cast<int>(labels.size());
+            }
+            labels.push_back(name.c_str());
+        }
+        if (Choice("Enemy name", &index, labels.data(), static_cast<int>(labels.size()),
+                   "Includes built-in priority casters and your custom enemies. Names use English in every client language.")) {
+            selected = labels[index];
+        }
+        const auto custom = options.enemy_colors.find(selected);
+        const bool priority = std::ranges::binary_search(priority_casters, std::string_view(selected));
+        auto color = custom != options.enemy_colors.end() ? custom->second.value :
+                     priority && options.caster_mode != 2 ? options.caster.value : options.enemy.value;
+        if (ColorRow("Custom health color", &color, "Choose a color to override this enemy's normal, boss or caster color.")) {
+            options.enemy_colors[selected] = color;
+        }
+        ImGui::BeginDisabled(!options.enemy_colors.contains(selected));
+        if (Button("Reset enemy color")) {
+            options.enemy_colors.erase(selected);
+        }
+        ImGui::EndDisabled();
+        EndCard();
+    }
+
     void DrawSettings()
     {
         using namespace GwUi;
@@ -552,9 +641,9 @@ namespace {
         Toggle("Show health percentage", &options.show_percent);
         Toggle("Show active casts", &options.show_casts);
         ColorRow("Enemy health", &options.enemy.value);
-        ColorRow("Caster health", &options.caster.value);
         ColorRow("Boss health", &options.boss.value);
         EndCard();
+        DrawEnemyColors();
     }
 }
 
@@ -725,6 +814,7 @@ void Nameplates::Draw(IDirect3DDevice9*)
     const auto generation = map_generation.load();
     if (map != last_map || generation != last_generation) {
         names.clear();
+        english_names.clear();
         health_trails.clear();
         last_map = map;
         last_generation = generation;
@@ -770,8 +860,9 @@ void Nameplates::Draw(IDirect3DDevice9*)
         const auto health = std::clamp(living->hp, 0.f, 1.f);
         auto* trail = options.damage_cutaway ? &health_trails[id] : nullptr;
         const auto recent_health = trail ? trail->Update(health, now) : health;
+        const auto& key = !ally && encoded && *encoded ? EnemyKey(encoded) : no_name;
         plates.push_back({id, anchor, distance_sq, health, recent_health, trail ? trail->flash : 0.f,
-                          HealthColor(*living, side, party), living->level, id == target, ally,
+                          HealthColor(*living, side, party, key), living->level, id == target, ally,
                           !ally && living->GetHasBossGlow(), !ally && options.show_casts ? TargetFrame::CastFor(id) : std::nullopt, name});
     }
     std::erase_if(health_trails, [now](const auto& entry) { return now - entry.second.seen > 900; });
@@ -878,5 +969,6 @@ void Nameplates::Shutdown()
         }
     }
     names.clear();
+    english_names.clear();
     health_trails.clear();
 }
