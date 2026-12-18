@@ -1032,57 +1032,36 @@ void UnitFrames::Init()
 }
 
 namespace {
-    // The game's Party window is put away on leaving a town, and comes back on arriving in one. The game ignores being told
-    // to hide this window, so it is closed and opened the way its key, P, does it. In between it is yours. Game thread.
-    void TendPartyWindow(const bool wanted)
+    // The native Party window ignores the normal window visibility flag. Use its toggle action
+    // after checking the actual frame, including when a map transition opens it again.
+    void TendPartyWindow(const bool show_native)
     {
-        static bool in_town = false;
-        static bool closed_by_us = false;
-        static bool closing = false; // out of town and not yet seen to
-        static bool opening = false;
-        static ULONGLONG give_up = 0;
+        static bool previous_setting = show_native;
+        static bool reopen = false;
         static ULONGLONG next_press = 0;
 
-        const auto instance = GW::Map::GetInstanceType();
-        if (instance == GW::Constants::InstanceType::Loading) {
+        if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading ||
+            !GW::Map::GetIsMapLoaded() || GW::Map::GetIsInCinematic() || GW::UI::GetIsWorldMapShowing() || !GW::UI::GetIsUIDrawn()) {
             return;
+        }
+        if (previous_setting != show_native) {
+            previous_setting = show_native;
+            reopen = show_native;
         }
         const auto now = GetTickCount64();
-        const bool town = instance == GW::Constants::InstanceType::Outpost;
-        if (town != in_town) {
-            in_town = town;
-            closing = !town && wanted;
-            opening = town && closed_by_us;
-            give_up = now + 10000;
-            next_press = now + 500; // the window is not there the moment the map is
-        }
-        if (!closing && !opening) {
-            return;
-        }
-        if (GW::Map::GetIsInCinematic()) {
-            give_up = now + 10000;
-            return;
-        }
-        if (now < next_press) {
+        if (now < next_press || (show_native && !reopen)) {
             return;
         }
         const auto frame = GW::UI::GetFrameByLabel(L"Party");
-        const bool shown = frame && frame->IsCreated() && frame->IsVisible();
-        if (shown == closing) {
-            if (now < give_up) {
-                GW::UI::Keypress(GW::UI::ControlAction_OpenParty);
-                closed_by_us = closed_by_us || closing;
-                next_press = now + 1500;
-                return;
-            }
+        if (frame && (!frame->IsCreated() || frame->IsBeingDestroyed())) {
+            return;
         }
-        else if (closing && !closed_by_us && now < give_up) {
-            return; // not up yet, perhaps; it gets until the time is out
+        const bool shown = frame && frame->IsVisible();
+        reopen = false;
+        if (shown != show_native) {
+            GW::UI::Keypress(GW::UI::ControlAction_OpenParty);
+            next_press = now + 500;
         }
-        else if (opening) {
-            closed_by_us = false;
-        }
-        closing = opening = false;
     }
 } // namespace
 
@@ -1092,7 +1071,7 @@ void UnitFrames::Update(float)
         settings.imported_toolbox_settings = true;
         ImportToolboxSettings();
     }
-    TendPartyWindow(settings.close_party_window);
+    TendPartyWindow(settings.show_native_party_window);
 }
 
 void UnitFrames::Shutdown()
@@ -1184,7 +1163,8 @@ void UnitFrames::DrawPage()
     Toggle("Allies", &settings.show_allies, "Allied spirits, minions and NPC allies, in a separate group.");
     SliderFloat("Spacing", &settings.spacing, 0.f, 40.f, "%.0f px");
     Toggle("Hide in outposts", &settings.hide_in_outpost);
-    Toggle("Close the Party window out of town", &settings.close_party_window, "The game's own Party window (P) closes when you leave a town and comes back when you return. Press P to open it while you are out.");
+    Toggle("Show the game's Party window (P)", &settings.show_native_party_window,
+           "Allow the native Party window in towns and explorable areas. Turn this on to reopen it and use P normally.");
     Toggle("Lock position", &settings.lock_move, "Left-click a frame to target. Drag a frame to move its group, unless this is on. Every group moves on its own.");
     Toggle("Highlight the current target", &settings.highlight_target);
     EndCard();

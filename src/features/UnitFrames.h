@@ -29,7 +29,7 @@ public:
         bool show_pets = true;
         bool show_allies = true;
         bool hide_in_outpost = false;
-        bool close_party_window = true; // the game's Party window (P), on leaving a town
+        bool show_native_party_window = false; // allow the game's own Party window (P)
         bool highlight_target = true;
         bool smooth_health = true;
         bool dynamic_health_color = true;
