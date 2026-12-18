@@ -6,6 +6,7 @@
 #include "MenuBar.h"
 
 #include <fstream>
+#include <set>
 
 #include <glaze/glaze.hpp>
 
@@ -216,7 +217,11 @@ namespace {
         int group = 0; // 0 based group of four; PET_GROUP for pets
         bool is_pet = false;
         bool is_ally = false;
+        bool own_hero = false;
     };
+
+    std::set<uint32_t> expanded_hero_bars;
+    std::wstring hero_bar_character;
 
     constexpr int PET_GROUP = 100;
     constexpr int ALLY_GROUP = 200;
@@ -293,12 +298,13 @@ namespace {
         if (!party || !self || !self->GetIsLivingType()) {
             return party_members;
         }
-        const auto add = [&party_members, self_id](const uint32_t agent_id, const uint32_t hero_id = 0) {
+        const auto add = [&party_members, self_id](const uint32_t agent_id, const uint32_t hero_id = 0, const bool own_hero = false) {
             if (agent_id != 0) {
                 Member member;
                 member.agent_id = agent_id;
                 member.is_self = agent_id == self_id;
                 member.hero_id = hero_id;
+                member.own_hero = own_hero;
                 party_members.push_back(member);
             }
         };
@@ -307,7 +313,7 @@ namespace {
         add(self_id);
         for (const auto& hero : party->heroes) {
             if (hero.owner_player_id == self->login_number) {
-                add(hero.agent_id, static_cast<uint32_t>(hero.hero_id));
+                add(hero.agent_id, static_cast<uint32_t>(hero.hero_id), true);
             }
         }
         for (const auto& player : party->players) {
@@ -505,6 +511,12 @@ namespace {
     float AuraWidth(const Auras& auras, const float gap, const float scale)
     {
         return static_cast<float>(AuraColumns(auras)) * (settings.aura_size * scale + gap);
+    }
+
+    float AuraHeight(const Auras& auras, const float gap, const float scale)
+    {
+        const int rows = !auras.harms.empty() ? 3 : !auras.lasting.empty() ? 2 : !auras.temporary.empty() ? 1 : 0;
+        return static_cast<float>(rows) * (settings.aura_size * scale + gap);
     }
 
     void DrawAuraRows(ImDrawList* draw_list, const ImVec2& origin, const Auras& auras, const float gap, const float scale)
@@ -845,6 +857,108 @@ namespace {
         }
     }
 
+    bool HeroSkillToggle(const Member& member, const ImVec2& origin, const float width, const float height)
+    {
+        bool expanded = expanded_hero_bars.contains(member.hero_id);
+        if (ImGui::InvisibleButton("##hero_profession", {width, height})) {
+            if (expanded) {
+                expanded_hero_bars.erase(member.hero_id);
+            }
+            else {
+                expanded_hero_bars.insert(member.hero_id);
+            }
+            expanded = !expanded;
+        }
+        if (ImGui::IsItemHovered()) {
+            GwTooltip::Tip("%s", expanded ? "Hide hero skills" : "Show hero skills");
+        }
+        ImGui::SetCursorScreenPos({origin.x + width, origin.y});
+        return expanded;
+    }
+
+    void UseHeroSkill(const uint32_t agent_id, const size_t slot, const GW::Constants::SkillID skill_id)
+    {
+        GW::GameThread::Enqueue([agent_id, slot, skill_id] {
+            if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Explorable || GW::Map::GetIsInCinematic()) {
+                return;
+            }
+            const auto bar = GW::SkillbarMgr::GetSkillbar(agent_id);
+            const auto party = GW::PartyMgr::GetPartyInfo();
+            const auto owner = GW::PlayerMgr::GetPlayerNumber();
+            if (!party || !owner || !bar || bar->agent_id != agent_id || bar->skills[slot].skill_id != skill_id || bar->skills[slot].GetRecharge()) {
+                return;
+            }
+            constexpr GW::UI::ControlAction first_skill[] = {
+                GW::UI::ControlAction_Hero1Skill1, GW::UI::ControlAction_Hero2Skill1,
+                GW::UI::ControlAction_Hero3Skill1, GW::UI::ControlAction_Hero4Skill1,
+                GW::UI::ControlAction_Hero5Skill1, GW::UI::ControlAction_Hero6Skill1,
+                GW::UI::ControlAction_Hero7Skill1,
+            };
+            size_t index = 0;
+            for (const auto& hero : party->heroes) {
+                if (hero.owner_player_id != owner) {
+                    continue;
+                }
+                if (hero.agent_id == agent_id && index < std::size(first_skill)) {
+                    GW::UI::Keypress(static_cast<GW::UI::ControlAction>(first_skill[index] + slot));
+                    return;
+                }
+                ++index;
+            }
+        });
+    }
+
+    void DrawHeroSkills(const Member& member, const float scale, const float inset, const bool dead)
+    {
+        const auto bar = GW::SkillbarMgr::GetSkillbar(member.agent_id);
+        if (!bar || bar->agent_id != member.agent_id) {
+            return;
+        }
+
+        const auto draw_list = ImGui::GetWindowDrawList();
+        const float side = std::round(22.f * scale);
+        const bool can_use = !dead && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable;
+        ImGui::Indent(inset);
+        for (size_t slot = 0; slot < std::size(bar->skills); ++slot) {
+            if (slot) {
+                ImGui::SameLine(0.f, 2.f * scale);
+            }
+            const auto& skill = bar->skills[slot];
+            const bool filled = skill.skill_id != GW::Constants::SkillID::No_Skill;
+            const auto recharge = filled ? skill.GetRecharge() : 0u;
+            const auto at = ImGui::GetCursorScreenPos();
+            const ImVec2 end{at.x + side, at.y + side};
+            ImGui::PushID(static_cast<int>(slot));
+            const bool clicked = ImGui::InvisibleButton("##hero_skill", {side, side});
+            const bool hovered = filled && ImGui::IsItemHovered();
+            ImGui::PopID();
+
+            draw_list->AddRectFilled(at, end, IM_COL32(12, 12, 14, 240));
+            if (filled) {
+                const auto icon = GameData::SkillIcon(skill.skill_id);
+                if (icon && *icon) {
+                    draw_list->AddImage(*icon, {at.x + 1.f, at.y + 1.f}, {end.x - 1.f, end.y - 1.f},
+                                        {0.f, 0.f}, {1.f, 1.f}, dead || recharge ? IM_COL32(140, 140, 140, 255) : IM_COL32_WHITE);
+                }
+                if (recharge) {
+                    const auto seconds = std::to_string((recharge + 999u) / 1000u);
+                    const auto font = Fonts::Quest();
+                    const float size = TextSizes::cooldown * 0.65f * scale;
+                    const auto extent = font->CalcTextSizeA(size, FLT_MAX, 0.f, seconds.c_str());
+                    Outlined(draw_list, font, size, {at.x + (side - extent.x) / 2.f, at.y + (side - extent.y) / 2.f}, IM_COL32_WHITE, seconds.c_str());
+                }
+            }
+            draw_list->AddRect(at, end, hovered ? IM_COL32(225, 198, 129, 255) : IM_COL32(82, 72, 53, 235));
+            if (hovered) {
+                SkillTooltip::Show(skill.skill_id, -1, static_cast<float>(recharge) / 1000.f);
+            }
+            if (clicked && filled && can_use && !recharge) {
+                UseHeroSkill(member.agent_id, slot, skill.skill_id);
+            }
+        }
+        ImGui::Unindent(inset);
+    }
+
     void DrawGuildWars2Frame(const Member& member, const int index, const float scale)
     {
         const auto agent = static_cast<GW::AgentLiving*>(GW::Agents::GetAgentByID(member.agent_id));
@@ -859,13 +973,15 @@ namespace {
         const ImVec2 portrait_max{portrait_min.x + portrait_width, origin.y + height};
 
         ImGui::PushID(index);
-        ImGui::InvisibleButton("##frame", {column_width + portrait_width, height});
+        const bool can_expand = member.own_hero && static_cast<GW::Constants::Profession>(agent->primary) != GW::Constants::Profession::None;
+        const bool expanded = can_expand && HeroSkillToggle(member, origin, column_width, std::min(height, 18.f * scale));
+        ImGui::InvisibleButton("##frame", {can_expand ? portrait_width : column_width + portrait_width, height});
         const bool hovered = ImGui::IsItemHovered();
         HandleInteraction(member.agent_id);
         ImGui::SameLine(0.f, 6.f * scale);
         const auto auras = settings.show_debuffs ? CollectAuras(member.agent_id) : Auras{};
-        ImGui::Dummy({AuraWidth(auras, 3.f * scale, scale), height});
-        ImGui::PopID();
+        const auto row_height = expanded ? std::max(height, AuraHeight(auras, 3.f * scale, scale) + 2.f * scale) : height;
+        ImGui::Dummy({AuraWidth(auras, 3.f * scale, scale), row_height});
 
         auto& shown = displayed_health.try_emplace(member.agent_id, agent->hp).first->second;
         const bool dead = agent->GetIsDead() || agent->hp <= 0.f;
@@ -961,7 +1077,7 @@ namespace {
         draw_list->AddRectFilled(panel_min, panel_max, IM_COL32(0, 0, 0, 165), 3.f * scale);
         const auto centre_x = (panel_min.x + panel_max.x) / 2.f;
         auto cursor_y = panel_min.y + pad;
-        ProfessionIcon(draw_list, primary, {centre_x - emblem / 2.f, cursor_y}, emblem, IM_COL32_WHITE);
+        ProfessionIcon(draw_list, primary, {centre_x - emblem / 2.f, cursor_y}, emblem, expanded ? IM_COL32(255, 225, 153, 255) : IM_COL32_WHITE);
         cursor_y += emblem + gap;
         Outlined(draw_list, font, level_size, {centre_x - level_extent.x / 2.f, cursor_y}, LEVEL_GOLD, level);
         cursor_y += level_extent.y + gap;
@@ -981,6 +1097,10 @@ namespace {
         if (settings.show_debuffs) {
             DrawAuraRows(draw_list, {portrait_max.x + 6.f * scale, origin.y + 2.f * scale}, auras, 3.f * scale, scale);
         }
+        if (expanded) {
+            DrawHeroSkills(member, scale, column_width, dead);
+        }
+        ImGui::PopID();
     }
 
     void DrawFrame(const Member& member, const int index, const float scale)
@@ -994,12 +1114,17 @@ namespace {
         const auto origin = ImGui::GetCursorScreenPos();
 
         ImGui::PushID(index);
-        ImGui::InvisibleButton("##frame", {width, height});
+        const auto profession_column = (height - 2.f * scale) / 2.f;
+        const auto primary = member.is_pet ? GW::Constants::Profession::None : static_cast<GW::Constants::Profession>(agent->primary);
+        const bool can_expand = member.own_hero && settings.show_profession_icons && primary != GW::Constants::Profession::None &&
+                                profession_column > 0.f && profession_column < width;
+        const bool expanded = can_expand && HeroSkillToggle(member, origin, profession_column, height / 2.f);
+        ImGui::InvisibleButton("##frame", {can_expand ? width - profession_column : width, height});
         HandleInteraction(member.agent_id);
         ImGui::SameLine(0.f, DEBUFF_MARGIN * scale);
         const auto auras = settings.show_debuffs ? CollectAuras(member.agent_id) : Auras{};
-        ImGui::Dummy({AuraWidth(auras, ICON_GAP * scale, scale), height});
-        ImGui::PopID();
+        const auto row_height = expanded ? std::max(height, AuraHeight(auras, ICON_GAP * scale, scale)) : height;
+        ImGui::Dummy({AuraWidth(auras, ICON_GAP * scale, scale), row_height});
 
         auto& shown = displayed_health.try_emplace(member.agent_id, agent->hp).first->second;
         const bool dead = agent->GetIsDead() || agent->hp <= 0.f;
@@ -1008,7 +1133,7 @@ namespace {
 
         const FrameView view{
             ImGui::GetWindowDrawList(), agent, origin, {origin.x + width, origin.y + height}, width, height, scale, shown, dead, member.is_self,
-            settings.highlight_target && GW::Agents::GetTargetId() == member.agent_id, member.is_pet ? GW::Constants::Profession::None : static_cast<GW::Constants::Profession>(agent->primary),
+            settings.highlight_target && GW::Agents::GetTargetId() == member.agent_id, primary,
             member.is_pet ? GW::Constants::Profession::None : static_cast<GW::Constants::Profession>(agent->secondary),
         };
         PaintClassic(view);
@@ -1016,6 +1141,10 @@ namespace {
         if (settings.show_debuffs) {
             DrawAuraRows(view.draw_list, {view.max.x + DEBUFF_MARGIN * scale, origin.y}, auras, ICON_GAP * scale, scale);
         }
+        if (expanded) {
+            DrawHeroSkills(member, scale, 2.f * scale, dead);
+        }
+        ImGui::PopID();
     }
 }
 
@@ -1076,6 +1205,8 @@ void UnitFrames::Update(float)
 
 void UnitFrames::Shutdown()
 {
+    expanded_hero_bars.clear();
+    hero_bar_character.clear();
     names.clear();
     displayed_health.clear();
 }
@@ -1094,6 +1225,10 @@ void UnitFrames::Draw(IDirect3DDevice9*)
     const auto members = CollectMembers();
     if (members.empty()) {
         return;
+    }
+    if (const auto character = GW::PlayerMgr::GetPlayerName(); character && hero_bar_character != character) {
+        hero_bar_character = character;
+        expanded_hero_bars.clear();
     }
 
     const auto scale = GwUi::Scale();
