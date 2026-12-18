@@ -89,18 +89,30 @@ namespace {
     }
 
 
-    // A black tab with the uneven, brushed top edge of the Guild Wars 2 art (a plain rounded tab without it)
-    void DrawTab(ImDrawList* draw_list, const ImVec2& min, const ImVec2& max, const bool rounded_right, const float scale)
+    // The corner, arrow strip and dragon share an 80px shoulder. Anchor them
+    // at the track seam so the jaw can overhang the fill on either side.
+    void DrawTab(ImDrawList* draw_list, float seam, float bottom, bool right, float scale)
     {
-        if (const auto art = Textures::FromAsset("gw2/ink_edge.png"); art && *art) {
-            // the strip is 1024 x 47; it is shown at the height of the tab, so the brushwork keeps its proportions
-            const auto tile = (max.y - min.y) * 1024.f / 47.f;
-            const auto width = (max.x - min.x) / tile;
-            const auto start = rounded_right ? 0.f : 1.f - width;
-            draw_list->AddImage(*art, min, max, {start, 0.f}, {start + width, 1.f}, IM_COL32_WHITE);
-            return;
+        const auto layer = [&](const char* path, float x, float y, float width, float height, float u, float v) {
+            const auto art = Textures::FromAsset(path);
+            if (!art || !*art) return;
+            const float left = seam + std::round((right ? 90.f - x - width : x - 90.f) * scale);
+            // Inset the solid edges by half a texel to avoid sampling the transparent atlas padding.
+            const float inset = width < 128.f ? .5f : 0.f;
+            const float u0 = (u + inset) / 128.f, u1 = (u + width - inset) / 128.f;
+            draw_list->AddImage(*art, {left, bottom - std::round(y * scale)},
+                                {left + std::round(width * scale), bottom - std::round((y - height) * scale)},
+                                {right ? u1 : u0, (v + inset) / 32.f}, {right ? u0 : u1, (v + height - .5f) / 32.f});
+        };
+        // Extend the solid back to the screen edge for unusually long counters.
+        const float edge = right ? ImGui::GetIO().DisplaySize.x : 0.f;
+        const float shoulder = seam + std::round((right ? 10.f : -10.f) * scale);
+        if (right ? edge > shoulder : edge < shoulder) {
+            draw_list->AddRectFilled({std::min(edge, shoulder), bottom - std::round(31.f * scale)}, {std::max(edge, shoulder), bottom}, IM_COL32_BLACK);
         }
-        draw_list->AddRectFilled(min, max, IM_COL32(0, 0, 0, 240), 8.f * scale, rounded_right ? ImDrawFlags_RoundCornersTopRight : ImDrawFlags_RoundCornersTopLeft);
+        layer("gw2/xp_corner.png", 0, 24, 90, 24, 0, 8);
+        layer("gw2/xp_arrow.png", 0, 31, 80, 8, 24, 12);
+        layer("gw2/xp_dragon.png", 0, 36, 128, 31, 0, 0);
     }
 
     // The bar itself, as in Guild Wars 2: a dark edge, a yellow-gold fill with a brighter top and bottom line, as one bar, and a
@@ -111,8 +123,17 @@ namespace {
         const auto edge_bottom = std::max(1.f, std::round(2.f * scale));
         const ImVec2 inner_min{left, top + edge_top};
         const ImVec2 inner_max{right, bottom - edge_bottom};
-        draw_list->AddRectFilled({left, top}, {right, bottom}, IM_COL32(0, 0, 0, 235));
+        draw_list->AddRectFilled({left, top}, {right, inner_min.y}, IM_COL32_BLACK);
+        draw_list->AddRectFilled({left, inner_max.y}, {right, bottom}, IM_COL32_BLACK);
         draw_list->AddRectFilled(inner_min, inner_max, options.track_color.value);
+        if (const auto facets = Textures::FromAsset("gw2/xp_facets.png"); facets && *facets) {
+            const float tile = std::round(256.f * scale);
+            for (float x = left; x < right; x += tile) {
+                const auto end = std::min(x + tile, right);
+                draw_list->AddImage(*facets, {x, inner_min.y}, {end, inner_max.y}, {0, .125f}, {(end - x) / tile, .8125f},
+                                    IM_COL32(255, 255, 255, 32));
+            }
+        }
 
         const auto fill_right = inner_min.x + (inner_max.x - inner_min.x) * fraction;
         if (fill_right > inner_min.x) {
@@ -189,7 +210,7 @@ void ExperienceBar::Draw(IDirect3DDevice9*)
     const auto scale = display.y / 1080.f * options.size;
     const auto draw_list = ImGui::GetBackgroundDrawList();
     const auto font = ImGui::GetFont();
-    const auto text_size = 19.f * scale; // the skill point figure
+    const auto text_size = 16.f * scale;
     const auto progress = Experience::Of(world->experience);
 
     // what goes in the tabs
@@ -197,32 +218,30 @@ void ExperienceBar::Draw(IDirect3DDevice9*)
     char left_text[16];
     snprintf(left_text, sizeof(left_text), "%u", badge_value);
     const auto left_extent = font->CalcTextSizeA(text_size, FLT_MAX, 0.f, left_text);
-    const auto diamond_height = 24.f * scale;
+    const auto diamond_height = 17.f * scale;
     const auto diamond_width = diamond_height * 47.f / 55.f;
-    const auto gap = 6.f * scale;
-    const auto padding = 14.f * scale;
-    const auto chevron = 24.f * scale;
+    const auto gap = 2.f * scale;
+    const auto chevron = 18.f * scale;
 
-    const auto band = 13.f * scale;
-    const auto tab_height = 27.f * scale;
-    const auto left_tab = std::max(88.f * scale, diamond_width + gap + left_extent.x + padding * 2.f);
-    const auto right_tab = options.show_label ? std::max(64.f * scale, chevron + padding * 2.f) : 0.f;
+    const auto band = std::round(13.f * scale);
+    const auto left_tab = std::round(std::max(90.f * scale, diamond_width + gap + left_extent.x + 24.f * scale));
+    const auto right_tab = options.show_label ? std::round(87.f * scale) : 0.f;
     const auto bottom = display.y;
     const auto top = bottom - band;
 
-    DrawTab(draw_list, {0.f, bottom - tab_height}, {left_tab, bottom}, true, scale);
-    if (options.show_label) {
-        DrawTab(draw_list, {display.x - right_tab, bottom - tab_height}, {display.x, bottom}, false, scale);
-    }
     DrawBar(draw_list, left_tab, display.x - right_tab, top, bottom, scale, progress.fraction);
+    DrawTab(draw_list, left_tab, bottom, false, scale);
+    if (options.show_label) {
+        DrawTab(draw_list, display.x - right_tab, bottom, true, scale);
+    }
 
     // left: the diamond, then the skill points
-    const auto centre_y = bottom - tab_height * 0.47f;
+    const auto centre_y = bottom - 9.5f * scale;
     {
         const auto content = diamond_width + gap + left_extent.x;
         const auto x = (left_tab - content) / 2.f;
         DrawDiamond(draw_list, {x, centre_y - diamond_height / 2.f}, diamond_height);
-        ShadowedText(draw_list, font, text_size, {x + diamond_width + gap, centre_y - left_extent.y / 2.f}, IM_COL32(222, 218, 205, 255), left_text);
+        ShadowedText(draw_list, font, text_size, {x + diamond_width + gap, centre_y - left_extent.y / 2.f}, IM_COL32(255, 219, 35, 255), left_text);
     }
     // right: the skill point icon, in the middle of the tab
     if (options.show_label) {
@@ -231,7 +250,9 @@ void ExperienceBar::Draw(IDirect3DDevice9*)
 
     // hover for the figures
     const auto mouse = ImGui::GetMousePos();
-    const bool hovered = !ImGui::GetIO().WantCaptureMouse && mouse.x >= 0.f && mouse.x <= display.x && mouse.y >= top - 2.f && mouse.y <= bottom;
+    const bool corner = mouse.x < left_tab || mouse.x > display.x - right_tab;
+    const bool hovered = !ImGui::GetIO().WantCaptureMouse && mouse.x >= 0.f && mouse.x <= display.x &&
+                         mouse.y >= (corner ? bottom - 31.f * scale : top - 2.f) && mouse.y <= bottom;
     if (hovered) {
         const auto unlocked = CountUnlockedSkills(world);
         GwTooltip::Begin();
