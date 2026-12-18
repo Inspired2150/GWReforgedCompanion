@@ -94,7 +94,7 @@ namespace {
         return living && living->allegiance == GW::Constants::Allegiance::Enemy;
     }
 
-    // True when this call first took ownership of the agent's disabled bit.
+    // True when this call first took ownership of the agent's disabled flag.
     bool DisableNativeTag(GW::Agent& agent)
     {
         auto it = owned_name_flags.find(agent.agent_id);
@@ -102,16 +102,15 @@ namespace {
             owned_name_flags.erase(it);
             it = owned_name_flags.end();
         }
+        if (agent.name_properties & GW::NameTagFlags_Disabled) {
+            return false;
+        }
         const bool owned = it != owned_name_flags.end();
-        const bool newly = !owned && !(agent.name_properties & GW::NameTagFlags_Disabled);
-        if (newly) {
+        if (!owned) {
             owned_name_flags[agent.agent_id] = &agent;
         }
-        constexpr auto visible_flags = static_cast<uint32_t>(GW::NameTagFlags_InRange | GW::NameTagFlags_EvaluatedTarget | GW::NameTagFlags_ManualTarget |
-                                                             GW::NameTagFlags_PassesFilter | GW::NameTagFlags_PassesTransientFilter);
-        constexpr auto hide_flags = static_cast<uint32_t>(GW::NameTagFlags_Disabled | GW::NameTagFlags_Suppressed);
-        agent.name_properties = static_cast<GW::NameTagFlags>((static_cast<uint32_t>(agent.name_properties) & ~visible_flags) | hide_flags);
-        return newly;
+        agent.name_properties = static_cast<GW::NameTagFlags>(agent.name_properties | GW::NameTagFlags_Disabled);
+        return !owned;
     }
 
     void RestoreNativeTagFlag(const uint32_t id)
@@ -400,10 +399,67 @@ namespace {
         }
     }
 
+    bool Within(const GW::UI::Frame* frame, const GW::UI::Frame* root)
+    {
+        int steps = 0;
+        for (auto at = frame; at && steps < 60; at = at->relation.GetParent(), steps++) {
+            if (at == root) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void LogAncestors(const GW::UI::Frame* frame)
+    {
+        int up = 0;
+        for (const auto* parent = frame->relation.GetParent(); parent && up < 12; parent = parent->relation.GetParent(), up++) {
+            Log::Log("nameplates:     up %2d: %4u hash %10u %s", up, parent->frame_id, parent->relation.frame_hash_id, parent->IsVisible() ? "visible" : "hidden");
+        }
+    }
+
+    void LogTargetDisplayTree()
+    {
+        static bool logged = false;
+        if (logged) {
+            return;
+        }
+        logged = true;
+        bool found = false;
+        for (uint32_t id = 1; id < 4096; id++) {
+            const auto* frame = GW::UI::GetFrameById(id);
+            if (!frame || !frame->IsCreated() || frame->relation.frame_hash_id != 2044388929u) {
+                continue;
+            }
+            found = true;
+            const auto top_left = frame->position.GetTopLeftOnScreen(frame);
+            const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
+            const auto* parent = frame->relation.GetParent();
+            Log::Log("nameplates: target display frame %u parent %u hash %u %s rect %.0f,%.0f-%.0f,%.0f", id, parent ? parent->frame_id : 0u, frame->relation.frame_hash_id,
+                     frame->IsVisible() ? "visible" : "hidden", top_left.x, top_left.y, bottom_right.x, bottom_right.y);
+            int count = 0;
+            for (uint32_t other = 1; other < 4096 && count < 120; other++) {
+                const auto* child = GW::UI::GetFrameById(other);
+                if (!child || !child->IsCreated() || !Within(child, frame)) {
+                    continue;
+                }
+                const auto child_tl = child->position.GetTopLeftOnScreen(child);
+                const auto child_br = child->position.GetBottomRightOnScreen(child);
+                Log::Log("nameplates:   child %4u hash %10u %s rect %.0f,%.0f-%.0f,%.0f", other, child->relation.frame_hash_id, child->IsVisible() ? "visible" : "hidden", child_tl.x, child_tl.y,
+                         child_br.x, child_br.y);
+                count++;
+            }
+            Log::Log("nameplates: %d descendants of target display frame %u", count, id);
+        }
+        if (!found) {
+            Log::Log("nameplates: no target display frame found");
+        }
+    }
+
     void LogFramesNear(const uint32_t target, const float x, const float y)
     {
         int lines = 0;
-        Log::Log("nameplates: visible frames near target %u at %.0f,%.0f:", target, x, y);
+        Log::Log("nameplates: small visible frames near target %u at %.0f,%.0f:", target, x, y);
         for (uint32_t id = 1; id < 4096 && lines < 200; id++) {
             const auto* frame = GW::UI::GetFrameById(id);
             if (!frame || !frame->IsCreated() || frame->IsBeingDestroyed() || !frame->IsVisible()) {
@@ -411,7 +467,8 @@ namespace {
             }
             const auto top_left = frame->position.GetTopLeftOnScreen(frame);
             const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
-            if (bottom_right.x < x - 250.f || top_left.x > x + 250.f || bottom_right.y < y - 200.f || top_left.y > y + 200.f) {
+            const auto width = bottom_right.x - top_left.x, height = bottom_right.y - top_left.y;
+            if (width > 400.f || height > 60.f || bottom_right.x < x - 250.f || top_left.x > x + 250.f || bottom_right.y < y - 200.f || top_left.y > y + 200.f) {
                 continue;
             }
             int depth = 0;
@@ -420,11 +477,12 @@ namespace {
             }
             const auto parent = frame->relation.GetParent();
             Log::Log("nameplates:   %4u parent %4u depth %2d hash %10u child %3u type %u/%u state 0x%X flags 0x%X rect %.0f,%.0f-%.0f,%.0f (%.0f x %.0f)", id, parent ? parent->frame_id : 0u, depth,
-                     frame->relation.frame_hash_id, frame->child_offset_id, frame->type, frame->template_type, frame->frame_state, frame->visibility_flags, top_left.x, top_left.y, bottom_right.x, bottom_right.y,
-                     bottom_right.x - top_left.x, bottom_right.y - top_left.y);
+                     frame->relation.frame_hash_id, frame->child_offset_id, frame->type, frame->template_type, frame->frame_state, frame->visibility_flags, top_left.x, top_left.y, bottom_right.x, bottom_right.y, width, height);
+            LogAncestors(frame);
             lines++;
         }
-        Log::Log("nameplates: %d frames near target", lines);
+        Log::Log("nameplates: %d small frames near target", lines);
+        LogTargetDisplayTree();
     }
 
     void DrawSettings()
