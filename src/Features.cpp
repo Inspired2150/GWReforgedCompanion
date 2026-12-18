@@ -7,6 +7,7 @@
 #include "features/TrainingPage.h"
 #include "features/ItemExport.h"
 #include "features/ActionBar.h"
+#include "features/ChatPane.h"
 #include "features/DamageMeter.h"
 #include "features/ExperienceBar.h"
 #include "features/FogOfWar.h"
@@ -43,6 +44,7 @@ namespace {
             Features::Add(&LootBeams::Instance());
             Features::Add(&MissionMap::Instance()); // covers the trail on the ground, but not the bars below
             Features::Add(&ExperienceBar::Instance());
+            Features::Add(&ChatPane::Instance());
             Features::Add(&ActionBar::Instance());
             Features::Add(&PetBar::Instance());
             Features::Add(&TargetFrame::Instance());
