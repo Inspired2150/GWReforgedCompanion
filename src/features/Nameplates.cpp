@@ -11,6 +11,7 @@
 
 #include "../core/GameData.h"
 #include "../core/Settings.h"
+#include "../core/Textures.h"
 #include "../core/WorldView.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
@@ -24,6 +25,7 @@ struct NameplateOptions {
     bool show_percent = true;
     bool show_level = true;
     bool stack = true;
+    bool damage_cutaway = true;
     float width = 134.f;
     float health_height = 11.f;
     float scale = 1.f;
@@ -39,6 +41,8 @@ namespace {
     std::mutex tags_mutex;
     std::set<uint32_t> suppressed;
     std::set<uint32_t> intercepted;
+    std::map<uint32_t, const GW::Agent*> owned_name_flags;
+    std::atomic<uint32_t> map_generation = 0;
     GW::HookEntry native_entry;
     GW::Constants::MapID native_map{};
     std::map<std::wstring, EncString, std::less<>> names;
@@ -58,20 +62,55 @@ namespace {
         return living && living->allegiance == GW::Constants::Allegiance::Enemy;
     }
 
+    void DisableNativeTag(GW::Agent& agent)
+    {
+        auto it = owned_name_flags.find(agent.agent_id);
+        if (it != owned_name_flags.end() && it->second != &agent) {
+            owned_name_flags.erase(it);
+        }
+        if (!(agent.name_properties & GW::NameTagFlags_Disabled)) {
+            owned_name_flags[agent.agent_id] = &agent;
+            agent.name_properties = static_cast<GW::NameTagFlags>(agent.name_properties | GW::NameTagFlags_Disabled);
+        }
+    }
+
+    void RestoreNativeTagFlag(const uint32_t id)
+    {
+        const auto it = owned_name_flags.find(id);
+        if (it == owned_name_flags.end()) {
+            return;
+        }
+        if (const auto agent = GW::Agents::GetAgentByID(id); agent && agent == it->second) {
+            agent->name_properties = static_cast<GW::NameTagFlags>(agent->name_properties & ~GW::NameTagFlags_Disabled);
+        }
+        owned_name_flags.erase(it);
+    }
+
     void OnNativeTag(GW::HookStatus* status, GW::UI::UIMessage message, void* data, void*)
     {
         if (message == GW::UI::UIMessage::kMapLoaded) {
             std::scoped_lock lock(tags_mutex);
             suppressed.clear();
             intercepted.clear();
+            owned_name_flags.clear();
+            ++map_generation;
+            return;
+        }
+        if (message == GW::UI::UIMessage::kAgentDestroy) {
+            const auto id = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(data));
+            std::scoped_lock lock(tags_mutex);
+            owned_name_flags.erase(id);
+            suppressed.erase(id);
+            intercepted.erase(id);
             return;
         }
         if (!data || !options.replace_native || !CanShow()) {
             return;
         }
         const auto id = static_cast<const GW::UI::AgentNameTagInfo*>(data)->agent_id;
-        if (IsEnemy(GW::Agents::GetAgentByID(id))) {
+        if (const auto agent = GW::Agents::GetAgentByID(id); IsEnemy(agent)) {
             std::scoped_lock lock(tags_mutex);
+            DisableNativeTag(*agent);
             intercepted.insert(id);
             status->blocked = true;
         }
@@ -98,11 +137,73 @@ namespace {
         }
     }
 
+    // Sample the remaining cutaway before restarting it so quick hits do not snap the trail back.
+    struct HealthTrail {
+        float health = 0.f;
+        float leading = 0.f;
+        ULONGLONG hit = 0;
+        ULONGLONG seen = 0;
+
+        float At(ULONGLONG now) const
+        {
+            const float elapsed = static_cast<float>(now - hit);
+            const float t = std::clamp((elapsed - 130.f) / 410.f, 0.f, 1.f);
+            return std::lerp(health, leading, (1.f - t) * (1.f - t));
+        }
+
+        float Update(float current, ULONGLONG now)
+        {
+            if (!seen || now - seen > 900 || current > health) {
+                health = leading = current;
+                hit = now;
+            }
+            else if (current < health) {
+                leading = std::max(health, At(now));
+                health = current;
+                hit = now;
+            }
+            seen = now;
+            return At(now);
+        }
+    };
+
+    std::map<uint32_t, HealthTrail> health_trails;
+
+    IDirect3DTexture9* HealthTexture()
+    {
+        static const auto slot = [] {
+            // Original pigment grain, shaded vertically and brushed horizontally.
+            constexpr int width = 256, height = 32;
+            std::vector<uint32_t> pixels(width * height);
+            uint32_t random = 0x7b8d5bed;
+            for (int y = 0; y < height; ++y) {
+                const auto row = static_cast<float>(y) / static_cast<float>(height - 1);
+                float streak = 0.f;
+                for (int x = 0; x < width; ++x) {
+                    random ^= random << 13;
+                    random ^= random >> 17;
+                    random ^= random << 5;
+                    const float grain = static_cast<float>(random & 255u) / 255.f - 0.5f;
+                    streak = streak * 0.91f + grain * 0.09f;
+                    const auto stripe = 0.5f + 0.5f * std::sin(row * 34.f + static_cast<float>(x) * 0.055f);
+                    const auto gray = static_cast<uint32_t>(std::clamp(245.f - 81.f * row + 62.f * streak +
+                                                                      29.f * grain - 21.f * stripe, 120.f, 255.f));
+                    pixels[y * width + x] = 0xff000000u | gray * 0x010101u;
+                }
+            }
+            const auto target = Textures::NewSlot();
+            Textures::QueueArgb(target, std::move(pixels), width, height);
+            return target;
+        }();
+        return *slot;
+    }
+
     struct Plate {
         uint32_t id;
         ImVec2 anchor;
         float distance_sq;
         float health;
+        float recent_health;
         ImU32 color;
         unsigned level;
         bool target;
@@ -128,7 +229,8 @@ namespace {
         list->PopClipRect();
     }
 
-    void Meter(ImDrawList* list, ImVec2 min, ImVec2 max, float fraction, ImU32 fill)
+    void Meter(ImDrawList* list, ImVec2 min, ImVec2 max, float fraction, ImU32 fill,
+               float recent_health = 0.f, IDirect3DTexture9* texture = nullptr)
     {
         const auto width = max.x - min.x;
         const ImU32 shadow = IM_COL32(11, 9, 9, 235);
@@ -136,10 +238,22 @@ namespace {
         const ImVec2 seam{min.x + width * 0.84f, max.y};
         list->AddRectFilled(min, seam, shadow);
         list->AddRectFilledMultiColor({seam.x, min.y}, max, shadow, edge, edge, shadow);
+        if (recent_health > fraction) {
+            const auto start = min.x + fraction * width;
+            const auto end = min.x + recent_health * width;
+            list->AddRectFilledMultiColor({start, min.y}, {end, max.y}, IM_COL32(255, 217, 153, 240),
+                                         IM_COL32(255, 200, 125, 210), IM_COL32(188, 100, 54, 213), IM_COL32(222, 125, 70, 235));
+        }
         if (fraction > 0.f) {
             const auto tip = min.x + fraction * width;
             const auto bevel = std::min((max.y - min.y) * 0.7f, (tip - min.x) * 0.45f);
-            list->AddQuadFilled(min, {tip - bevel, min.y}, {tip, max.y}, {min.x, max.y}, fill);
+            if (texture) {
+                list->AddImageQuad(texture, min, {tip - bevel, min.y}, {tip, max.y}, {min.x, max.y},
+                                   {0.f, 0.f}, {fraction - bevel / width, 0.f}, {fraction, 1.f}, {0.f, 1.f}, fill);
+            }
+            else {
+                list->AddQuadFilled(min, {tip - bevel, min.y}, {tip, max.y}, {min.x, max.y}, fill);
+            }
             const auto rim = (max.y - min.y) * 0.28f;
             list->AddQuadFilled(min, {tip - bevel, min.y}, {tip - bevel * 0.72f, min.y + rim},
                                 {min.x, min.y + rim}, IM_COL32(255, 241, 220, 48));
@@ -238,7 +352,7 @@ namespace {
         }
         if (layout.health_y > 0.f) {
             const float y = top + layout.health_y;
-            Meter(list, {left, y}, {right, y + size.health}, plate.health, plate.color);
+            Meter(list, {left, y}, {right, y + size.health}, plate.health, plate.color, plate.recent_health, HealthTexture());
             if (!layout.percent.empty()) {
                 const auto wide = font->CalcTextSizeA(size.percent, FLT_MAX, 0.f, layout.percent.c_str()).x;
                 Lettering(list, font, size.percent, {centre - wide / 2.f, y + (size.health - size.percent) / 2.f},
@@ -281,6 +395,7 @@ namespace {
         Toggle("Stack overlapping plates", &options.stack, "Give the current target and casting enemies room first.");
         Toggle("Show enemy levels", &options.show_level);
         Toggle("Show health percentage", &options.show_percent);
+        Toggle("Damage cutaway", &options.damage_cutaway, "Briefly show recently lost health behind the current health fill.");
         Toggle("Show active casts", &options.show_casts);
         SliderFloat("Size", &options.scale, 0.7f, 1.8f);
         SliderFloat("Bar width", &options.width, 90.f, 240.f, "%.0f px");
@@ -294,10 +409,11 @@ namespace {
 
 void Nameplates::Init()
 {
+    native_map = GW::Map::GetMapID();
     Settings::Register("Nameplates", &options);
     CompanionWindow::RegisterPage(Name(), Icon(), "Enemy health and casts above creatures in the world", DrawSettings, 13.2f);
     using Message = GW::UI::UIMessage;
-    for (const auto message : {Message::kShowAgentNameTag, Message::kSetAgentNameTagAttribs, Message::kMapLoaded}) {
+    for (const auto message : {Message::kShowAgentNameTag, Message::kSetAgentNameTagAttribs, Message::kAgentDestroy, Message::kMapLoaded}) {
         GW::UI::RegisterUIMessageCallback(&native_entry, message, OnNativeTag);
     }
 }
@@ -320,6 +436,7 @@ void Nameplates::Update(float)
             native_map = map;
             suppressed.clear();
             intercepted.clear();
+            owned_name_flags.clear();
             next_scan = 0;
             return;
         }
@@ -334,9 +451,10 @@ void Nameplates::Update(float)
             if (!agents || !agents->valid() || !agents->begin()) {
                 return;
             }
-            for (const auto* agent : *agents) {
+            for (auto* agent : *agents) {
                 if (IsEnemy(agent)) {
                     wanted.insert(agent->agent_id);
+                    DisableNativeTag(*agent);
                 }
             }
         }
@@ -350,6 +468,9 @@ void Nameplates::Update(float)
         intercepted.clear();
         std::ranges::set_difference(suppressed, wanted, std::back_inserter(restore));
         suppressed.swap(wanted);
+        for (const auto id : restore) {
+            RestoreNativeTagFlag(id);
+        }
     }
     std::ranges::sort(hide);
     hide.erase(std::unique(hide.begin(), hide.end()), hide.end());
@@ -376,11 +497,16 @@ void Nameplates::Draw(IDirect3DDevice9*)
     }
     const auto map = GW::Map::GetMapID();
     static GW::Constants::MapID last_map{};
-    if (map != last_map) {
+    static uint32_t last_generation = 0;
+    const auto generation = map_generation.load();
+    if (map != last_map || generation != last_generation) {
         names.clear();
+        health_trails.clear();
         last_map = map;
+        last_generation = generation;
     }
     const auto target = GW::Agents::GetTargetId();
+    const auto now = GetTickCount64();
     std::vector<Plate> plates;
     const float range = std::clamp(options.range, 500.f, GW::Constants::Range::Compass);
     static const std::string no_name;
@@ -411,10 +537,13 @@ void Nameplates::Draw(IDirect3DDevice9*)
             name = &name_it->second.string();
         }
         const auto id = living->agent_id;
-        plates.push_back({id, anchor, distance_sq, std::clamp(living->hp, 0.f, 1.f), HealthColor(*living),
+        const auto health = std::clamp(living->hp, 0.f, 1.f);
+        const auto recent_health = options.damage_cutaway ? health_trails[id].Update(health, now) : health;
+        plates.push_back({id, anchor, distance_sq, health, recent_health, HealthColor(*living),
                           living->level, id == target, living->GetHasBossGlow(),
                           options.show_casts ? TargetFrame::CastFor(id) : std::nullopt, name});
     }
+    std::erase_if(health_trails, [now](const auto& entry) { return now - entry.second.seen > 900; });
     std::ranges::sort(plates, [](const Plate& a, const Plate& b) {
         return std::tuple(!a.target, !a.cast.has_value(), a.distance_sq, a.id) <
                std::tuple(!b.target, !b.cast.has_value(), b.distance_sq, b.id);
@@ -473,6 +602,12 @@ void Nameplates::Shutdown()
         suppressed.merge(intercepted);
         intercepted.clear();
         restore.swap(suppressed);
+        if (GW::Map::GetMapID() == native_map && GW::Map::GetIsMapLoaded()) {
+            for (const auto id : restore) {
+                RestoreNativeTagFlag(id);
+            }
+        }
+        owned_name_flags.clear();
     }
     if (GW::Map::GetMapID() == native_map && GW::Map::GetIsMapLoaded()) {
         for (const auto id : restore) {
@@ -482,4 +617,5 @@ void Nameplates::Shutdown()
         }
     }
     names.clear();
+    health_trails.clear();
 }
