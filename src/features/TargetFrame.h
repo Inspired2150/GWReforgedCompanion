@@ -57,6 +57,7 @@ public:
         GW::Constants::SkillID skill;
         float progress;
         float remaining;
+        bool interrupted;
     };
     static std::optional<ActiveCast> CastFor(uint32_t agent_id);
 

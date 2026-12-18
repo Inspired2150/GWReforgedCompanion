@@ -84,8 +84,17 @@ namespace {
         GW::Constants::SkillID skill{};
         ULONGLONG start = 0;
         float seconds = 0.f;
+        ULONGLONG interrupted_at = 0;
     };
     std::map<uint32_t, Warmup> warmups;
+    constexpr ULONGLONG interrupt_hold = 900;
+
+    bool CastExpired(const Warmup& cast, const ULONGLONG now)
+    {
+        return cast.interrupted_at ? now - cast.interrupted_at >= interrupt_hold
+                                   : static_cast<float>(now - cast.start) >= cast.seconds * 1000.f;
+    }
+
     struct Hit {
         GW::Constants::SkillID skill;
         ULONGLONG time;
@@ -110,7 +119,17 @@ namespace {
             return;
         }
         const auto& done = *static_cast<const GW::UI::UIPacket::kAgentSkillPacket*>(data);
-        if (const auto it = warmups.find(done.agent_id); it != warmups.end() && it->second.skill == done.skill_id) {
+        const auto it = warmups.find(done.agent_id);
+        if (message == GW::UI::UIMessage::kAgentSkillInterrupted && done.skill_id != GW::Constants::SkillID::No_Skill) {
+            const auto now = GetTickCount64();
+            if (it == warmups.end()) {
+                warmups.emplace(done.agent_id, Warmup{done.skill_id, now, 0.f, now});
+            }
+            else if (it->second.skill == done.skill_id && !it->second.interrupted_at) {
+                it->second.interrupted_at = now;
+            }
+        }
+        else if (it != warmups.end() && it->second.skill == done.skill_id && !it->second.interrupted_at) {
             warmups.erase(it);
         }
     }
@@ -431,18 +450,21 @@ namespace {
         if (!cast) {
             return;
         }
-        const auto color = hostile ? IM_COL32(243, 111, 54, 255) : IM_COL32(244, 191, 61, 255);
+        const auto color = cast->interrupted ? IM_COL32(193, 65, 66, 255) :
+                           hostile ? IM_COL32(243, 111, 54, 255) : IM_COL32(244, 191, 61, 255);
         const float side = std::round(25.f * scale);
         SkillTile(list, cast->skill, at, side, color);
         const float left = at.x + side + 3.f * scale;
         const float length = width - (left - at.x);
-        const auto name = GameData::SkillName(cast->skill)->string();
+        const auto name = cast->interrupted ? "Interrupted" : GameData::SkillName(cast->skill)->string();
         const float size = TextSizes::cast * scale;
         Text(list, size * std::min(1.f, length / std::max(1.f, TextWidth(size, name.c_str()))), {left, at.y}, IM_COL32(255, 242, 207, 255), name.c_str());
         const float y = at.y + side - 7.f * scale;
         DrawBar(list, {left, y}, length, 7.f * scale, cast->progress, color);
-        const float edge = left + cast->progress * length;
-        list->AddLine({edge, y - scale}, {edge, at.y + side + scale}, IM_COL32(255, 251, 201, 245), 1.5f * scale);
+        if (!cast->interrupted) {
+            const float edge = left + cast->progress * length;
+            list->AddLine({edge, y - scale}, {edge, at.y + side + scale}, IM_COL32(255, 251, 201, 245), 1.5f * scale);
+        }
     }
 
     void DrawPlayerSkills()
@@ -593,11 +615,15 @@ std::optional<TargetFrame::ActiveCast> TargetFrame::CastFor(const uint32_t agent
         return std::nullopt;
     }
     const auto& cast = it->second;
-    const auto elapsed = static_cast<float>(GetTickCount64() - cast.start) / 1000.f;
-    if (elapsed >= cast.seconds) {
+    const auto now = GetTickCount64();
+    if (CastExpired(cast, now)) {
         return std::nullopt;
     }
-    return ActiveCast{cast.skill, elapsed / cast.seconds, cast.seconds - elapsed};
+    if (cast.interrupted_at) {
+        return ActiveCast{cast.skill, 1.f, 0.f, true};
+    }
+    const auto elapsed = static_cast<float>(now - cast.start) / 1000.f;
+    return ActiveCast{cast.skill, elapsed / cast.seconds, cast.seconds - elapsed, false};
 }
 
 bool TargetFrame::UsedAnElite(const uint32_t agent_id)
@@ -627,7 +653,7 @@ void TargetFrame::Update(float)
         {
             std::scoped_lock lock(mutex);
             const auto now = GetTickCount64();
-            std::erase_if(warmups, [now](const auto& pair) { return static_cast<float>(now - pair.second.start) >= pair.second.seconds * 1000.f; });
+            std::erase_if(warmups, [now](const auto& pair) { return CastExpired(pair.second, now); });
             const auto life = static_cast<ULONGLONG>(std::clamp(options.incoming_seconds, 1.f, 20.f) * 1000.f);
             std::erase_if(incoming, [now, life](const Hit& hit) { return !options.incoming_skills || now - hit.time >= life; });
         }

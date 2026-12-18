@@ -64,25 +64,36 @@ namespace {
             suppressed.clear();
             return;
         }
-        if (data && std::ranges::binary_search(suppressed, static_cast<const GW::UI::AgentNameTagInfo*>(data)->agent_id)) {
+        if (!data || !options.replace_native || !options.enabled) {
+            return;
+        }
+        auto& tag = *static_cast<GW::UI::AgentNameTagInfo*>(data);
+        const bool covered = std::ranges::binary_search(suppressed, tag.agent_id) ||
+                             (rendered.map == GW::Map::GetMapID() && GetTickCount64() - rendered.time < 200 &&
+                              std::ranges::binary_search(rendered.ids, tag.agent_id));
+        if (!covered) {
+            return;
+        }
+        if (message == GW::UI::UIMessage::kShowAgentNameTag) {
             status->blocked = true;
+        }
+        else {
+            // If the game updates a tag that already exists, let its update clear the text.
+            static wchar_t empty[] = L"";
+            tag.name_enc = empty;
+            tag.extra_info_enc = nullptr;
+            tag.text_color &= 0x00ffffff;
+            tag.extra_info_color &= 0x00ffffff;
+            tag.background_alpha = 0;
+            tag.underline = 0;
         }
     }
 
-    bool WantsPlate(const GW::AgentLiving& agent)
+    bool WantsPlate(const GW::AgentLiving& agent, const float distance_sq)
     {
         using namespace GW;
-        if (agent.allegiance != Constants::Allegiance::Enemy || agent.login_number != 0 ||
-            !agent.GetIsAlive() || agent.GetIsDeadByTypeMap()) {
-            return false;
-        }
-        const auto flags = agent.name_properties;
-        if (flags & (NameTagFlags_Suppressed | NameTagFlags_Disabled)) {
-            return false;
-        }
-        constexpr auto focus = NameTagFlags_Highlighted | NameTagFlags_ManualTarget | NameTagFlags_EvaluatedTarget;
-        constexpr auto filter = NameTagFlags_PassesFilter | NameTagFlags_PassesTransientFilter;
-        return (flags & focus) || ((flags & NameTagFlags_InRange) && (flags & filter));
+        return agent.allegiance == Constants::Allegiance::Enemy && agent.GetIsAlive() &&
+               !agent.GetIsDeadByTypeMap() && distance_sq <= Constants::SqrRange::Compass;
     }
 
     ImU32 HealthColor(const GW::AgentLiving& agent)
@@ -211,13 +222,18 @@ namespace {
             }
             const float cast_left = tile_end.x + 3.f * size.scale;
             const float cast_text = size.cast - 5.f * size.scale;
-            const auto& skill_name = GameData::SkillName(plate.cast->skill)->string();
-            const auto remaining = std::format("{:.1f}", plate.cast->remaining);
+            const auto interrupted = plate.cast->interrupted;
+            const auto skill_name = interrupted ? "Interrupted" : GameData::SkillName(plate.cast->skill)->string();
+            const auto remaining = interrupted ? std::string{} : std::format("{:.1f}", plate.cast->remaining);
             const auto time_width = font->CalcTextSizeA(cast_text, FLT_MAX, 0.f, remaining.c_str()).x;
             list->AddRectFilled({cast_left - 1.f, cast_y - 1.f}, {right + 1.f, cast_y + side}, IM_COL32(23, 16, 13, 230));
-            Lettering(list, font, cast_text, {cast_left + size.scale, cast_y}, width - side - time_width - 8.f * size.scale, gold, skill_name);
-            Lettering(list, font, cast_text, {right - time_width - size.scale, cast_y}, time_width + size.scale, IM_COL32_WHITE, remaining);
-            Meter(list, {cast_left, cast_y + side - 4.f * size.scale}, {right, cast_y + side}, plate.cast->progress, IM_COL32(231, 153, 63, 255));
+            const auto label_color = interrupted ? IM_COL32(255, 164, 151, 255) : gold;
+            const auto meter_color = interrupted ? IM_COL32(193, 65, 66, 255) : IM_COL32(231, 153, 63, 255);
+            Lettering(list, font, cast_text, {cast_left + size.scale, cast_y}, width - side - time_width - 8.f * size.scale, label_color, skill_name);
+            if (!remaining.empty()) {
+                Lettering(list, font, cast_text, {right - time_width - size.scale, cast_y}, time_width + size.scale, IM_COL32_WHITE, remaining);
+            }
+            Meter(list, {cast_left, cast_y + side - 4.f * size.scale}, {right, cast_y + side}, plate.cast->progress, meter_color);
         }
     }
 
@@ -225,8 +241,8 @@ namespace {
     {
         using namespace GwUi;
         BeginCard("Hostile nameplates", ICON_FA_CROSSHAIRS);
-        Toggle("Show hostile nameplates", &options.enabled, "Show nearby enemy health and casts in PvE explorable areas.");
-        Toggle("Replace native enemy tags", &options.replace_native, "Hide the game tag only while its Companion plate is drawn.");
+        Toggle("Show hostile nameplates", &options.enabled, "Show enemies within compass range in PvE explorable areas.");
+        Toggle("Replace native enemy tags", &options.replace_native, "Hide native enemy tags within the Companion's nameplate range.");
         Toggle("Stack overlapping plates", &options.stack, "Give the current target and casting enemies room first.");
         Toggle("Show enemy levels", &options.show_level);
         Toggle("Show health percentage", &options.show_percent);
@@ -304,11 +320,19 @@ void Nameplates::Draw(IDirect3DDevice9*)
     }
     const auto target = GW::Agents::GetTargetId();
     std::vector<Plate> plates;
+    RenderedTags frame{{}, map, GetTickCount64()};
+    static const std::string no_name;
     for (const auto* agent : *agents) {
         const auto* living = agent ? agent->GetAsAgentLiving() : nullptr;
-        if (!living || !WantsPlate(*living)) {
+        if (!living) {
             continue;
         }
+        const float dx = living->x - player->x, dy = living->y - player->y;
+        const float distance_sq = dx * dx + dy * dy;
+        if (!WantsPlate(*living, distance_sq)) {
+            continue;
+        }
+        frame.ids.push_back(living->agent_id);
         const auto height = living->height1 > 10.f && living->height1 < 500.f ? living->height1 : 100.f;
         ImVec2 anchor;
         if (!projection.Project(living->x, living->y, living->z - height, anchor) ||
@@ -317,22 +341,18 @@ void Nameplates::Draw(IDirect3DDevice9*)
             continue;
         }
         const auto* encoded = GW::Agents::GetAgentEncName(living);
-        if (!encoded || !*encoded) {
-            continue;
+        const std::string* name = &no_name;
+        if (encoded && *encoded) {
+            auto name_it = names.find(encoded);
+            if (name_it == names.end()) {
+                name_it = names.try_emplace(encoded, encoded).first;
+            }
+            name = &name_it->second.string();
         }
-        auto name_it = names.find(encoded);
-        if (name_it == names.end()) {
-            name_it = names.try_emplace(encoded, encoded).first;
-        }
-        const auto& name = name_it->second.string();
-        if (name.empty()) {
-            continue;
-        }
-        const float dx = living->x - player->x, dy = living->y - player->y;
         const auto id = living->agent_id;
-        plates.push_back({id, anchor, dx * dx + dy * dy, std::clamp(living->hp, 0.f, 1.f), HealthColor(*living),
+        plates.push_back({id, anchor, distance_sq, std::clamp(living->hp, 0.f, 1.f), HealthColor(*living),
                           living->level, id == target, living->GetHasBossGlow(),
-                          options.show_casts ? TargetFrame::CastFor(id) : std::nullopt, &name});
+                          options.show_casts ? TargetFrame::CastFor(id) : std::nullopt, name});
     }
     std::ranges::sort(plates, [](const Plate& a, const Plate& b) {
         return std::tuple(!a.target, !a.cast.has_value(), a.distance_sq, a.id) <
@@ -350,25 +370,35 @@ void Nameplates::Draw(IDirect3DDevice9*)
     };
     std::vector<Bounds> used;
     std::vector<PositionedPlate> positioned;
-    RenderedTags frame{{}, map, GetTickCount64()};
     for (const auto& plate : plates) {
         const float width = options.width * scale;
         const float height = size.name + size.health + 2.f * scale + (plate.cast ? size.cast + 4.f * scale : 0.f);
-        const float bottom = plate.anchor.y - 6.f * scale;
+        const float bottom = std::max(height + 2.f, plate.anchor.y - 6.f * scale);
         const float left = std::clamp(plate.anchor.x - width / 2.f, 3.f, std::max(3.f, projection.display.x - width - 3.f));
-        Bounds box{{left, bottom - height}, {left + width, bottom}};
+        const Bounds anchored{{left, bottom - height}, {left + width, bottom}};
+        auto box = anchored;
         if (options.stack) {
-            StackAbove(box, used, 4.f * scale);
-        }
-        if (box.min.y < 2.f || bottom - box.max.y > 105.f * scale) {
-            continue;
+            // Try the neighbouring columns when the vertical stack would obscure the top of the screen
+            // or put the label too far from the enemy. Keep the anchored plate as the last resort.
+            constexpr int columns[] = {0, 1, -1, 2, -2};
+            for (const int column : columns) {
+                const float offset = static_cast<float>(column) * (width + 6.f * scale);
+                Bounds candidate{{left + offset, anchored.min.y}, {left + width + offset, anchored.max.y}};
+                if (candidate.min.x < 2.f || candidate.max.x > projection.display.x - 2.f) {
+                    continue;
+                }
+                StackAbove(candidate, used, 4.f * scale);
+                if (candidate.min.y >= 2.f && bottom - candidate.max.y <= 105.f * scale) {
+                    box = candidate;
+                    break;
+                }
+            }
         }
         used.push_back(box);
         positioned.push_back({plate, box, bottom});
-        frame.ids.push_back(plate.id);
     }
     for (const auto& [plate, box, bottom] : positioned) {
-        if (bottom - box.max.y > 5.f * scale) {
+        if (bottom - box.max.y > 5.f * scale || plate.anchor.x < box.min.x || plate.anchor.x > box.max.x) {
             const auto x = std::clamp(plate.anchor.x, box.min.x, box.max.x);
             list->AddLine({x, box.max.y}, {plate.anchor.x, bottom}, IM_COL32(224, 206, 170, 105));
         }
