@@ -55,7 +55,7 @@ full-width paintings for all 42 attributes across the ten professions. The skill
 
 ### Skill tooltips
 
-New in v0.9.3, below each skill description, and switched off in settings if you prefer the plain text:
+New in v0.10.0, below each skill description, and switched off in settings if you prefer the plain text:
 **Facts under skills** reads English skill descriptions to show effects and their conditions at the displayed rank.
 
 | Call of Haste | Signet of Clumsiness |
@@ -100,6 +100,8 @@ New in v0.9.3, below each skill description, and switched off in settings if you
   you are out.
 - A bottom action bar with a health globe, your skills split to either side and your energy shown as gems. If you
   have a pet, its bar sits above it with fight, guard and avoid combat buttons.
+- Weapon sets I to IV sit beside the skill bar, showing the equipped pair and the active set. Click one to switch;
+  the game's own weapon bar can be restored in settings.
 - A target frame with name, level and health, and the conditions, hexes and enchantments on your target. Each
   effect's outline runs down as the effect runs out.
 - Combat text: damage you take and deal, healing, critical hits and blocked attacks flash at the point of impact.
@@ -176,6 +178,10 @@ New in v0.9.3, below each skill description, and switched off in settings if you
 - A right-click menu on any item: deposit or withdraw it and everything like it, open its wiki page, destroy it, or
   identify or salvage everything of a quality with a kit.
 
+**Chat**
+- The game's chat log appears in a Guild Wars 2 style pane with tabs you can rename and filter, channel routing,
+  unread highlights, and a collapsed recent-only view. Turn it off in settings to use the game's own chat window.
+
 **Hero pages and contacts**
 - The [Build page (K)](#build-k) replaces Skills and Attributes. Turn it off in settings to use the game's own window.
 - The Hero window's party tabs and add-hero list show profession artwork.
@@ -197,7 +203,8 @@ New in v0.9.3, below each skill description, and switched off in settings if you
   quest item belongs to, and can show what traders pay for runes, insignias, dyes and materials. Upgrades also show
   what they can roll, such as `[10-15%]`, where that is known.
 
-Everything is set up from the GW Companion window, which opens from its floating button.
+Everything is set up from the GW Companion window, which opens from its floating button. Each feature's page also
+has font size controls for the text it draws.
 
 ## What goes online
 
