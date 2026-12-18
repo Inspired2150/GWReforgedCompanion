@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/HudLayout.h"
 #include "../core/GwTooltip.h"
 
 #include <GWCA/Constants/QuestIDs.h>
@@ -827,7 +828,7 @@ void QuestTracker::Draw(IDirect3DDevice9*)
     }
 
     const auto display = ImGui::GetIO().DisplaySize;
-    const auto scale = display.y / 1080.f * options.size;
+    const auto scale = HudLayout::Scale(display.y) * options.size;
     if (options.docked) {
         ImGui::SetNextWindowPos({display.x - std::floor(COLUMN * scale), std::floor(options.top * scale)}, ImGuiCond_Always);
     }

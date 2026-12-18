@@ -24,6 +24,7 @@
 #include "../ui/CompanionWindow.h"
 #include "../ui/EffectIcon.h"
 #include "../ui/GwUi.h"
+#include "../ui/HudLayout.h"
 #include "ActionBar.h"
 #include "InventoryWindow.h"
 
@@ -117,7 +118,7 @@ namespace {
         }
 
         // a thin dark edge around the globe
-        draw_list->AddCircleFilled(centre, radius + 1.5f * scale, IM_COL32(0, 0, 0, 225), 64);
+        draw_list->AddCircleFilled(centre, radius + scale, IM_COL32(0, 0, 0, 225), 64);
         const auto art = Textures::FromAsset("gw2/globe.png");
         const bool textured = art && *art;
         const ImVec2 min{centre.x - radius, centre.y - radius};
@@ -514,6 +515,12 @@ void ActionBar::Init()
 
 void ActionBar::Update(float)
 {
+    if (!options.pixel_layout) {
+        // The previous layouts left extra room for the enlarged XP strip.
+        if (options.raise == 24.f || options.raise == 28.f)
+            options.raise = 22.f;
+        options.pixel_layout = true;
+    }
     if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
         return;
     }
@@ -541,47 +548,33 @@ void ActionBar::Draw(IDirect3DDevice9*)
     const auto player = GW::Agents::GetControlledCharacter();
     const auto skillbar = GW::SkillbarMgr::GetPlayerSkillbar();
     const auto display = ImGui::GetIO().DisplaySize;
-    const auto scale = display.y / 1080.f * options.size;
+    const HudLayout::Bar bar(display.x, display.y, options.size, options.raise);
+    const float scale = bar.scale;
     const auto draw_list = ImGui::GetBackgroundDrawList();
-
-    const auto slot = 52.f * scale;
-    const auto gap = 3.f * scale;
-    const auto globe = 106.f * scale;
-    const auto side = 9.f * scale;
-    const auto half_width = 4.f * slot + 3.f * gap;
-    const auto centre_x = std::round(display.x / 2.f);
-    const auto slot_bottom = std::round(display.y - options.raise * scale);
-    const auto slot_top = slot_bottom - slot;
-    const auto left_x = std::round(centre_x - globe / 2.f - side - half_width);
-    const auto right_x = std::round(centre_x + globe / 2.f + side);
-    weapons_drawn = options.weapon_sets && DrawWeapons(draw_list, left_x, slot_bottom, scale);
+    weapons_drawn = options.weapon_sets && DrawWeapons(draw_list, bar.left, bar.bottom, scale);
 
     for (int i = 0; i < 8; i++) {
-        const auto x = i < 4 ? left_x + static_cast<float>(i) * (slot + gap) : right_x + static_cast<float>(i - 4) * (slot + gap);
-        DrawSlot(draw_list, {x, slot_top}, slot, i, skillbar->skills[i], player, scale);
+        const auto x = (i < 4 ? bar.left : bar.right) + (i % 4) * bar.pitch;
+        DrawSlot(draw_list, {x, bar.top}, bar.slot, i, skillbar->skills[i], player, scale);
     }
-    DrawGlobe(draw_list, {centre_x, slot_bottom - globe / 2.f + 7.f * scale}, globe / 2.f, player, scale);
+    DrawGlobe(draw_list, {bar.centre, bar.globe_y}, bar.globe_radius, player, scale);
     if (options.show_energy) {
-        if (!DrawEnergyArt(draw_list, {left_x, slot_top - 2.f * scale}, half_width, player, scale)) {
-            DrawEnergy(draw_list, {left_x, slot_top - 30.f * scale}, half_width, player, scale);
+        if (!DrawEnergyArt(draw_list, {bar.left, bar.top - 2.f * scale}, bar.half_width, player, scale)) {
+            DrawEnergy(draw_list, {bar.left, bar.top - 30.f * scale}, bar.half_width, player, scale);
         }
     }
     if (options.show_effects) {
-        DrawEffects(draw_list, {right_x, slot_top - 14.f * scale}, scale);
+        DrawEffects(draw_list, {bar.right, bar.top - 14.f * scale}, scale);
     }
 }
 
 bool ActionBar::LeftHalfAnchor(ImVec2& bottom_left, float& width, float& scale)
 {
     const auto display = ImGui::GetIO().DisplaySize;
-    scale = display.y / 1080.f * options.size;
-    const auto slot = 52.f * scale;
-    const auto gap = 3.f * scale;
-    const auto globe = 106.f * scale;
-    const auto side = 9.f * scale;
-    width = 4.f * slot + 3.f * gap;
-    const auto slot_top = std::round(display.y - options.raise * scale) - slot;
-    bottom_left = {std::round(std::round(display.x / 2.f) - globe / 2.f - side - width), slot_top - (options.show_energy ? ENERGY_ROOM : 8.f) * scale};
+    const HudLayout::Bar bar(display.x, display.y, options.size, options.raise);
+    scale = bar.scale;
+    width = bar.half_width;
+    bottom_left = {bar.left, bar.top - (options.show_energy ? ENERGY_ROOM : 8.f) * scale};
     return true;
 }
 
@@ -590,7 +583,7 @@ void ActionBar::DrawPage()
     using namespace GwUi;
     BeginCard("Action bar", ICON_FA_FIST_RAISED);
     Toggle("Show the action bar", &options.visible);
-    SliderFloat("Size", &options.size, 0.5f, 2.f, "%.2f", "1 is the size it has on a 1080p screen; it grows with the height of your screen.");
+    SliderFloat("Size", &options.size, 0.5f, 2.f, "%.2f", "At 1, skill icons are 52 pixels across on displays 1080 pixels tall or taller.");
     SliderFloat("Height above the bottom", &options.raise, 0.f, 200.f, "%.0f px", "Leave room for the experience bar under it.");
     Toggle("Energy diamonds", &options.show_energy);
     Toggle("Boons and conditions", &options.show_effects);

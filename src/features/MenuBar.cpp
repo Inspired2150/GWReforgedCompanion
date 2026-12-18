@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "../ui/HudLayout.h"
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Managers/GameThreadMgr.h>
@@ -159,12 +160,12 @@ void MenuBar::Draw(IDirect3DDevice9*)
         return;
     }
     const auto display = ImGui::GetIO().DisplaySize;
-    const float s = display.y / 1080.f * std::clamp(options.size, 0.6f, 2.f);
-    const float side = std::round(28.f * s), step = std::round(34.f * s);
+    const float s = HudLayout::Scale(display.y) * std::clamp(options.size, 0.6f, 2.f);
+    const float side = std::round(30.f * s), step = std::round(30.f * s);
     const float row = step * static_cast<float>(std::size(entries));
     // as in Guild Wars 2, the gear is at the corner and the rest follow it closely, over the button's own width where it
     // is wider than the gear; to the left instead where the button has been dragged to the right of the screen
-    const float middle_y = std::max(std::round((min.y + max.y) / 2.f), side / 2.f + 1.f);
+    const float middle_y = std::round(min.y + side / 2.f);
     const bool leftward = min.x + step + row > display.x;
     const ImVec2 gear{leftward ? max.x - std::round(step / 2.f) : min.x + std::round(step / 2.f), middle_y};
     const float first = leftward ? max.x - step - row : min.x + step;

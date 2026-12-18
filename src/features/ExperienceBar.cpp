@@ -11,6 +11,7 @@
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
+#include "../ui/HudLayout.h"
 #include "ExperienceBar.h"
 
 namespace {
@@ -207,7 +208,7 @@ void ExperienceBar::Draw(IDirect3DDevice9*)
     }
 
     const auto display = ImGui::GetIO().DisplaySize;
-    const auto scale = display.y / 1080.f * options.size;
+    const auto scale = HudLayout::Scale(display.y) * options.size;
     const auto draw_list = ImGui::GetBackgroundDrawList();
     const auto font = ImGui::GetFont();
     const auto text_size = 16.f * scale;
@@ -277,7 +278,7 @@ void ExperienceBar::DrawPage()
 
     BeginCard("Experience bar", ICON_FA_STAR);
     Toggle("Show experience bar", &options.visible);
-    SliderFloat("Size", &options.size, 0.5f, 2.f, "%.2f", "1 is the size the bar has in Guild Wars 2 on a 1080p screen; it grows with the height of your screen.");
+    SliderFloat("Size", &options.size, 0.5f, 2.f, "%.2f", "At 1, the track is 13 pixels tall at 1080p and above.");
     Toggle("Hide the game's own experience bar", &options.hide_game_bar, "Takes the original off the screen while this one is switched on.");
     Note("The bar runs along the whole bottom edge of the screen, as it does in Guild Wars 2.");
     EndCard();

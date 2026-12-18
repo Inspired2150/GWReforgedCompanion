@@ -17,8 +17,9 @@ public:
 
     struct Options {
         bool visible = true;
-        float size = 1.f;    // 1 is the size it has on a 1080p screen
-        float raise = 24.f;  // how far above the bottom edge, at that size
+        float size = 1.f;
+        float raise = 22.f;
+        bool pixel_layout = false;
         bool show_energy = true;
         bool show_effects = true;
         bool show_numbers = true;

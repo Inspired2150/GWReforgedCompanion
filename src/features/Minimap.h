@@ -26,8 +26,9 @@ public:
         bool visible = true;
         bool lock_move = false;
         bool docked = true;      // held in the bottom right corner instead of floating where you drag it
-        float width = 362.f;     // px on a 1080p screen
-        float height = 171.f;
+        float width = 362.f;
+        float height = 363.f;
+        bool pixel_layout = false;
         float bottom = 36.f;     // how far above the bottom edge it sits when docked
         bool show_zone_name = true;
         bool show_bag_slots = true; // a dot for every slot of your bags, lit where one is filled, to the left of the map
@@ -69,6 +70,7 @@ public:
     void Update(float delta) override;
     void Draw(IDirect3DDevice9*) override;
     void Shutdown() override;
+    static std::optional<ImVec2> DockedOrigin();
 
     // You, your party, hero flags and pings, for another map laid over the same ground (the mission map).
     static void DrawParty(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max);

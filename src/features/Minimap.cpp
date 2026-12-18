@@ -39,6 +39,7 @@
 #include "FogOfWar.h"
 #include "TargetFrame.h"
 #include "Minimap.h"
+#include "../ui/HudLayout.h"
 #include "MissionMap.h"
 #include "Navigation.h"
 #include "../core/GwTooltip.h"
@@ -557,6 +558,11 @@ namespace {
 
 void Minimap::Update(float)
 {
+    if (!options.pixel_layout) {
+        if (options.width == 362.f && options.height == 171.f)
+            options.height = 363.f;
+        options.pixel_layout = true;
+    }
     // The game shows its compass again on its own now and then, so keep it hidden while ours is up
     SetGameMinimapHidden(options.visible && options.hide_game_minimap);
 }
@@ -641,6 +647,16 @@ namespace {
     }
 } // namespace
 
+std::optional<ImVec2> Minimap::DockedOrigin()
+{
+    if (!options.visible || !options.docked)
+        return std::nullopt;
+    const auto display = ImGui::GetIO().DisplaySize;
+    const auto screen = HudLayout::Scale(display.y);
+    return ImVec2{display.x - std::floor(options.width * screen),
+                  display.y - std::floor(options.bottom * screen) - std::floor(options.height * screen)};
+}
+
 void Minimap::Draw(IDirect3DDevice9*)
 {
     visible = options.visible;
@@ -656,11 +672,10 @@ void Minimap::Draw(IDirect3DDevice9*)
 
     const auto scale = GwUi::Scale();
     const auto display = ImGui::GetIO().DisplaySize;
-    // like the rest of the Guild Wars 2 interface, its size follows the height of the screen
-    const auto screen = display.y / 1080.f;
+    const auto screen = HudLayout::Scale(display.y);
     const ImVec2 box{std::floor(options.width * screen), std::floor(options.height * screen)};
-    if (options.docked) {
-        ImGui::SetNextWindowPos({display.x - box.x, display.y - std::floor(options.bottom * screen) - box.y}, ImGuiCond_Always);
+    if (const auto dock = DockedOrigin()) {
+        ImGui::SetNextWindowPos(*dock, ImGuiCond_Always);
     }
     else {
         ImGui::SetNextWindowPos({display.x - box.x - 24.f, 36.f}, ImGuiCond_FirstUseEver);
@@ -1000,7 +1015,7 @@ void Minimap::DrawPage()
         Toggle("Lock position", &options.lock_move, "Drag the strip above the minimap to move it.");
     }
     SliderFloat("Width", &options.width, 180.f, 700.f, "%.0f px");
-    SliderFloat("Height", &options.height, 120.f, 600.f, "%.0f px", "Sizes are for a 1080p screen and grow with a taller one.");
+    SliderFloat("Height", &options.height, 120.f, 600.f, "%.0f px", "Dimensions are in screen pixels at 1080p and above.");
     SliderFloat("Zoom", &options.zoom, 600.f, 7000.f, "%.0f gw", "How much ground the map covers, in game units. The mouse wheel over the minimap changes it too.");
     Toggle("Zone name", &options.show_zone_name);
     Toggle("Bag slots beside it", &options.show_bag_slots, "A dot for every slot of your bags, lit for as many as are filled. Point at it for the numbers.");

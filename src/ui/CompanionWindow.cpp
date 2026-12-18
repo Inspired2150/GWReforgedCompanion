@@ -1,4 +1,5 @@
 #include "../core/Common.h"
+#include "HudLayout.h"
 
 #include "../core/Fonts.h"
 #include "../core/GwTooltip.h"
@@ -357,7 +358,7 @@ void CompanionWindow::DrawButton()
         emblem = Textures::FromAsset("gw2/companion.png");
     }
     const auto display = ImGui::GetIO().DisplaySize;
-    const auto size = std::floor(std::clamp(settings.button_size, 28.f, 96.f) * display.y / 1080.f);
+    const auto size = std::floor(std::clamp(settings.button_size, 28.f, 96.f) * HudLayout::Scale(display.y));
     const auto room = std::floor(size * 1.5f); // space for the glow around it
     ImGui::SetNextWindowPos({display.x - room - 12.f, display.y * 0.5f}, ImGuiCond_FirstUseEver);
     GwUi::PushTheme();

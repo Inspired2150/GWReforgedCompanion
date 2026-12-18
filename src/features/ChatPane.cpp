@@ -9,6 +9,7 @@
 #include "../core/Textures.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
+#include "../ui/HudLayout.h"
 #include "ChatPane.h"
 
 namespace
@@ -609,7 +610,7 @@ namespace
         const auto display = ImGui::GetIO().DisplaySize;
         const float w = std::round(std::clamp(options.width, 360.f, std::max(360.f, display.x)));
         const float h = std::round(std::clamp(options.height, 160.f, std::max(160.f, display.y - 60)));
-        const float bottom = display.y - std::round(39 * display.y / 1080);
+        const float bottom = display.y - std::round(39 * HudLayout::Scale(display.y));
         const bool closed = options.collapsed;
         const auto now = GetTickCount64();
         ImGui::PushFont(Fonts::Quest(), 16.f / ImGui::GetStyle().FontScaleMain);

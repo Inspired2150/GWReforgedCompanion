@@ -26,6 +26,8 @@
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "DamageMeter.h"
+#include "Minimap.h"
+#include "../ui/HudLayout.h"
 
 namespace {
     DamageMeter::Options options;
@@ -1354,10 +1356,20 @@ void DamageMeter::Draw(IDirect3DDevice9*)
         return;
     }
     const auto display = ImGui::GetIO().DisplaySize;
-    // like the rest of the Guild Wars 2 interface, it follows the height of the screen. It starts just above the minimap.
-    const auto screen = display.y / 1080.f;
-    ImGui::SetNextWindowPos({display.x - std::floor(12.f * screen), display.y - std::floor(230.f * screen)}, ImGuiCond_FirstUseEver, {1.f, 1.f});
-    ImGui::SetNextWindowSize({std::floor(400.f * screen), std::floor(250.f * screen)}, ImGuiCond_FirstUseEver);
+    const auto screen = HudLayout::Scale(display.y);
+    const auto map = Minimap::DockedOrigin();
+    const float top = map ? map->y - 2.f : display.y - 40.f * screen;
+    const float width = map ? display.x - map->x : std::floor(400.f * screen);
+    ImGui::SetNextWindowPos({display.x, top}, ImGuiCond_FirstUseEver, {1.f, 1.f});
+    ImGui::SetNextWindowSize({width, std::floor(250.f * screen)}, ImGuiCond_FirstUseEver);
+    // Keep an existing locked stack clear of the taller map. Leave freely
+    // positioned meters and custom sizes alone.
+    if (const auto meter = ImGui::FindWindowByName("Damage Meter"); map && meter && options.lock_move &&
+        std::abs(meter->Pos.x + meter->Size.x - display.x) <= 6.f && meter->Pos.y < top && meter->Pos.y + meter->Size.y > top) {
+        ImGui::SetNextWindowPos({display.x, top}, ImGuiCond_Always, {1.f, 1.f});
+        if (std::abs(meter->Size.x - 362.f * display.y / 1080.f) <= 5.f)
+            ImGui::SetNextWindowSize({width, meter->Size.y});
+    }
     ImGui::SetNextWindowSizeConstraints({std::floor(260.f * screen), std::floor(110.f * screen)}, {FLT_MAX, FLT_MAX});
     GwUi::PushTheme();
     ImGui::PushStyleColor(ImGuiCol_WindowBg, 0);
@@ -1423,7 +1435,7 @@ void DamageMeter::DrawToolbar()
 {
     auto& mode = options.mode;
     auto& segment_mode = options.segment_mode;
-    const auto screen = ImGui::GetIO().DisplaySize.y / 1080.f;
+    const auto screen = HudLayout::Scale(ImGui::GetIO().DisplaySize.y);
     const auto draw_list = ImGui::GetWindowDrawList();
     const auto origin = ImGui::GetCursorScreenPos();
     const auto width = ImGui::GetContentRegionAvail().x;
