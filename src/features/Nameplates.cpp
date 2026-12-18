@@ -7,6 +7,7 @@
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 #include <GWCA/Utilities/Hook.h>
+#include <set>
 
 #include "../core/GameData.h"
 #include "../core/Settings.h"
@@ -26,6 +27,7 @@ struct NameplateOptions {
     float width = 134.f;
     float health_height = 11.f;
     float scale = 1.f;
+    float range = 1600.f;
     Colors::SettingColor enemy = IM_COL32(178, 52, 48, 255);
     Colors::SettingColor caster = IM_COL32(146, 83, 190, 255);
     Colors::SettingColor boss = IM_COL32(197, 116, 49, 255);
@@ -34,15 +36,9 @@ struct NameplateOptions {
 namespace {
     NameplateOptions options;
 
-    struct RenderedTags {
-        std::vector<uint32_t> ids;
-        GW::Constants::MapID map{};
-        ULONGLONG time = 0;
-    };
-
     std::mutex tags_mutex;
-    RenderedTags rendered;
-    std::vector<uint32_t> suppressed;
+    std::set<uint32_t> suppressed;
+    std::set<uint32_t> intercepted;
     GW::HookEntry native_entry;
     GW::Constants::MapID native_map{};
     std::map<std::wstring, EncString, std::less<>> names;
@@ -56,44 +52,36 @@ namespace {
                !GW::UI::GetIsWorldMapShowing() && GW::UI::GetIsUIDrawn();
     }
 
+    bool IsEnemy(const GW::Agent* agent)
+    {
+        const auto* living = agent ? agent->GetAsAgentLiving() : nullptr;
+        return living && living->allegiance == GW::Constants::Allegiance::Enemy;
+    }
+
     void OnNativeTag(GW::HookStatus* status, GW::UI::UIMessage message, void* data, void*)
     {
-        std::scoped_lock lock(tags_mutex);
         if (message == GW::UI::UIMessage::kMapLoaded) {
-            rendered = {};
+            std::scoped_lock lock(tags_mutex);
             suppressed.clear();
+            intercepted.clear();
             return;
         }
-        if (!data || !options.replace_native || !options.enabled) {
+        if (!data || !options.replace_native || !CanShow()) {
             return;
         }
-        auto& tag = *static_cast<GW::UI::AgentNameTagInfo*>(data);
-        const bool covered = std::ranges::binary_search(suppressed, tag.agent_id) ||
-                             (rendered.map == GW::Map::GetMapID() && GetTickCount64() - rendered.time < 200 &&
-                              std::ranges::binary_search(rendered.ids, tag.agent_id));
-        if (!covered) {
-            return;
-        }
-        if (message == GW::UI::UIMessage::kShowAgentNameTag) {
+        const auto id = static_cast<const GW::UI::AgentNameTagInfo*>(data)->agent_id;
+        if (IsEnemy(GW::Agents::GetAgentByID(id))) {
+            std::scoped_lock lock(tags_mutex);
+            intercepted.insert(id);
             status->blocked = true;
-        }
-        else {
-            // If the game updates a tag that already exists, let its update clear the text.
-            static wchar_t empty[] = L"";
-            tag.name_enc = empty;
-            tag.extra_info_enc = nullptr;
-            tag.text_color &= 0x00ffffff;
-            tag.extra_info_color &= 0x00ffffff;
-            tag.background_alpha = 0;
-            tag.underline = 0;
         }
     }
 
-    bool WantsPlate(const GW::AgentLiving& agent, const float distance_sq)
+    bool WantsPlate(const GW::AgentLiving& agent, const float distance_sq, const float range_sq)
     {
         using namespace GW;
         return agent.allegiance == Constants::Allegiance::Enemy && agent.GetIsAlive() &&
-               !agent.GetIsDeadByTypeMap() && distance_sq <= Constants::SqrRange::Compass;
+               !agent.GetIsDeadByTypeMap() && distance_sq <= range_sq;
     }
 
     ImU32 HealthColor(const GW::AgentLiving& agent)
@@ -142,13 +130,19 @@ namespace {
 
     void Meter(ImDrawList* list, ImVec2 min, ImVec2 max, float fraction, ImU32 fill)
     {
-        list->AddRectFilled({min.x - 1.f, min.y - 1.f}, {max.x + 1.f, max.y + 1.f}, IM_COL32(10, 9, 9, 245));
-        list->AddRectFilled(min, max, IM_COL32(43, 35, 38, 233));
+        const auto width = max.x - min.x;
+        const ImU32 shadow = IM_COL32(11, 9, 9, 235);
+        const ImU32 edge = IM_COL32(11, 9, 9, 0);
+        const ImVec2 seam{min.x + width * 0.84f, max.y};
+        list->AddRectFilled(min, seam, shadow);
+        list->AddRectFilledMultiColor({seam.x, min.y}, max, shadow, edge, edge, shadow);
         if (fraction > 0.f) {
-            const ImVec2 end{min.x + fraction * (max.x - min.x), max.y};
-            list->AddRectFilled(min, end, fill);
-            list->AddRectFilledMultiColor(min, end, IM_COL32(255, 246, 230, 34), IM_COL32(255, 246, 230, 34),
-                                         IM_COL32(11, 6, 9, 53), IM_COL32(11, 6, 9, 53));
+            const auto tip = min.x + fraction * width;
+            const auto bevel = std::min((max.y - min.y) * 0.7f, (tip - min.x) * 0.45f);
+            list->AddQuadFilled(min, {tip - bevel, min.y}, {tip, max.y}, {min.x, max.y}, fill);
+            const auto rim = (max.y - min.y) * 0.28f;
+            list->AddQuadFilled(min, {tip - bevel, min.y}, {tip - bevel * 0.72f, min.y + rim},
+                                {min.x, min.y + rim}, IM_COL32(255, 241, 220, 48));
         }
     }
 
@@ -183,17 +177,21 @@ namespace {
         const auto width = right - left;
         const auto top = box.min.y;
         auto* font = Fonts::Quest();
-        const ImU32 gold = IM_COL32(248, 215, 146, 255);
+        const ImU32 gold = IM_COL32(250, 223, 163, 255);
+        const float gap = 5.f * size.scale;
         const auto level = options.show_level && plate.level ? std::to_string(plate.level) : std::string{};
         const float level_width = level.empty() ? 0.f : font->CalcTextSizeA(size.name, FLT_MAX, 0.f, level.c_str()).x + 5.f * size.scale;
-        const auto name_left = left + (plate.boss ? 12.f * size.scale : 0.f);
+        const float leading = plate.boss ? 12.f * size.scale : 0.f;
+        auto* name_font = plate.target ? Fonts::QuestBold() : font;
+        const float name_wide = name_font->CalcTextSizeA(size.name, FLT_MAX, 0.f, plate.name->c_str()).x;
+        const float name_left = left + std::max(leading, (width - name_wide) * 0.5f);
         if (plate.boss) {
-            const ImVec2 at{left + 4.f * size.scale, top + size.name * 0.53f};
+            const ImVec2 at{name_left - 7.f * size.scale, top + size.name * 0.53f};
             const auto corner = 3.5f * size.scale;
             list->AddQuadFilled({at.x, at.y - corner}, {at.x + corner, at.y}, {at.x, at.y + corner}, {at.x - corner, at.y}, gold);
         }
-        Lettering(list, plate.target ? Fonts::QuestBold() : font, size.name, {name_left, top},
-                  right - level_width - name_left, plate.target ? gold : IM_COL32(243, 230, 219, 255), *plate.name);
+        Lettering(list, name_font, size.name, {name_left, top},
+                  right - level_width - name_left, plate.target ? gold : IM_COL32(246, 214, 200, 255), *plate.name);
         if (!level.empty()) {
             Lettering(list, font, size.name, {right - level_width + 5.f * size.scale, top}, level_width, gold, level);
         }
@@ -201,13 +199,16 @@ namespace {
         const float y = top + size.name + 2.f * size.scale;
         Meter(list, {left, y}, {right, y + size.health}, plate.health, plate.color);
         if (plate.target) {
-            list->AddRect({left - 2.f * size.scale, y - 2.f * size.scale},
-                          {right + 2.f * size.scale, y + size.health + 2.f * size.scale}, gold);
+            const auto middle = y + size.health / 2.f;
+            list->AddTriangleFilled({left - size.scale, middle}, {left - gap, middle - gap / 2.f},
+                                    {left - gap, middle + gap / 2.f}, gold);
+            list->AddTriangleFilled({right + size.scale, middle}, {right + gap, middle - gap / 2.f},
+                                    {right + gap, middle + gap / 2.f}, gold);
         }
         if (options.show_percent) {
             const auto percent = std::format("{}%", static_cast<int>(std::lround(plate.health * 100.f)));
             const float wide = font->CalcTextSizeA(size.percent, FLT_MAX, 0.f, percent.c_str()).x;
-            Lettering(list, font, size.percent, {right - wide - 4.f * size.scale, y + (size.health - size.percent) / 2.f},
+            Lettering(list, font, size.percent, {left + (width - wide) / 2.f, y + (size.health - size.percent) / 2.f},
                       wide + size.scale, IM_COL32_WHITE, percent);
         }
 
@@ -226,7 +227,9 @@ namespace {
             const auto skill_name = interrupted ? "Interrupted" : GameData::SkillName(plate.cast->skill)->string();
             const auto remaining = interrupted ? std::string{} : std::format("{:.1f}", plate.cast->remaining);
             const auto time_width = font->CalcTextSizeA(cast_text, FLT_MAX, 0.f, remaining.c_str()).x;
-            list->AddRectFilled({cast_left - 1.f, cast_y - 1.f}, {right + 1.f, cast_y + side}, IM_COL32(23, 16, 13, 230));
+            list->AddRectFilledMultiColor({cast_left - 1.f, cast_y - 1.f}, {right + 1.f, cast_y + side},
+                                         IM_COL32(20, 15, 13, 220), IM_COL32(20, 15, 13, 110),
+                                         IM_COL32(20, 15, 13, 110), IM_COL32(20, 15, 13, 220));
             const auto label_color = interrupted ? IM_COL32(255, 164, 151, 255) : gold;
             const auto meter_color = interrupted ? IM_COL32(193, 65, 66, 255) : IM_COL32(231, 153, 63, 255);
             Lettering(list, font, cast_text, {cast_left + size.scale, cast_y}, width - side - time_width - 8.f * size.scale, label_color, skill_name);
@@ -241,8 +244,9 @@ namespace {
     {
         using namespace GwUi;
         BeginCard("Hostile nameplates", ICON_FA_CROSSHAIRS);
-        Toggle("Show hostile nameplates", &options.enabled, "Show enemies within compass range in PvE explorable areas.");
-        Toggle("Replace native enemy tags", &options.replace_native, "Hide native enemy tags within the Companion's nameplate range.");
+        Toggle("Show hostile nameplates", &options.enabled, "Show nearby enemies in PvE explorable areas.");
+        Toggle("Replace native enemy tags", &options.replace_native, "Hide native hostile tags throughout PvE explorable areas, including beyond the Companion's display range.");
+        SliderFloat("Display range", &options.range, 500.f, GW::Constants::Range::Compass, "%.0f", "Maximum distance from your character in game units. Spellcasting range is about 1,250.");
         Toggle("Stack overlapping plates", &options.stack, "Give the current target and casting enemies room first.");
         Toggle("Show enemy levels", &options.show_level);
         Toggle("Show health percentage", &options.show_percent);
@@ -263,33 +267,49 @@ void Nameplates::Init()
     CompanionWindow::RegisterPage(Name(), Icon(), "Enemy health and casts above creatures in the world", DrawSettings, 13.2f);
     using Message = GW::UI::UIMessage;
     for (const auto message : {Message::kShowAgentNameTag, Message::kSetAgentNameTagAttribs, Message::kMapLoaded}) {
-        GW::UI::RegisterUIMessageCallback(&native_entry, message, OnNativeTag, 0x8000);
+        GW::UI::RegisterUIMessageCallback(&native_entry, message, OnNativeTag);
     }
 }
 
 void Nameplates::Update(float)
 {
     const auto map = GW::Map::GetMapID();
+    const bool active = options.replace_native && CanShow();
+    static ULONGLONG next_scan = 0;
+    static bool was_active = false;
+    const auto now = GetTickCount64();
     std::vector<uint32_t> hide, restore;
     {
         std::scoped_lock lock(tags_mutex);
         if (map != native_map || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
             native_map = map;
             suppressed.clear();
+            intercepted.clear();
+            next_scan = 0;
             return;
         }
-        const bool current = options.replace_native && CanShow() && rendered.map == map && GetTickCount64() - rendered.time < 200;
-        if (!current && suppressed.empty()) {
+        if (active == was_active && now < next_scan) {
             return;
         }
-        const std::vector<uint32_t> empty;
-        const auto& wanted = current ? rendered.ids : empty;
-        if (wanted == suppressed) {
-            return;
+        was_active = active;
+        next_scan = now + 150;
+        std::set<uint32_t> wanted;
+        if (active) {
+            const auto agents = GW::Agents::GetAgentArray();
+            if (!agents || !agents->valid() || !agents->begin()) {
+                return;
+            }
+            for (const auto* agent : *agents) {
+                if (IsEnemy(agent)) {
+                    wanted.insert(agent->agent_id);
+                }
+            }
         }
         std::ranges::set_difference(wanted, suppressed, std::back_inserter(hide));
+        suppressed.merge(intercepted);
+        intercepted.clear();
         std::ranges::set_difference(suppressed, wanted, std::back_inserter(restore));
-        suppressed = wanted;
+        suppressed.swap(wanted);
     }
     for (const auto id : hide) {
         GW::UI::SendUIMessage(GW::UI::UIMessage::kHideAgentNameTag, reinterpret_cast<void*>(static_cast<uintptr_t>(id)));
@@ -320,7 +340,7 @@ void Nameplates::Draw(IDirect3DDevice9*)
     }
     const auto target = GW::Agents::GetTargetId();
     std::vector<Plate> plates;
-    RenderedTags frame{{}, map, GetTickCount64()};
+    const float range = std::clamp(options.range, 500.f, GW::Constants::Range::Compass);
     static const std::string no_name;
     for (const auto* agent : *agents) {
         const auto* living = agent ? agent->GetAsAgentLiving() : nullptr;
@@ -329,10 +349,9 @@ void Nameplates::Draw(IDirect3DDevice9*)
         }
         const float dx = living->x - player->x, dy = living->y - player->y;
         const float distance_sq = dx * dx + dy * dy;
-        if (!WantsPlate(*living, distance_sq)) {
+        if (!WantsPlate(*living, distance_sq, range * range)) {
             continue;
         }
-        frame.ids.push_back(living->agent_id);
         const auto height = living->height1 > 10.f && living->height1 < 500.f ? living->height1 : 100.f;
         ImVec2 anchor;
         if (!projection.Project(living->x, living->y, living->z - height, anchor) ||
@@ -406,18 +425,16 @@ void Nameplates::Draw(IDirect3DDevice9*)
     for (auto it = positioned.rbegin(); it != positioned.rend(); ++it) {
         PaintPlate(list, it->plate, it->box, size);
     }
-    std::ranges::sort(frame.ids);
-    std::scoped_lock lock(tags_mutex);
-    rendered = std::move(frame);
 }
 
 void Nameplates::Shutdown()
 {
     GW::UI::RemoveUIMessageCallback(&native_entry);
-    std::vector<uint32_t> restore;
+    std::set<uint32_t> restore;
     {
         std::scoped_lock lock(tags_mutex);
-        rendered = {};
+        suppressed.merge(intercepted);
+        intercepted.clear();
         restore.swap(suppressed);
     }
     if (GW::Map::GetMapID() == native_map && GW::Map::GetIsMapLoaded()) {
