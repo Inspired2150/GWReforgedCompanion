@@ -7,6 +7,7 @@
 #include <ctime>
 
 #include <GWCA/Constants/Constants.h>
+#include <GWCA/Constants/QuestIDs.h>
 #include <GWCA/Context/MapContext.h>
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Map.h>
@@ -17,6 +18,7 @@
 #include <GWCA/Managers/SkillbarMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 
+#include "../core/EncString.h"
 #include "../core/Fonts.h"
 #include "../core/GameData.h"
 #include "../core/GwCheckBox.h"
@@ -548,6 +550,133 @@ namespace {
         return name;
     }
 
+    // Only the quest for a full clear, not bounties or side quests on the first floor.
+    // https://wiki.guildwars.com/wiki/Dungeon and each dungeon's "Required quest" entry.
+    enum class Requirement { Clear, Either, Story, Optional };
+    struct DungeonQuest {
+        GW::Constants::MapID map;
+        const char* name;
+        const char* giver = nullptr;
+        Requirement rule = Requirement::Clear;
+    };
+
+    constexpr DungeonQuest dungeon_quests[] = {
+        {GW::Constants::MapID::Catacombs_of_Kathandrax_Level_1, "Kathandrax's Crusher", "Swithin Nye in Sacnoth Valley"},
+        {GW::Constants::MapID::Rragars_Menagerie_Level_1, "Veiled Threat", "Gron Fierceclaw in Doomlore Shrine"},
+        {GW::Constants::MapID::Cathedral_of_Flames_Level_1, "Temple of the Damned", "Gron Fierceclaw in Doomlore Shrine"},
+        {GW::Constants::MapID::Ooze_Pit_mission, "Watch it Jiggle", "Seer Fiercereign in Dalada Uplands"},
+        {GW::Constants::MapID::Ooze_Pit, "Watch it Jiggle", "Seer Fiercereign in Dalada Uplands"},
+        {GW::Constants::MapID::Darkrime_Delves_Level_1, "The Misanthropic Jotun Principle", "Einarr Frostcleft in Bjora Marches"},
+        {GW::Constants::MapID::Frostmaws_Burrows_Level_1, "Cold Vengeance", "Latham in Jaga Moraine"},
+        {GW::Constants::MapID::Sepulchre_of_Dragrimmar_Level_1, "The Anvil of Dragrimmar", "Outrunner Remlok in Drakkar Lake"},
+        {GW::Constants::MapID::Ravens_Point_Level_1, "Defending the Breach", "Olrun Olafdottir in Varajar Fells"},
+        {GW::Constants::MapID::Vloxen_Excavations_Level_1, "Dredging the Depths", "Molenin in Umbral Grotto"},
+        {GW::Constants::MapID::Bogroot_Growths_Level_1, "Giriff's War", "Giriff in Sparkfly Swamp", Requirement::Either},
+        {GW::Constants::MapID::Bogroot_Growths_Level_1, "Tekks's War", "Tekks in Sparkfly Swamp", Requirement::Either},
+        {GW::Constants::MapID::Bloodstone_Caves_Level_1, "Crystal Method", "Saerin in Gadd's Encampment"},
+        {GW::Constants::MapID::Shards_of_Orr_Level_1, "Lost Souls", "Crewmember Shandra in Arbor Bay"},
+        {GW::Constants::MapID::Oolas_Lab_Level_1, "Little Workshop of Horrors", "Blimm in Rata Sum"},
+        {GW::Constants::MapID::Arachnis_Haunt_Level_1, "Scrambled Reinforcements", "Commander Hixx in Magus Stones"},
+        {GW::Constants::MapID::Slavers_Exile_Level_1, "The Last Hierophant", "Veth the Storyteller in Slavers' Exile"},
+        {GW::Constants::MapID::Fronis_Irontoes_Lair_mission, "Kilroy Stonekin's Punch-Out Extravaganza!", "Kilroy Stonekin in Gunnar's Hold"},
+        {GW::Constants::MapID::Secret_Lair_of_the_Snowmen, "Lost Treasure of King Hundar", "Koris Deeprunner in Umbral Grotto"},
+        {GW::Constants::MapID::Heart_of_the_Shiverpeaks_Level_1, "Heart of the Shiverpeaks", "Jalis Ironhammer in Battledepths", Requirement::Optional},
+        {GW::Constants::MapID::Forsaken_Tunnels_Presearing_Level1, "The Scourge Beneath", "Devona in Piken Square"},
+        // The post-Searing entrance marker uses 879, separate from the first floor.
+        {GW::Constants::MapID::Unknown_879, "The Dreamer and the Zealot", "Ghost of Althea in Tunnels of the Forsaken"},
+        {GW::Constants::MapID::Forsaken_Tunnels_Level1, "The Dreamer and the Zealot", "Ghost of Althea in Tunnels of the Forsaken"},
+        {GW::Constants::MapID::A_Gate_Too_Far_Level_1, "A Gate Too Far", nullptr, Requirement::Story},
+        {GW::Constants::MapID::The_Elusive_Golemancer_Level_1, "The Elusive Golemancer", nullptr, Requirement::Story},
+        {GW::Constants::MapID::Finding_the_Bloodstone_Level_1, "Finding the Bloodstone", nullptr, Requirement::Story},
+        {GW::Constants::MapID::Warband_of_Brothers_Level_1, "Warband of Brothers", nullptr, Requirement::Story},
+        {GW::Constants::MapID::Destructions_Depths_Level_1, "Destruction's Depths", nullptr, Requirement::Story},
+    };
+
+    enum class LogStatus { Checking, Missing, Active, Completed, Unavailable };
+
+    LogStatus DungeonQuestStatus(const char* name)
+    {
+        const auto log = GW::QuestMgr::GetQuestLog();
+        if (!log || !log->valid() || (log->size() && !log->begin()))
+            return LogStatus::Unavailable;
+
+        // Decode in English even on other clients. Cache titles only, never a character's
+        // quest state. A quest's destination changes with its objectives and isn't unique.
+        static std::map<std::wstring, EncString, std::less<>> titles;
+        auto result = LogStatus::Missing;
+        for (const auto& quest : *log) {
+            // Zaishen mission rewards can have the same title as the story quest.
+            using GW::Constants::QuestID;
+            if (quest.quest_id >= QuestID::ZaishenMission_The_Great_Northern_Wall && quest.quest_id <= QuestID::ZaishenMission_A_Time_for_Heroes)
+                continue;
+            if (!quest.name || !*quest.name) {
+                result = LogStatus::Unavailable;
+                continue;
+            }
+            auto it = titles.find(quest.name);
+            if (it == titles.end()) {
+                it = titles.try_emplace(quest.name, quest.name).first;
+                it->second.language(GW::Constants::Language::English);
+            }
+            const auto& title = it->second.string();
+            if (title.empty()) {
+                result = it->second.IsDecoding() ? LogStatus::Checking : LogStatus::Unavailable;
+            }
+            else if (_stricmp(title.c_str(), name) == 0) {
+                return (quest.log_state & 0x2) ? LogStatus::Completed : LogStatus::Active;
+            }
+        }
+        return result;
+    }
+
+    void DungeonTooltip(const Dungeon& dungeon, const ImVec2& at)
+    {
+        GwTooltip::Panel panel;
+        panel.name = "Dungeon - " + DungeonName(dungeon.map);
+        constexpr auto gold = IM_COL32(255, 213, 135, 255);
+        constexpr auto muted = IM_COL32(200, 197, 187, 255);
+        for (const auto& quest : dungeon_quests) {
+            if (quest.map != dungeon.map)
+                continue;
+            if (panel.lines.empty()) {
+                const char* heading = "Required for completion";
+                switch (quest.rule) {
+                    case Requirement::Either: heading = "One of these quests is required"; break;
+                    case Requirement::Story: heading = "Story mission"; break;
+                    case Requirement::Optional: heading = "No quest required for repeat runs"; break;
+                    case Requirement::Clear: break;
+                }
+                panel.lines.push_back({{{heading, muted}}});
+            }
+            panel.lines.push_back({{{quest.name, gold}}, 4.f});
+            const auto status = DungeonQuestStatus(quest.name);
+            switch (status) {
+                case LogStatus::Active:
+                    panel.lines.push_back({{{"In your quest log", IM_COL32(145, 226, 116, 255)}}});
+                    break;
+                case LogStatus::Completed:
+                    panel.lines.push_back({{{"Completed in your quest log", IM_COL32(148, 214, 240, 255)}}});
+                    break;
+                case LogStatus::Missing:
+                    panel.lines.push_back({{{"Not in your quest log", quest.rule == Requirement::Clear ? IM_COL32(255, 150, 126, 255) : muted}}});
+                    if (quest.giver)
+                        panel.lines.push_back({{{quest.giver, muted}}, 0.f, true});
+                    break;
+                case LogStatus::Checking:
+                    panel.lines.push_back({{{"Checking your quest log...", muted}}});
+                    break;
+                case LogStatus::Unavailable:
+                    panel.lines.push_back({{{"Quest status unavailable", muted}}});
+                    break;
+            }
+        }
+        if (panel.lines.empty())
+            GwTooltip::Map(panel.name, at, {});
+        else
+            GwTooltip::Show({panel});
+    }
+
+
     // Draws the dungeons' markers. Returns the one under the mouse, and where it is drawn.
     const Dungeon* DrawDungeons(ImDrawList* draw_list, const GW::Continent continent, ImVec2& found)
     {
@@ -798,7 +927,7 @@ void WorldCompletion::Draw(IDirect3DDevice9*)
         // the game's own tooltip for its marker underneath is kept away
         GameTooltip::BlockOverMarker(true);
         if (!told) {
-            GwTooltip::Map("Dungeon - " + DungeonName(dungeon->map), dungeon_at, {});
+            DungeonTooltip(*dungeon, dungeon_at);
         }
     }
     if (options.visible) {
