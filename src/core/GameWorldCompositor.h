@@ -36,9 +36,6 @@ namespace GameWorldCompositor {
     [[nodiscard]] IDirect3DPixelShader9* PixelShader();
     [[nodiscard]] IDirect3DVertexDeclaration9* VertexDeclaration();
 
-    // Log the interesting frame entries in the next few main render-buffer passes (diagnostics).
-    void RequestFrameDump();
-
 #ifdef _DEBUG
     // Log every FrCacheRenderAll invocation's buffer layout for the next few calls (harness diagnostics).
     void RequestBufferDump();

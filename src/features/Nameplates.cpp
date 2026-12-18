@@ -10,7 +10,9 @@
 #include <set>
 
 #include "../core/GameData.h"
-#include "../core/GameWorldCompositor.h"
+#include <GWCA/Utilities/Hooker.h>
+#include <GWCA/Utilities/Scanner.h>
+#include <deque>
 #include "../core/Log.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
@@ -40,14 +42,6 @@ struct NameplateOptions {
 namespace {
     NameplateOptions options;
 
-    struct PlateAnchor {
-        uint32_t id;
-        float x, y;
-        bool target;
-    };
-    std::mutex anchors_mutex;
-    std::vector<PlateAnchor> plate_anchors;
-
     std::mutex tags_mutex;
     std::set<uint32_t> suppressed;
     std::set<uint32_t> intercepted;
@@ -70,6 +64,52 @@ namespace {
     {
         const auto* living = agent ? agent->GetAsAgentLiving() : nullptr;
         return living && living->allegiance == GW::Constants::Allegiance::Enemy;
+    }
+
+    // AvChar submits a world-space health mesh and, for the evaluated target, an arrow.
+    // The member function receives the embedded mesh in ECX and three stack arguments.
+    // Reserve EDX so the x86 fastcall adapter preserves that thiscall stack layout.
+    using DrawOverhead = void(__fastcall*)(void*, void*, const void*, uint32_t, void*);
+    DrawOverhead draw_overhead = nullptr;
+    DrawOverhead original_overhead = nullptr;
+    std::atomic<bool> replace_overheads = false;
+
+    void __fastcall OnDrawOverhead(void* mesh, void* unused, const void* position, uint32_t flags, void* queue)
+    {
+        GW::Hook::EnterHook();
+        const auto* agent = reinterpret_cast<const GW::Agent*>(reinterpret_cast<uintptr_t>(mesh) - offsetof(GW::AgentLiving, h0160));
+        if (!replace_overheads.load(std::memory_order_relaxed) || !IsEnemy(agent)) {
+            original_overhead(mesh, unused, position, flags, queue);
+        }
+        GW::Hook::LeaveHook();
+    }
+
+    void InstallOverheadHook()
+    {
+        // Require both the caller's AgentLiving + 0x160 and the callee's 0x190
+        // highlight mask. Leave the native renderer alone on unknown client builds.
+        static_assert(offsetof(GW::AgentLiving, h0160) == 0x160);
+        const auto site = GW::Scanner::Find(
+            "\x8d\x8f\x60\x01\x00\x00\xff\x75\x10\x89\x45\xec\x8b\x43\x04\x89\x45\xf0"
+            "\x8b\x43\x08\x89\x45\xf4\x8d\x45\xec\xd9\x45\xf4\xd8\x67\x40\x56\x50\xd9\x5d\xf4\xe8",
+            "xxxxxxxxxxxxxxxxxx" "xxxxxxxxxxxxxxxxxxxxx");
+        const auto address = site ? GW::Scanner::FunctionFromNearCall(site + 38) : 0;
+        constexpr char prologue[] = "\x55\x8b\xec\x83\xec\x64\x53\x56\x57\x8b\xf9\xe8";
+        constexpr char mask[] = "\x8b\x75\x0c\xba\x00\x00\x00\x00\x81\xe6\x90\x01\x00\x00";
+        if (!address || !GW::Scanner::IsValidPtr(address + 30, GW::Section_TEXT) ||
+            memcmp(reinterpret_cast<const void*>(address), prologue, sizeof(prologue) - 1) ||
+            memcmp(reinterpret_cast<const void*>(address + 16), mask, sizeof(mask) - 1)) {
+            Log::Log("nameplates: unknown overhead renderer, keeping native bars");
+            return;
+        }
+        draw_overhead = reinterpret_cast<DrawOverhead>(address);
+        if (GW::Hook::CreateHook(&draw_overhead, OnDrawOverhead, &original_overhead) != 0) {
+            draw_overhead = nullptr;
+            Log::Log("nameplates: could not install overhead renderer hook");
+            return;
+        }
+        GW::Hook::EnableHooks(draw_overhead);
+        Log::Log("nameplates: native overhead renderer hook installed");
     }
 
     // True when this call first took ownership of the agent's disabled flag.
@@ -154,33 +194,43 @@ namespace {
         }
     }
 
-    // Sample the remaining cutaway before restarting it so quick hits do not snap the trail back.
     struct HealthTrail {
+        struct Loss {
+            ULONGLONG time;
+            float amount;
+        };
+        std::deque<Loss> losses;
         float health = 0.f;
-        float leading = 0.f;
-        ULONGLONG hit = 0;
         ULONGLONG seen = 0;
-
-        float At(ULONGLONG now) const
-        {
-            const float elapsed = static_cast<float>(now - hit);
-            const float t = std::clamp((elapsed - 130.f) / 410.f, 0.f, 1.f);
-            return std::lerp(health, leading, (1.f - t) * (1.f - t));
-        }
+        float flash = 0.f;
 
         float Update(float current, ULONGLONG now)
         {
             if (!seen || now - seen > 900 || current > health) {
-                health = leading = current;
-                hit = now;
+                losses.clear();
             }
             else if (current < health) {
-                leading = std::max(health, At(now));
-                health = current;
-                hit = now;
+                // Coalesce tiny drain updates without ever restarting an older hit's hold.
+                if (losses.empty() || now - losses.back().time >= 32) {
+                    losses.push_back({now, 0.f});
+                }
+                losses.back().amount += health - current;
             }
             seen = now;
-            return At(now);
+            health = current;
+            while (!losses.empty() && now - losses.front().time >= 540) {
+                losses.pop_front();
+            }
+            float end = current;
+            flash = 0.f;
+            for (const auto& loss : losses) {
+                const float age = static_cast<float>(now - loss.time);
+                const float remaining = std::min(1.f, (540.f - age) / 410.f);
+                end += loss.amount * remaining * remaining;
+                const float pulse = std::max(0.f, 1.f - age / 145.f);
+                flash = std::max(flash, std::min(1.f, loss.amount * 32.f) * pulse * pulse);
+            }
+            return std::min(end, 1.f);
         }
     };
 
@@ -192,6 +242,7 @@ namespace {
         float distance_sq;
         float health;
         float recent_health;
+        float flash;
         ImU32 color;
         unsigned level;
         bool target;
@@ -218,7 +269,7 @@ namespace {
     }
 
     void Meter(ImDrawList* list, ImVec2 min, ImVec2 max, float fraction, ImU32 fill,
-               float recent_health = 0.f, bool textured = false)
+               float recent_health = 0.f, bool textured = false, float flash = 0.f)
     {
         static IDirect3DTexture9** fill_texture = nullptr;
         static IDirect3DTexture9** track_texture = nullptr;
@@ -239,7 +290,7 @@ namespace {
             // A straight, white edge meets the health fill cleanly; Guild Wars 2 shows recent loss this way.
             const auto start = min.x + fraction * width;
             const auto end = min.x + recent_health * width;
-            list->AddRectFilled({start, min.y}, {end, max.y}, IM_COL32(255, 255, 255, 235));
+            list->AddRectFilled({start, min.y}, {end, max.y}, IM_COL32(255, 255, 255, 226 + static_cast<int>(29.f * flash)));
         }
         if (fraction > 0.f) {
             const auto tip = min.x + fraction * width;
@@ -248,6 +299,12 @@ namespace {
             }
             else {
                 list->AddRectFilled(min, {tip, max.y}, fill);
+            }
+            if (flash > 0.f) {
+                const auto light = IM_COL32(255, 245, 220, static_cast<int>(160.f * flash));
+                const auto clear = IM_COL32(255, 245, 220, 0);
+                list->AddRectFilledMultiColor({std::max(min.x, tip - width * .13f), min.y},
+                                              {tip, max.y}, clear, light, light, clear);
             }
         }
     }
@@ -344,7 +401,7 @@ namespace {
         }
         if (layout.health_y > 0.f) {
             const float y = top + layout.health_y;
-            Meter(list, {left, y}, {right, y + size.health}, plate.health, plate.color, plate.recent_health, true);
+            Meter(list, {left, y}, {right, y + size.health}, plate.health, plate.color, plate.recent_health, true, plate.flash);
             if (!layout.percent.empty()) {
                 const auto wide = font->CalcTextSizeA(size.percent, FLT_MAX, 0.f, layout.percent.c_str()).x;
                 Lettering(list, font, size.percent, {centre - wide / 2.f, y + (size.health - size.percent) / 2.f},
@@ -377,103 +434,6 @@ namespace {
         }
     }
 
-    bool Within(const GW::UI::Frame* frame, const GW::UI::Frame* root)
-    {
-        int steps = 0;
-        for (auto at = frame; at && steps < 60; at = at->relation.GetParent(), steps++) {
-            if (at == root) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    void LogAncestors(const GW::UI::Frame* frame)
-    {
-        int up = 0;
-        for (const auto* parent = frame->relation.GetParent(); parent && up < 12; parent = parent->relation.GetParent(), up++) {
-            Log::Log("nameplates:     up %2d: %4u hash %10u %s", up, parent->frame_id, parent->relation.frame_hash_id, parent->IsVisible() ? "visible" : "hidden");
-        }
-    }
-
-    void LogTargetDisplayTree()
-    {
-        static bool logged = false;
-        if (logged) {
-            return;
-        }
-        logged = true;
-        bool found = false;
-        for (uint32_t id = 1; id < 4096; id++) {
-            const auto* frame = GW::UI::GetFrameById(id);
-            if (!frame || !frame->IsCreated() || frame->relation.frame_hash_id != 2044388929u) {
-                continue;
-            }
-            found = true;
-            const auto top_left = frame->position.GetTopLeftOnScreen(frame);
-            const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
-            const auto* parent = frame->relation.GetParent();
-            Log::Log("nameplates: target display frame %u parent %u hash %u %s rect %.0f,%.0f-%.0f,%.0f", id, parent ? parent->frame_id : 0u, frame->relation.frame_hash_id,
-                     frame->IsVisible() ? "visible" : "hidden", top_left.x, top_left.y, bottom_right.x, bottom_right.y);
-            int count = 0;
-            for (uint32_t other = 1; other < 4096 && count < 120; other++) {
-                const auto* child = GW::UI::GetFrameById(other);
-                if (!child || !child->IsCreated() || !Within(child, frame)) {
-                    continue;
-                }
-                const auto child_tl = child->position.GetTopLeftOnScreen(child);
-                const auto child_br = child->position.GetBottomRightOnScreen(child);
-                Log::Log("nameplates:   child %4u hash %10u %s rect %.0f,%.0f-%.0f,%.0f", other, child->relation.frame_hash_id, child->IsVisible() ? "visible" : "hidden", child_tl.x, child_tl.y,
-                         child_br.x, child_br.y);
-                count++;
-            }
-            Log::Log("nameplates: %d descendants of target display frame %u", count, id);
-        }
-        if (!found) {
-            Log::Log("nameplates: no target display frame found");
-        }
-    }
-
-    bool UnderKnownMonitor(const GW::UI::Frame* frame)
-    {
-        for (const auto* at = frame; at; at = at->relation.GetParent()) {
-            const auto hash = at->relation.frame_hash_id;
-            if (hash == 470205785u || hash == 1914120972u || hash == 2044388929u) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    void LogFramesNear(const uint32_t target, const float x, const float y)
-    {
-        int lines = 0;
-        Log::Log("nameplates: small visible frames near %u at %.0f,%.0f:", target, x, y);
-        for (uint32_t id = 1; id < 4096 && lines < 80; id++) {
-            const auto* frame = GW::UI::GetFrameById(id);
-            if (!frame || !frame->IsCreated() || frame->IsBeingDestroyed() || !frame->IsVisible() || UnderKnownMonitor(frame)) {
-                continue;
-            }
-            const auto top_left = frame->position.GetTopLeftOnScreen(frame);
-            const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
-            const auto width = bottom_right.x - top_left.x, height = bottom_right.y - top_left.y;
-            if (width > 400.f || height > 60.f || bottom_right.x < x - 250.f || top_left.x > x + 250.f || bottom_right.y < y - 200.f || top_left.y > y + 200.f) {
-                continue;
-            }
-            int depth = 0;
-            for (auto parent = frame->relation.GetParent(); parent && depth < 40; parent = parent->relation.GetParent()) {
-                depth++;
-            }
-            const auto parent = frame->relation.GetParent();
-            Log::Log("nameplates:   %4u parent %4u depth %2d hash %10u child %3u type %u/%u state 0x%X flags 0x%X rect %.0f,%.0f-%.0f,%.0f (%.0f x %.0f)", id, parent ? parent->frame_id : 0u, depth,
-                     frame->relation.frame_hash_id, frame->child_offset_id, frame->type, frame->template_type, frame->frame_state, frame->visibility_flags, top_left.x, top_left.y, bottom_right.x, bottom_right.y, width, height);
-            LogAncestors(frame);
-            lines++;
-        }
-        Log::Log("nameplates: %d small frames near %u", lines, target);
-        LogTargetDisplayTree();
-    }
-
     void DrawSettings()
     {
         using namespace GwUi;
@@ -499,6 +459,7 @@ namespace {
 void Nameplates::Init()
 {
     native_map = GW::Map::GetMapID();
+    InstallOverheadHook();
     Settings::Register("Nameplates", &options);
     CompanionWindow::RegisterPage(Name(), Icon(), "Enemy health and casts above creatures in the world", DrawSettings, 13.2f);
     using Message = GW::UI::UIMessage;
@@ -511,6 +472,7 @@ void Nameplates::Update(float)
 {
     const auto map = GW::Map::GetMapID();
     const bool active = options.replace_native && CanShow();
+    replace_overheads.store(active, std::memory_order_relaxed);
     static ULONGLONG next_scan = 0;
     static ULONGLONG next_hide = 0;
     static bool was_active = false;
@@ -589,51 +551,6 @@ void Nameplates::Update(float)
             GW::Agents::RefreshAgentNameTag(agent);
         }
     }
-    static ULONGLONG next_diagnostic = 0;
-    if (active && focus && now >= next_diagnostic) {
-        next_diagnostic = now + 2000;
-        static bool frame_dump_requested = false;
-        if (!frame_dump_requested) {
-            frame_dump_requested = true;
-            GameWorldCompositor::RequestFrameDump();
-        }
-        const auto* agent = GW::Agents::GetAgentByID(focus);
-        bool display_found = false, display_visible = false;
-        for (uint32_t id = 1; id < 4096; id++) {
-            const auto* frame = GW::UI::GetFrameById(id);
-            if (frame && frame->IsCreated() && frame->relation.frame_hash_id == 2044388929u) {
-                display_found = true;
-                display_visible = frame->IsVisible();
-                break;
-            }
-        }
-        Log::Log("nameplates: target %u name_properties 0x%X, target display frame %s/%s", focus, agent ? static_cast<unsigned>(agent->name_properties) : 0u,
-                 display_found ? "found" : "missing", display_visible ? "visible" : "hidden");
-        std::vector<PlateAnchor> anchors;
-        {
-            std::scoped_lock lock(anchors_mutex);
-            anchors = plate_anchors;
-        }
-        static uint32_t logged_frame_target = 0;
-        for (const auto& anchor : anchors) {
-            if (anchor.target) {
-                if (anchor.id == focus && logged_frame_target != focus) {
-                    logged_frame_target = focus;
-                    LogFramesNear(anchor.id, anchor.x, anchor.y);
-                }
-            }
-        }
-        static ULONGLONG next_other = 0;
-        if (now >= next_other) {
-            next_other = now + 3000;
-            int count = 0;
-            for (const auto& anchor : anchors) {
-                if (!anchor.target && count++ < 2) {
-                    LogFramesNear(anchor.id, anchor.x, anchor.y);
-                }
-            }
-        }
-    }
 }
 
 void Nameplates::Draw(IDirect3DDevice9*)
@@ -690,23 +607,11 @@ void Nameplates::Draw(IDirect3DDevice9*)
         }
         const auto id = living->agent_id;
         const auto health = std::clamp(living->hp, 0.f, 1.f);
-        const auto recent_health = options.damage_cutaway ? health_trails[id].Update(health, now) : health;
-        plates.push_back({id, anchor, distance_sq, health, recent_health, HealthColor(*living),
+        auto* trail = options.damage_cutaway ? &health_trails[id] : nullptr;
+        const auto recent_health = trail ? trail->Update(health, now) : health;
+        plates.push_back({id, anchor, distance_sq, health, recent_health, trail ? trail->flash : 0.f, HealthColor(*living),
                           living->level, id == target, living->GetHasBossGlow(),
                           options.show_casts ? TargetFrame::CastFor(id) : std::nullopt, name});
-    }
-    {
-        std::scoped_lock lock(anchors_mutex);
-        plate_anchors.clear();
-        int others = 0;
-        for (const auto& plate : plates) {
-            if (plate.target || others < 4) {
-                plate_anchors.push_back({plate.id, plate.anchor.x, plate.anchor.y, plate.target});
-                if (!plate.target) {
-                    others++;
-                }
-            }
-        }
     }
     std::erase_if(health_trails, [now](const auto& entry) { return now - entry.second.seen > 900; });
     std::ranges::sort(plates, [](const Plate& a, const Plate& b) {
@@ -756,17 +661,15 @@ void Nameplates::Draw(IDirect3DDevice9*)
     for (auto it = positioned.rbegin(); it != positioned.rend(); ++it) {
         PaintPlate(list, it->plate, it->box, size, it->layout);
     }
-    static ULONGLONG next_render_diagnostic = 0;
-    if (now >= next_render_diagnostic) {
-        next_render_diagnostic = now + 2000;
-        if (const auto* target_agent = GW::Agents::GetTarget()) {
-            Log::Log("nameplates: render target %u name_properties 0x%X", target_agent->agent_id, static_cast<unsigned>(target_agent->name_properties));
-        }
-    }
 }
 
 void Nameplates::Shutdown()
 {
+    replace_overheads = false;
+    if (draw_overhead) {
+        GW::Hook::RemoveHook(draw_overhead);
+        draw_overhead = nullptr;
+    }
     GW::UI::RemoveUIMessageCallback(&native_entry);
     std::set<uint32_t> restore;
     {

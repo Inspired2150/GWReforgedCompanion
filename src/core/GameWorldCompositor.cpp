@@ -45,7 +45,6 @@ namespace {
     bool compositor_failed = false;
     bool compositor_hooked = false;
     bool drawn_this_frame = false; // guard: draw only in the first world pass per frame
-    std::atomic<int> frame_dump_remaining{0};
 #ifdef _DEBUG
     int dump_calls_remaining = 0; // harness `frcache` diagnostics: log buffer layout for the next N calls
 #endif
@@ -139,30 +138,6 @@ namespace {
 
         auto* const orig_buffer = buffer.m_buffer;
         const auto orig_size = buffer.m_size;
-
-        if (frame_dump_remaining.load() > 0 && frame_dump_remaining.fetch_sub(1) > 0) {
-            Log::Log("[frcache] main pass size=%u boundary=%u", orig_size, boundary);
-            for (uint32_t i = 0; i < orig_size; i++) {
-                const auto& entry = buffer[i];
-                if (entry.type == FRCACHE_GPU_RENDER) {
-                    Log::Log("[frcache]   i=%u %s GPU index=%u param=%u", i, i < boundary ? "world" : "hud", entry.index, entry.param);
-                    continue;
-                }
-                const auto* frame = entry.index < frame_render_context->frame_array.size() ? frame_render_context->frame_array[entry.index] : nullptr;
-                if (!frame) {
-                    continue;
-                }
-                const auto offset = frame->child_offset_id;
-                const auto interesting = frame->template_type == 7 || frame->relation.frame_hash_id == 2044388929u || (offset >= 0x2000000u && offset < 0x2001000u);
-                if (!interesting) {
-                    continue;
-                }
-                const auto top_left = frame->position.GetTopLeftOnScreen(frame);
-                const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
-                Log::Log("[frcache]   i=%u %s type=%u frame=%u hash=%u template=%u child=%u %s rect=%.0f,%.0f-%.0f,%.0f", i, i < boundary ? "world" : "hud", entry.type, frame->frame_id,
-                         frame->relation.frame_hash_id, frame->template_type, frame->child_offset_id, frame->IsVisible() ? "visible" : "hidden", top_left.x, top_left.y, bottom_right.x, bottom_right.y);
-            }
-        }
 
         // 1) world portion
         buffer.m_buffer = orig_buffer;
@@ -325,11 +300,6 @@ void GameWorldCompositor::UnregisterDraw(const int token)
     if (callbacks.empty()) {
         RemoveHook();
     }
-}
-
-void GameWorldCompositor::RequestFrameDump()
-{
-    frame_dump_remaining = 3;
 }
 
 void GameWorldCompositor::SetActive(const int token, const bool active)
