@@ -1161,35 +1161,41 @@ void UnitFrames::Init()
 }
 
 namespace {
-    // The native Party window ignores the normal window visibility flag. Use its toggle action
-    // after checking the actual frame, including when a map transition opens it again.
+    const GW::UI::Frame* hidden_party = nullptr;
+    const GW::UI::Frame* refused_party_hide = nullptr;
+
+    // The Party control action can open Party Search in outposts. Change only the Party frame.
     void TendPartyWindow(const bool show_native)
     {
-        static bool previous_setting = show_native;
-        static bool reopen = false;
-        static ULONGLONG next_press = 0;
-
         if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading ||
-            !GW::Map::GetIsMapLoaded() || GW::Map::GetIsInCinematic() || GW::UI::GetIsWorldMapShowing() || !GW::UI::GetIsUIDrawn()) {
-            return;
-        }
-        if (previous_setting != show_native) {
-            previous_setting = show_native;
-            reopen = show_native;
-        }
-        const auto now = GetTickCount64();
-        if (now < next_press || (show_native && !reopen)) {
+            !GW::Map::GetIsMapLoaded()) {
+            refused_party_hide = nullptr;
             return;
         }
         const auto frame = GW::UI::GetFrameByLabel(L"Party");
-        if (frame && (!frame->IsCreated() || frame->IsBeingDestroyed())) {
+        if (frame != hidden_party) {
+            hidden_party = nullptr;
+        }
+        if (frame != refused_party_hide || show_native) {
+            refused_party_hide = nullptr;
+        }
+        if (!frame || !frame->IsCreated() || frame->IsBeingDestroyed()) {
             return;
         }
-        const bool shown = frame && frame->IsVisible();
-        reopen = false;
-        if (shown != show_native) {
-            GW::UI::Keypress(GW::UI::ControlAction_OpenParty);
-            next_press = now + 500;
+        if (show_native) {
+            if (frame == hidden_party) {
+                GW::UI::SetFrameVisible(frame, true);
+                hidden_party = nullptr;
+            }
+        }
+        else if (frame->IsVisible() && frame != refused_party_hide) {
+            GW::UI::SetFrameVisible(frame, false);
+            if (frame->IsVisible()) {
+                refused_party_hide = frame;
+            }
+            else {
+                hidden_party = frame;
+            }
         }
     }
 } // namespace
@@ -1205,6 +1211,7 @@ void UnitFrames::Update(float)
 
 void UnitFrames::Shutdown()
 {
+    TendPartyWindow(true);
     expanded_hero_bars.clear();
     hero_bar_character.clear();
     names.clear();
@@ -1299,7 +1306,7 @@ void UnitFrames::DrawPage()
     SliderFloat("Spacing", &settings.spacing, 0.f, 40.f, "%.0f px");
     Toggle("Hide in outposts", &settings.hide_in_outpost);
     Toggle("Show the game's Party window (P)", &settings.show_native_party_window,
-           "Allow the native Party window in towns and explorable areas. Turn this on to reopen it and use P normally.");
+           "Allow the native Party window in towns and explorable areas. Turning this on restores the window if the Companion hid it.");
     Toggle("Lock position", &settings.lock_move, "Left-click a frame to target. Drag a frame to move its group, unless this is on. Every group moves on its own.");
     Toggle("Highlight the current target", &settings.highlight_target);
     EndCard();
