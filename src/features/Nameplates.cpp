@@ -10,6 +10,7 @@
 #include <set>
 
 #include "../core/GameData.h"
+#include "../core/GameWorldCompositor.h"
 #include "../core/Log.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
@@ -591,6 +592,11 @@ void Nameplates::Update(float)
     static ULONGLONG next_diagnostic = 0;
     if (active && focus && now >= next_diagnostic) {
         next_diagnostic = now + 2000;
+        static bool frame_dump_requested = false;
+        if (!frame_dump_requested) {
+            frame_dump_requested = true;
+            GameWorldCompositor::RequestFrameDump();
+        }
         const auto* agent = GW::Agents::GetAgentByID(focus);
         bool display_found = false, display_visible = false;
         for (uint32_t id = 1; id < 4096; id++) {
