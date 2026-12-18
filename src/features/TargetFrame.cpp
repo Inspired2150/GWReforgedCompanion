@@ -427,30 +427,21 @@ namespace {
 
     void DrawWarmup(ImDrawList* list, uint32_t agent, ImVec2 at, float width, float scale, bool hostile)
     {
-        Warmup cast;
-        {
-            std::scoped_lock lock(mutex);
-            const auto it = warmups.find(agent);
-            if (it == warmups.end()) {
-                return;
-            }
-            cast = it->second;
-        }
-        const float fraction = static_cast<float>(GetTickCount64() - cast.start) / (1000.f * cast.seconds);
-        if (fraction >= 1.f) {
+        const auto cast = TargetFrame::CastFor(agent);
+        if (!cast) {
             return;
         }
         const auto color = hostile ? IM_COL32(243, 111, 54, 255) : IM_COL32(244, 191, 61, 255);
         const float side = std::round(25.f * scale);
-        SkillTile(list, cast.skill, at, side, color);
+        SkillTile(list, cast->skill, at, side, color);
         const float left = at.x + side + 3.f * scale;
         const float length = width - (left - at.x);
-        const auto name = GameData::SkillName(cast.skill)->string();
+        const auto name = GameData::SkillName(cast->skill)->string();
         const float size = TextSizes::cast * scale;
         Text(list, size * std::min(1.f, length / std::max(1.f, TextWidth(size, name.c_str()))), {left, at.y}, IM_COL32(255, 242, 207, 255), name.c_str());
         const float y = at.y + side - 7.f * scale;
-        DrawBar(list, {left, y}, length, 7.f * scale, fraction, color);
-        const float edge = left + fraction * length;
+        DrawBar(list, {left, y}, length, 7.f * scale, cast->progress, color);
+        const float edge = left + cast->progress * length;
         list->AddLine({edge, y - scale}, {edge, at.y + side + scale}, IM_COL32(255, 251, 201, 245), 1.5f * scale);
     }
 
@@ -592,6 +583,21 @@ void TargetFrame::Shutdown()
     seen_elites.clear();
     target_name.reset();
     SkillTooltip::Shutdown();
+}
+
+std::optional<TargetFrame::ActiveCast> TargetFrame::CastFor(const uint32_t agent_id)
+{
+    std::scoped_lock lock(mutex);
+    const auto it = warmups.find(agent_id);
+    if (it == warmups.end()) {
+        return std::nullopt;
+    }
+    const auto& cast = it->second;
+    const auto elapsed = static_cast<float>(GetTickCount64() - cast.start) / 1000.f;
+    if (elapsed >= cast.seconds) {
+        return std::nullopt;
+    }
+    return ActiveCast{cast.skill, elapsed / cast.seconds, cast.seconds - elapsed};
 }
 
 bool TargetFrame::UsedAnElite(const uint32_t agent_id)

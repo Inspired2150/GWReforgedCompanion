@@ -16,6 +16,9 @@ namespace TextSizes {
     };
 
     static const Entry entries[] = {
+        {"Nameplates", "Enemy name and level", "plateName", plateName, 10.f, 22.f},
+        {"Nameplates", "Health percentage", "plateHealth", plateHealth, 9.f, 19.f},
+        {"Nameplates", "Cast text", "plateCast", plateCast, 9.f, 21.f},
         {"Quest Tracker", "Quest titles", "questTitle", questTitle, 11.f, 26.f},
         {"Quest Tracker", "Active objectives", "questObjective", questObjective, 11.f, 26.f},
         {"Quest Tracker", "Story and nearby quests", "questLine", questLine, 10.f, 25.f},

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "../core/Feature.h"
+#include <GWCA/Constants/Constants.h>
+#include <optional>
 
 // Your target, the way Guild Wars 2 shows it: name and level, a health bar, and what is on them underneath.
 class TargetFrame : public Panel {
@@ -50,6 +52,13 @@ public:
     // Whether this foe has been seen using an elite skill. Only bosses carry one, so a foe that does is a boss even when the game has not marked it
     // as one (the target of a bounty, say).
     static bool UsedAnElite(uint32_t agent_id);
+
+    struct ActiveCast {
+        GW::Constants::SkillID skill;
+        float progress;
+        float remaining;
+    };
+    static std::optional<ActiveCast> CastFor(uint32_t agent_id);
 
 private:
     void DrawPage();

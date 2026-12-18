@@ -18,6 +18,7 @@
 #include "features/LootBeams.h"
 #include "features/MenuBar.h"
 #include "features/Minimap.h"
+#include "features/Nameplates.h"
 #include "features/MissionMap.h"
 #include "features/Navigation.h"
 #include "features/PetBar.h"
@@ -39,6 +40,7 @@ namespace {
             Features::Add(&FogOfWar::Instance());
             Features::Add(&Navigation::Instance());
             Features::Add(&NavigationTrail::Instance());
+            Features::Add(&Nameplates::Instance());
             Features::Add(&CombatText::Instance());
             Features::Add(&WorldCompletion::Instance());
             Features::Add(&LootBeams::Instance());

@@ -4,6 +4,9 @@
 
 // Base sizes before the panel's own scale. Multipliers preserve dynamic sizes.
 namespace TextSizes {
+    inline float plateName = 14.f;
+    inline float plateHealth = 11.f;
+    inline float plateCast = 12.f;
     void Init();
     void Draw(std::string_view page);
 
