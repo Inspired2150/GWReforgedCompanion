@@ -318,6 +318,7 @@ namespace {
         Textures::Update(device);
         GameWorldCompositor::BeginFrame();
         if (!CanRender()) {
+            WorldSnapshot::FrameEnd();
             return;
         }
 
@@ -347,6 +348,7 @@ namespace {
         ImGui::Render();
         TooltipFade::Apply(ImGui::GetDrawData(), io.DeltaTime);
         ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
+        WorldSnapshot::FrameEnd();
 
         if (clock() - last_save > 120 * CLOCKS_PER_SEC) {
             last_save = clock();

@@ -9,11 +9,11 @@
 #include <GWCA/Utilities/Hook.h>
 #include <set>
 
-#include "../core/FrameCallbackBlock.h"
 #include "../core/GameData.h"
 #include "../core/Log.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
+#include "../core/WorldSnapshot.h"
 #include "../core/WorldView.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
@@ -52,7 +52,6 @@ namespace {
     std::set<uint32_t> suppressed;
     std::set<uint32_t> intercepted;
     std::map<uint32_t, const GW::Agent*> owned_name_flags;
-    FrameCallbackBlock agent_overhead_frames;
     std::atomic<uint32_t> map_generation = 0;
     GW::HookEntry native_entry;
     GW::Constants::MapID native_map{};
@@ -449,37 +448,75 @@ namespace {
         return nullptr;
     }
 
-    void HideAgentOverheadFrames(const std::set<uint32_t>& enemies)
+    bool VisibleTreeRect(GW::UI::Frame* frame, ImVec2& min, ImVec2& max)
+    {
+        if (!frame) {
+            return false;
+        }
+        bool any = false;
+        if (frame->IsCreated() && !frame->IsBeingDestroyed() && frame->IsVisible()) {
+            const auto top_left = frame->position.GetTopLeftOnScreen(frame);
+            const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
+            if (bottom_right.x > top_left.x && bottom_right.y > top_left.y) {
+                min = {top_left.x, top_left.y};
+                max = {bottom_right.x, bottom_right.y};
+                any = true;
+            }
+        }
+        for (auto& relation : frame->relation.children) {
+            auto* child = relation.GetFrame();
+            if (!child) {
+                continue;
+            }
+            ImVec2 child_min{}, child_max{};
+            if (VisibleTreeRect(child, child_min, child_max)) {
+                if (!any) {
+                    min = child_min;
+                    max = child_max;
+                    any = true;
+                }
+                else {
+                    min.x = std::min(min.x, child_min.x);
+                    min.y = std::min(min.y, child_min.y);
+                    max.x = std::max(max.x, child_max.x);
+                    max.y = std::max(max.y, child_max.y);
+                }
+            }
+        }
+        return any;
+    }
+
+    void PatchOverheadBars(ImDrawList* list, IDirect3DTexture9* world, const std::set<uint32_t>& enemies)
     {
         auto* game = FindGameFrame();
-        if (!game) {
-            agent_overhead_frames.RestoreAll();
+        if (!game || !world) {
             return;
         }
+        const auto display = ImGui::GetIO().DisplaySize;
         for (auto& relation : game->relation.children) {
             auto* child = relation.GetFrame();
             if (!child || !child->IsCreated() || child->IsBeingDestroyed() || child->template_type != 7) {
                 continue;
             }
             const auto offset = child->child_offset_id;
-            if (offset < 0x2000000u || offset >= 0x2001000u) {
+            if (offset < 0x2000000u || offset >= 0x2001000u || !enemies.contains(offset - 0x2000000u)) {
                 continue;
             }
-            if (enemies.contains(offset - 0x2000000u)) {
-                if (!agent_overhead_frames.Contains(child->frame_id)) {
-                    static int logs = 0;
-                    if (logs < 12) {
-                        logs++;
-                        Log::Log("nameplates: blocked overhead frame %u for agent %u", child->frame_id, offset - 0x2000000u);
-                    }
-                }
-                agent_overhead_frames.Block(child);
+            ImVec2 min{}, max{};
+            if (!VisibleTreeRect(child, min, max)) {
+                continue;
             }
-            else if (agent_overhead_frames.Contains(child->frame_id)) {
-                agent_overhead_frames.Restore(child->frame_id);
+            min.x -= 2.f;
+            min.y -= 2.f;
+            max.x += 2.f;
+            max.y += 2.f;
+            list->AddImage(world, min, max, {min.x / display.x, min.y / display.y}, {max.x / display.x, max.y / display.y});
+            static int logged = 0;
+            if (logged < 12) {
+                logged++;
+                Log::Log("nameplates: patched world over frame %u (agent %u) at %.0f,%.0f-%.0f,%.0f", child->frame_id, offset - 0x2000000u, min.x, min.y, max.x, max.y);
             }
         }
-        agent_overhead_frames.Prune();
     }
 
     bool UnderHash(const GW::UI::Frame* frame, const uint32_t hash)
@@ -594,6 +631,7 @@ namespace {
 
 void Nameplates::Init()
 {
+    WorldSnapshot::Init();
     native_map = GW::Map::GetMapID();
     Settings::Register("Nameplates", &options);
     CompanionWindow::RegisterPage(Name(), Icon(), "Enemy health and casts above creatures in the world", DrawSettings, 13.2f);
@@ -623,7 +661,6 @@ void Nameplates::Update(float)
             suppressed.clear();
             intercepted.clear();
             owned_name_flags.clear();
-            agent_overhead_frames.RestoreAll();
             next_scan = 0;
             next_hide = 0;
             return;
@@ -662,7 +699,6 @@ void Nameplates::Update(float)
         intercepted.clear();
         std::ranges::set_difference(suppressed, wanted, std::back_inserter(restore));
         suppressed.swap(wanted);
-        HideAgentOverheadFrames(suppressed);
         if (active && !suppressed.empty() && now >= next_hide) {
             // Some tags return without a message; ask again for every enemy the replacement covers.
             hide.insert(hide.end(), suppressed.begin(), suppressed.end());
@@ -747,7 +783,9 @@ void Nameplates::Update(float)
 
 void Nameplates::Draw(IDirect3DDevice9*)
 {
-    if (!CanShow()) {
+    const bool can_show = CanShow();
+    WorldSnapshot::SetWanted(&options, options.replace_native && can_show);
+    if (!can_show) {
         return;
     }
     const auto projection = WorldView::MakeProjection();
@@ -862,6 +900,16 @@ void Nameplates::Draw(IDirect3DDevice9*)
         used.push_back(box);
         positioned.push_back({plate, box, std::move(layout)});
     }
+    if (options.replace_native) {
+        if (auto* world = WorldSnapshot::Take()) {
+            std::set<uint32_t> enemies;
+            {
+                std::scoped_lock lock(tags_mutex);
+                enemies = suppressed;
+            }
+            PatchOverheadBars(list, world, enemies);
+        }
+    }
     for (auto it = positioned.rbegin(); it != positioned.rend(); ++it) {
         PaintPlate(list, it->plate, it->box, size, it->layout);
     }
@@ -869,7 +917,7 @@ void Nameplates::Draw(IDirect3DDevice9*)
 
 void Nameplates::Shutdown()
 {
-    agent_overhead_frames.RestoreAll();
+    WorldSnapshot::SetWanted(&options, false);
     GW::UI::RemoveUIMessageCallback(&native_entry);
     std::set<uint32_t> restore;
     {

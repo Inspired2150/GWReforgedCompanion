@@ -10,6 +10,7 @@ namespace {
     UINT width = 0;
     UINT height = 0;
     bool taken = false;
+    std::set<const void*> owners;
 
     // Runs between the game's drawing of the world and of its interface
     void Snap(IDirect3DDevice9* device)
@@ -44,16 +45,29 @@ void WorldSnapshot::Init()
     }
 }
 
-void WorldSnapshot::Want(const bool wanted)
+void WorldSnapshot::SetWanted(const void* owner, const bool wanted)
 {
-    GameWorldCompositor::SetActive(token, wanted);
+    const bool before = !owners.empty();
+    if (wanted) {
+        owners.insert(owner);
+    }
+    else {
+        owners.erase(owner);
+    }
+    const bool after = !owners.empty();
+    if (before != after) {
+        GameWorldCompositor::SetActive(token, after);
+    }
 }
 
 IDirect3DTexture9* WorldSnapshot::Take()
 {
-    const bool fresh = taken;
+    return taken ? picture : nullptr;
+}
+
+void WorldSnapshot::FrameEnd()
+{
     taken = false;
-    return fresh ? picture : nullptr;
 }
 
 void WorldSnapshot::Release()
@@ -72,6 +86,7 @@ void WorldSnapshot::Release()
 
 void WorldSnapshot::Shutdown()
 {
+    owners.clear();
     GameWorldCompositor::UnregisterDraw(token);
     token = 0;
     Release();
