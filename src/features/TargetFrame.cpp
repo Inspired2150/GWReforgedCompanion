@@ -19,6 +19,7 @@
 
 #include "../core/EncString.h"
 #include "../core/Fonts.h"
+#include "../core/FrameCallbackBlock.h"
 #include "../core/GameFrame.h"
 #include "../core/GameData.h"
 #include "../core/Log.h"
@@ -572,6 +573,7 @@ namespace {
     };
     NativeMonitor player_monitor{L"SkillWarmup"}, target_monitor{L"SkillMonitor"}, damage_monitor{L"DamageMonitor"};
     GameFrame game_display{2044388929u, true};
+    FrameCallbackBlock game_display_callbacks;
 } // namespace
 
 void TargetFrame::Init()
@@ -589,6 +591,7 @@ void TargetFrame::Init()
 
 void TargetFrame::Shutdown()
 {
+    game_display_callbacks.RestoreAll();
     GW::UI::RemoveUIMessageCallback(&cast_entry);
     player_monitor.Hide(false);
     target_monitor.Hide(false);
@@ -658,9 +661,25 @@ void TargetFrame::Update(float)
             std::erase_if(incoming, [now, life](const Hit& hit) { return !options.incoming_skills || now - hit.time >= life; });
         }
         // without a target the game has nothing to show, so there is nothing to bring back either
+        const bool hide_game_display = options.visible && options.hide_game_display;
         if (GW::Agents::GetTargetId()) {
-            game_display.SetHidden(options.visible && options.hide_game_display);
+            game_display.SetHidden(hide_game_display);
+            if (auto* frame = game_display.Find(); hide_game_display && frame) {
+                game_display_callbacks.BlockTree(frame);
+                static bool logged = false;
+                if (!logged) {
+                    logged = true;
+                    Log::Log("target display: blocked callbacks on frame %u", frame->frame_id);
+                }
+            }
+            else {
+                game_display_callbacks.RestoreAll();
+            }
         }
+        else {
+            game_display_callbacks.RestoreAll();
+        }
+        game_display_callbacks.Prune();
     }
 }
 

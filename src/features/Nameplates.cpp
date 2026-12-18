@@ -9,6 +9,7 @@
 #include <GWCA/Utilities/Hook.h>
 #include <set>
 
+#include "../core/FrameCallbackBlock.h"
 #include "../core/GameData.h"
 #include "../core/Log.h"
 #include "../core/Settings.h"
@@ -51,6 +52,7 @@ namespace {
     std::set<uint32_t> suppressed;
     std::set<uint32_t> intercepted;
     std::map<uint32_t, const GW::Agent*> owned_name_flags;
+    FrameCallbackBlock agent_overhead_frames;
     std::atomic<uint32_t> map_generation = 0;
     GW::HookEntry native_entry;
     GW::Constants::MapID native_map{};
@@ -433,6 +435,53 @@ namespace {
         }
     }
 
+    GW::UI::Frame* FindGameFrame()
+    {
+        for (uint32_t id = 1; id < 4096; id++) {
+            auto* frame = GW::UI::GetFrameById(id);
+            if (frame && frame->IsCreated() && frame->relation.frame_hash_id == 2044388929u) {
+                auto* parent = frame->relation.GetParent();
+                if (parent && parent->IsCreated() && !parent->IsBeingDestroyed()) {
+                    return parent;
+                }
+            }
+        }
+        return nullptr;
+    }
+
+    void HideAgentOverheadFrames(const std::set<uint32_t>& enemies)
+    {
+        auto* game = FindGameFrame();
+        if (!game) {
+            agent_overhead_frames.RestoreAll();
+            return;
+        }
+        for (auto& relation : game->relation.children) {
+            auto* child = relation.GetFrame();
+            if (!child || !child->IsCreated() || child->IsBeingDestroyed() || child->template_type != 7) {
+                continue;
+            }
+            const auto offset = child->child_offset_id;
+            if (offset < 0x2000000u || offset >= 0x2001000u) {
+                continue;
+            }
+            if (enemies.contains(offset - 0x2000000u)) {
+                if (!agent_overhead_frames.Contains(child->frame_id)) {
+                    static int logs = 0;
+                    if (logs < 12) {
+                        logs++;
+                        Log::Log("nameplates: blocked overhead frame %u for agent %u", child->frame_id, offset - 0x2000000u);
+                    }
+                }
+                agent_overhead_frames.Block(child);
+            }
+            else if (agent_overhead_frames.Contains(child->frame_id)) {
+                agent_overhead_frames.Restore(child->frame_id);
+            }
+        }
+        agent_overhead_frames.Prune();
+    }
+
     bool UnderHash(const GW::UI::Frame* frame, const uint32_t hash)
     {
         for (const auto* at = frame; at; at = at->relation.GetParent()) {
@@ -574,6 +623,7 @@ void Nameplates::Update(float)
             suppressed.clear();
             intercepted.clear();
             owned_name_flags.clear();
+            agent_overhead_frames.RestoreAll();
             next_scan = 0;
             next_hide = 0;
             return;
@@ -612,6 +662,7 @@ void Nameplates::Update(float)
         intercepted.clear();
         std::ranges::set_difference(suppressed, wanted, std::back_inserter(restore));
         suppressed.swap(wanted);
+        HideAgentOverheadFrames(suppressed);
         if (active && !suppressed.empty() && now >= next_hide) {
             // Some tags return without a message; ask again for every enemy the replacement covers.
             hide.insert(hide.end(), suppressed.begin(), suppressed.end());
@@ -818,6 +869,7 @@ void Nameplates::Draw(IDirect3DDevice9*)
 
 void Nameplates::Shutdown()
 {
+    agent_overhead_frames.RestoreAll();
     GW::UI::RemoveUIMessageCallback(&native_entry);
     std::set<uint32_t> restore;
     {
