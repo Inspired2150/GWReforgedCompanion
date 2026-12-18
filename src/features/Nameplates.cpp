@@ -62,16 +62,23 @@ namespace {
         return living && living->allegiance == GW::Constants::Allegiance::Enemy;
     }
 
-    void DisableNativeTag(GW::Agent& agent)
+    // True when this call first took ownership of the agent's disabled flag.
+    bool DisableNativeTag(GW::Agent& agent)
     {
         auto it = owned_name_flags.find(agent.agent_id);
         if (it != owned_name_flags.end() && it->second != &agent) {
             owned_name_flags.erase(it);
+            it = owned_name_flags.end();
         }
-        if (!(agent.name_properties & GW::NameTagFlags_Disabled)) {
+        if (agent.name_properties & GW::NameTagFlags_Disabled) {
+            return false;
+        }
+        const bool owned = it != owned_name_flags.end();
+        if (!owned) {
             owned_name_flags[agent.agent_id] = &agent;
-            agent.name_properties = static_cast<GW::NameTagFlags>(agent.name_properties | GW::NameTagFlags_Disabled);
         }
+        agent.name_properties = static_cast<GW::NameTagFlags>(agent.name_properties | GW::NameTagFlags_Disabled);
+        return !owned;
     }
 
     void RestoreNativeTagFlag(const uint32_t id)
@@ -169,35 +176,6 @@ namespace {
 
     std::map<uint32_t, HealthTrail> health_trails;
 
-    IDirect3DTexture9* HealthTexture()
-    {
-        static const auto slot = [] {
-            // Original pigment grain, shaded vertically and brushed horizontally.
-            constexpr int width = 256, height = 32;
-            std::vector<uint32_t> pixels(width * height);
-            uint32_t random = 0x7b8d5bed;
-            for (int y = 0; y < height; ++y) {
-                const auto row = static_cast<float>(y) / static_cast<float>(height - 1);
-                float streak = 0.f;
-                for (int x = 0; x < width; ++x) {
-                    random ^= random << 13;
-                    random ^= random >> 17;
-                    random ^= random << 5;
-                    const float grain = static_cast<float>(random & 255u) / 255.f - 0.5f;
-                    streak = streak * 0.91f + grain * 0.09f;
-                    const auto stripe = 0.5f + 0.5f * std::sin(row * 34.f + static_cast<float>(x) * 0.055f);
-                    const auto gray = static_cast<uint32_t>(std::clamp(245.f - 81.f * row + 62.f * streak +
-                                                                      29.f * grain - 21.f * stripe, 120.f, 255.f));
-                    pixels[y * width + x] = 0xff000000u | gray * 0x010101u;
-                }
-            }
-            const auto target = Textures::NewSlot();
-            Textures::QueueArgb(target, std::move(pixels), width, height);
-            return target;
-        }();
-        return *slot;
-    }
-
     struct Plate {
         uint32_t id;
         ImVec2 anchor;
@@ -230,33 +208,37 @@ namespace {
     }
 
     void Meter(ImDrawList* list, ImVec2 min, ImVec2 max, float fraction, ImU32 fill,
-               float recent_health = 0.f, IDirect3DTexture9* texture = nullptr)
+               float recent_health = 0.f, bool textured = false)
     {
+        static IDirect3DTexture9** fill_texture = nullptr;
+        static IDirect3DTexture9** track_texture = nullptr;
+        if (!fill_texture) {
+            fill_texture = Textures::FromAsset("gw2/target/fill.png");
+            track_texture = Textures::FromAsset("gw2/target/track.png");
+        }
         const auto width = max.x - min.x;
         const ImU32 shadow = IM_COL32(11, 9, 9, 235);
         const ImU32 edge = IM_COL32(11, 9, 9, 0);
         const ImVec2 seam{min.x + width * 0.84f, max.y};
         list->AddRectFilled(min, seam, shadow);
         list->AddRectFilledMultiColor({seam.x, min.y}, max, shadow, edge, edge, shadow);
+        if (textured && track_texture && *track_texture) {
+            list->AddImage(*track_texture, min, max);
+        }
         if (recent_health > fraction) {
+            // A straight, white edge meets the health fill cleanly; Guild Wars 2 shows recent loss this way.
             const auto start = min.x + fraction * width;
             const auto end = min.x + recent_health * width;
-            list->AddRectFilledMultiColor({start, min.y}, {end, max.y}, IM_COL32(255, 217, 153, 240),
-                                         IM_COL32(255, 200, 125, 210), IM_COL32(188, 100, 54, 213), IM_COL32(222, 125, 70, 235));
+            list->AddRectFilled({start, min.y}, {end, max.y}, IM_COL32(255, 255, 255, 235));
         }
         if (fraction > 0.f) {
             const auto tip = min.x + fraction * width;
-            const auto bevel = std::min((max.y - min.y) * 0.7f, (tip - min.x) * 0.45f);
-            if (texture) {
-                list->AddImageQuad(texture, min, {tip - bevel, min.y}, {tip, max.y}, {min.x, max.y},
-                                   {0.f, 0.f}, {fraction - bevel / width, 0.f}, {fraction, 1.f}, {0.f, 1.f}, fill);
+            if (textured && fill_texture && *fill_texture) {
+                list->AddImage(*fill_texture, min, {tip, max.y}, {0.f, 0.f}, {fraction, 1.f}, fill);
             }
             else {
-                list->AddQuadFilled(min, {tip - bevel, min.y}, {tip, max.y}, {min.x, max.y}, fill);
+                list->AddRectFilled(min, {tip, max.y}, fill);
             }
-            const auto rim = (max.y - min.y) * 0.28f;
-            list->AddQuadFilled(min, {tip - bevel, min.y}, {tip - bevel * 0.72f, min.y + rim},
-                                {min.x, min.y + rim}, IM_COL32(255, 241, 220, 48));
         }
     }
 
@@ -352,7 +334,7 @@ namespace {
         }
         if (layout.health_y > 0.f) {
             const float y = top + layout.health_y;
-            Meter(list, {left, y}, {right, y + size.health}, plate.health, plate.color, plate.recent_health, HealthTexture());
+            Meter(list, {left, y}, {right, y + size.health}, plate.health, plate.color, plate.recent_health, true);
             if (!layout.percent.empty()) {
                 const auto wide = font->CalcTextSizeA(size.percent, FLT_MAX, 0.f, layout.percent.c_str()).x;
                 Lettering(list, font, size.percent, {centre - wide / 2.f, y + (size.health - size.percent) / 2.f},
@@ -423,13 +405,14 @@ void Nameplates::Update(float)
     const auto map = GW::Map::GetMapID();
     const bool active = options.replace_native && CanShow();
     static ULONGLONG next_scan = 0;
+    static ULONGLONG next_hide = 0;
     static bool was_active = false;
     static uint32_t previous_focus = 0;
     const auto now = GetTickCount64();
     const auto focus = active ? GW::Agents::GetEvaluatedTargetId() : 0u;
     const bool focus_changed = focus != previous_focus;
     previous_focus = focus;
-    std::vector<uint32_t> hide, restore;
+    std::vector<uint32_t> hide, restore, refresh;
     {
         std::scoped_lock lock(tags_mutex);
         if (map != native_map || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
@@ -438,7 +421,18 @@ void Nameplates::Update(float)
             intercepted.clear();
             owned_name_flags.clear();
             next_scan = 0;
+            next_hide = 0;
             return;
+        }
+        const auto agents = active ? GW::Agents::GetAgentArray() : nullptr;
+        const bool have_agents = agents && agents->valid() && agents->begin();
+        if (have_agents) {
+            // The client recomputes name tag properties as it runs, so keep covered enemies marked every frame.
+            for (auto* agent : *agents) {
+                if (IsEnemy(agent) && DisableNativeTag(*agent)) {
+                    refresh.push_back(agent->agent_id);
+                }
+            }
         }
         if (active == was_active && !focus_changed && now < next_scan) {
             return;
@@ -446,11 +440,7 @@ void Nameplates::Update(float)
         was_active = active;
         next_scan = now + 150;
         std::set<uint32_t> wanted;
-        if (active) {
-            const auto agents = GW::Agents::GetAgentArray();
-            if (!agents || !agents->valid() || !agents->begin()) {
-                return;
-            }
+        if (active && have_agents) {
             for (auto* agent : *agents) {
                 if (IsEnemy(agent)) {
                     wanted.insert(agent->agent_id);
@@ -468,6 +458,11 @@ void Nameplates::Update(float)
         intercepted.clear();
         std::ranges::set_difference(suppressed, wanted, std::back_inserter(restore));
         suppressed.swap(wanted);
+        if (active && !suppressed.empty() && now >= next_hide) {
+            // Some tags return without a message; ask again for every enemy the replacement covers.
+            hide.insert(hide.end(), suppressed.begin(), suppressed.end());
+            next_hide = now + 500;
+        }
         for (const auto id : restore) {
             RestoreNativeTagFlag(id);
         }
@@ -476,6 +471,11 @@ void Nameplates::Update(float)
     hide.erase(std::unique(hide.begin(), hide.end()), hide.end());
     for (const auto id : hide) {
         GW::UI::SendUIMessage(GW::UI::UIMessage::kHideAgentNameTag, reinterpret_cast<void*>(static_cast<uintptr_t>(id)));
+    }
+    for (const auto id : refresh) {
+        if (const auto* agent = GW::Agents::GetAgentByID(id)) {
+            GW::Agents::RefreshAgentNameTag(agent);
+        }
     }
     for (const auto id : restore) {
         if (const auto* agent = GW::Agents::GetAgentByID(id)) {
