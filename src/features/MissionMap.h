@@ -55,6 +55,7 @@ public:
     void Draw(IDirect3DDevice9*) override;
     void Shutdown() override;
     bool WndProc(UINT message, WPARAM wparam, LPARAM lparam) override;
+    static bool Contains(const ImVec2& cursor);
 
     // Exits, chests, shrines and townspeople for another map of the same ground (the minimap). Returns the text for
     // whichever the mouse is over, or nothing.

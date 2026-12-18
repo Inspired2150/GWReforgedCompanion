@@ -16,5 +16,6 @@ public:
     void Init() override;
     void Update(float delta) override;
     void Draw(IDirect3DDevice9*) override;
+    bool WndProc(UINT message, WPARAM wparam, LPARAM lparam) override;
     void Shutdown() override;
 };

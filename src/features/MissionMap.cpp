@@ -2183,18 +2183,21 @@ void MissionMap::Shutdown()
     cached_map = GW::Constants::MapID::None;
 }
 
+bool MissionMap::Contains(const ImVec2& cursor)
+{
+    return last_view.valid && cursor.x >= last_view.top_left.x && cursor.x <= last_view.bottom_right.x &&
+           cursor.y >= last_view.top_left.y && cursor.y <= last_view.bottom_right.y;
+}
+
 bool MissionMap::WndProc(const UINT message, WPARAM, const LPARAM lparam)
 {
     if (!options.click_to_target || !last_view.valid) {
         return false;
     }
     const ImVec2 cursor{static_cast<float>(GET_X_LPARAM(lparam)), static_cast<float>(GET_Y_LPARAM(lparam))};
-    const auto inside = [&cursor] {
-        return cursor.x >= last_view.top_left.x && cursor.x <= last_view.bottom_right.x && cursor.y >= last_view.top_left.y && cursor.y <= last_view.bottom_right.y;
-    };
     switch (message) {
         case WM_LBUTTONDOWN:
-            if (inside()) {
+            if (Contains(cursor)) {
                 left_pressing = true;
                 left_dragged = false;
                 left_start = cursor;
@@ -2212,7 +2215,7 @@ bool MissionMap::WndProc(const UINT message, WPARAM, const LPARAM lparam)
         case WM_LBUTTONUP:
             if (left_pressing) {
                 left_pressing = false;
-                if (!left_dragged && inside()) {
+                if (!left_dragged && Contains(cursor)) {
                     const auto scale_x = last_view.scale_x * last_view.zoom;
                     const auto scale_y = last_view.scale_y * last_view.zoom;
                     if (scale_x != 0.f && scale_y != 0.f) {

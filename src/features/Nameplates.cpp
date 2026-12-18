@@ -4,15 +4,16 @@
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Map.h>
 #include <GWCA/Managers/AgentMgr.h>
+#include <GWCA/Managers/GameThreadMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 #include <GWCA/Utilities/Hook.h>
-#include <set>
-
-#include "../core/GameData.h"
 #include <GWCA/Utilities/Hooker.h>
 #include <GWCA/Utilities/Scanner.h>
 #include <deque>
+#include <set>
+
+#include "../core/GameData.h"
 #include "../core/Log.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
@@ -20,6 +21,8 @@
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "../ui/TextSizes.h"
+#include "MenuBar.h"
+#include "MissionMap.h"
 #include "TargetFrame.h"
 
 struct NameplateOptions {
@@ -30,6 +33,7 @@ struct NameplateOptions {
     bool show_level = true;
     bool stack = true;
     bool damage_cutaway = true;
+    bool click_to_target = true;
     float width = 134.f;
     float health_height = 11.f;
     float scale = 1.f;
@@ -254,11 +258,32 @@ namespace {
     struct Bounds {
         ImVec2 min, max;
 
+        bool Contains(const ImVec2& p) const
+        {
+            return p.x >= min.x && p.x < max.x && p.y >= min.y && p.y < max.y;
+        }
+
         bool Overlaps(const Bounds& other) const
         {
             return min.x < other.max.x && max.x > other.min.x && min.y < other.max.y && max.y > other.min.y;
         }
     };
+
+    struct HitArea {
+        Bounds box;
+        uint32_t id;
+    };
+
+    // The WndProc needs the last painted positions, including any stacking offsets.
+    std::mutex hit_mutex;
+    std::vector<HitArea> hit_areas;
+    ULONGLONG painted_at = 0;
+    uint32_t painted_generation = 0;
+
+    bool OverMapOrMenu(const ImVec2& point)
+    {
+        return MissionMap::Contains(point) || MenuBar::PopupContains(point);
+    }
 
     void Lettering(ImDrawList* list, ImFont* font, float size, ImVec2 at, float width, ImU32 color, const std::string& words)
     {
@@ -365,7 +390,7 @@ namespace {
         return layout;
     }
 
-    void PaintPlate(ImDrawList* list, const Plate& plate, const Bounds& box, const Layout& size, const PlateLayout& layout)
+    void PaintPlate(ImDrawList* list, const Plate& plate, const Bounds& box, const Layout& size, const PlateLayout& layout, bool hovered)
     {
         const auto left = box.min.x;
         const auto right = box.max.x;
@@ -373,7 +398,8 @@ namespace {
         const auto top = box.min.y;
         auto* font = Fonts::Quest();
         constexpr auto gold = IM_COL32(241, 196, 123, 255);
-        const auto name_color = plate.target ? IM_COL32(255, 149, 122, 255) : IM_COL32(238, 120, 108, 255);
+        const auto name_color = hovered ? IM_COL32(255, 235, 190, 255) :
+                                plate.target ? IM_COL32(255, 149, 122, 255) : IM_COL32(238, 120, 108, 255);
         if (plate.target) {
             // A small red pointer gives focus without adding a frame around the label.
             const float s = size.scale;
@@ -402,6 +428,10 @@ namespace {
         if (layout.health_y > 0.f) {
             const float y = top + layout.health_y;
             Meter(list, {left, y}, {right, y + size.health}, plate.health, plate.color, plate.recent_health, true, plate.flash);
+            if (hovered) {
+                list->AddRectFilled({left, y}, {right, y + size.health}, IM_COL32(255, 224, 168, 30));
+                list->AddRect({left, y}, {right, y + size.health}, IM_COL32(255, 222, 155, 190));
+            }
             if (!layout.percent.empty()) {
                 const auto wide = font->CalcTextSizeA(size.percent, FLT_MAX, 0.f, layout.percent.c_str()).x;
                 Lettering(list, font, size.percent, {centre - wide / 2.f, y + (size.health - size.percent) / 2.f},
@@ -439,6 +469,7 @@ namespace {
         using namespace GwUi;
         BeginCard("Hostile nameplates", ICON_FA_CROSSHAIRS);
         Toggle("Show hostile nameplates", &options.enabled, "Show nearby enemies in PvE explorable areas.");
+        Toggle("Click to target", &options.click_to_target, "Highlight a plate on hover. Left-click its name, health or cast bar to select the enemy.");
         Toggle("Replace native enemy tags", &options.replace_native, "Hide native hostile tags throughout PvE explorable areas, including beyond the Companion's display range.");
         SliderFloat("Display range", &options.range, 500.f, GW::Constants::Range::Compass, "%.0f", "Maximum distance from your character in game units. Spellcasting range is about 1,250.");
         Toggle("Stack overlapping plates", &options.stack, "Give the current target and casting enemies room first.");
@@ -553,6 +584,58 @@ void Nameplates::Update(float)
     }
 }
 
+bool Nameplates::WndProc(UINT message, WPARAM wparam, LPARAM lparam)
+{
+    static bool pressed = false;
+    if (message == WM_LBUTTONUP) {
+        return std::exchange(pressed, false);
+    }
+    if (message != WM_LBUTTONDOWN && message != WM_LBUTTONDBLCLK) {
+        return false;
+    }
+    pressed = false;
+    const ImVec2 point{static_cast<float>(static_cast<short>(LOWORD(lparam))),
+                       static_cast<float>(static_cast<short>(HIWORD(lparam)))};
+    if ((wparam & MK_RBUTTON) || !options.click_to_target || !CanShow() || OverMapOrMenu(point)) {
+        return false;
+    }
+    const auto generation = map_generation.load();
+    uint32_t id = 0;
+    {
+        std::scoped_lock lock(hit_mutex);
+        if (generation != painted_generation || GetTickCount64() - painted_at > 200) {
+            return false;
+        }
+        for (const auto& area : hit_areas) {
+            if (area.box.Contains(point)) {
+                id = area.id;
+                break;
+            }
+        }
+    }
+    if (!id) {
+        return false;
+    }
+    // Select on press so a moving plate cannot switch the recipient on release.
+    pressed = true;
+    GW::GameThread::Enqueue([id, generation] {
+        if (generation != map_generation.load() || !options.click_to_target || !CanShow()) {
+            return;
+        }
+        const auto* agent = GW::Agents::GetAgentByID(id);
+        const auto* living = agent ? agent->GetAsAgentLiving() : nullptr;
+        const auto* player = GW::Agents::GetControlledCharacter();
+        if (living && player) {
+            const float dx = living->x - player->x, dy = living->y - player->y;
+            const float range = std::clamp(options.range, 500.f, GW::Constants::Range::Compass);
+            if (WantsPlate(*living, dx * dx + dy * dy, range * range)) {
+                GW::Agents::ChangeTarget(id);
+            }
+        }
+    });
+    return true;
+}
+
 void Nameplates::Draw(IDirect3DDevice9*)
 {
     if (!CanShow()) {
@@ -658,8 +741,27 @@ void Nameplates::Draw(IDirect3DDevice9*)
         used.push_back(box);
         positioned.push_back({plate, box, std::move(layout)});
     }
+    const auto mouse = ImGui::GetMousePos();
+    const bool can_hover = options.click_to_target && !ImGui::GetIO().WantCaptureMouse &&
+                           !ImGui::IsMouseDown(ImGuiMouseButton_Right) && !OverMapOrMenu(mouse);
+    uint32_t hovered = 0;
+    {
+        std::scoped_lock lock(hit_mutex);
+        hit_areas.clear();
+        painted_at = now;
+        painted_generation = generation;
+        if (options.click_to_target) {
+            // Front to back, the reverse of painting order. Only the top plate lights up.
+            for (const auto& item : positioned) {
+                hit_areas.push_back({item.box, item.plate.id});
+                if (can_hover && !hovered && item.box.Contains(mouse)) {
+                    hovered = item.plate.id;
+                }
+            }
+        }
+    }
     for (auto it = positioned.rbegin(); it != positioned.rend(); ++it) {
-        PaintPlate(list, it->plate, it->box, size, it->layout);
+        PaintPlate(list, it->plate, it->box, size, it->layout, it->plate.id == hovered);
     }
 }
 
