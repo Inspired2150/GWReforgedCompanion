@@ -43,6 +43,7 @@ public:
         float bags_size = 1.f;
         WindowLook vault_look;
         float vault_size = 1.f;
+        bool restore_travel_heroes = true;
     };
 
     void Init() override;

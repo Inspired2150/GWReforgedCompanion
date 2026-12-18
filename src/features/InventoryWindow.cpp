@@ -4189,8 +4189,169 @@ void InventoryWindow::Init()
     GW::UI::RegisterKeydownCallback(&key_entry, OnGameKey);
 }
 
+namespace {
+    using HeroId = GW::Constants::HeroID;
+
+    struct TravelParty {
+        GW::Constants::MapID map{};
+        size_t cap = 0;
+        size_t occupied = 0;
+        std::wstring character;
+        std::vector<std::wstring> players;
+        std::vector<HeroId> heroes;
+        bool leader = false;
+
+        bool operator==(const TravelParty&) const = default;
+    };
+
+    // Game thread. A fresh roster must settle before it can replace the one from the preceding map.
+    void RestoreTravelHeroes()
+    {
+        struct {
+            TravelParty observed, previous;
+            std::vector<HeroId> missing;
+            size_t original_cap = 0;
+            ULONGLONG changed = 0;
+            ULONGLONG reply_deadline = 0;
+            std::optional<HeroId> requested;
+            bool restoring = false;
+        } static state;
+
+        const auto instance = GW::Map::GetInstanceType();
+        using GW::Constants::InstanceType;
+        if (!options.restore_travel_heroes) {
+            state = {};
+            return;
+        }
+        if (instance == InstanceType::Loading || !GW::Map::GetIsMapLoaded()) {
+            state.observed = {};
+            state.requested.reset();
+            return;
+        }
+
+        const auto area = GW::Map::GetCurrentMapInfo();
+        if (area && (area->GetIsPvP() || area->GetIsGuildHall())) {
+            state = {};
+            return;
+        }
+        const auto party = GW::PartyMgr::GetPartyInfo();
+        const auto player_number = GW::PlayerMgr::GetPlayerNumber();
+        const auto character = GW::PlayerMgr::GetPlayerName();
+        if (!area || !area->max_party_size || !party || !player_number || !character || !*character ||
+            !party->players.valid() || !party->players.size() || !party->players.begin() ||
+            !party->henchmen.valid() || !party->heroes.valid() || (party->heroes.size() && !party->heroes.begin()) ||
+            !GW::PartyMgr::GetIsPartyLoaded() || party->GetPartySize() > area->max_party_size) {
+            state.observed = {};
+            return;
+        }
+
+        TravelParty current;
+        current.map = GW::Map::GetMapID();
+        current.cap = area->max_party_size;
+        current.occupied = party->GetPartySize();
+        current.character = character;
+        current.leader = GW::PartyMgr::GetIsLeader();
+        bool includes_self = false;
+        for (const auto& member : party->players) {
+            includes_self |= member.login_number == player_number;
+            const auto name = GW::PlayerMgr::GetPlayerName(member.login_number);
+            if (!name || !*name) {
+                state.observed = {};
+                return;
+            }
+            current.players.emplace_back(name);
+        }
+        if (!includes_self) {
+            state.observed = {};
+            return;
+        }
+        std::ranges::sort(current.players);
+        for (const auto& hero : party->heroes) {
+            if (hero.owner_player_id == player_number && hero.hero_id != HeroId{}) {
+                current.heroes.push_back(hero.hero_id);
+            }
+        }
+
+        const auto now = GetTickCount64();
+        if (current != state.observed) {
+            state.observed = current;
+            state.changed = now;
+            return;
+        }
+        if (now - state.changed < 850) {
+            return;
+        }
+
+        const auto has_hero = [&](HeroId id) { return std::ranges::find(current.heroes, id) != current.heroes.end(); };
+        const auto& previous = state.previous;
+        if (current.character != previous.character || current.players != previous.players || !current.leader) {
+            state.missing.clear();
+            state.original_cap = 0;
+            state.restoring = false;
+            state.requested.reset();
+        }
+        else if (current.map != previous.map) {
+            state.requested.reset();
+            if (current.cap < previous.cap) {
+                state.restoring = false;
+                if (previous.occupied > current.cap) {
+                    // Prefer heroes lost on the most recent trip, in their original roster order.
+                    std::vector<HeroId> dropped;
+                    for (const auto id : previous.heroes) {
+                        if (!has_hero(id)) {
+                            std::erase(state.missing, id);
+                            dropped.push_back(id);
+                        }
+                    }
+                    if (!dropped.empty()) {
+                        state.original_cap = std::max(state.original_cap, previous.cap);
+                        state.missing.insert(state.missing.begin(), dropped.begin(), dropped.end());
+                    }
+                }
+            }
+            else if (current.cap > previous.cap) {
+                state.restoring = !state.missing.empty();
+            }
+        }
+        state.previous = current;
+        std::erase_if(state.missing, has_hero);
+
+        if (!state.restoring || instance != InstanceType::Outpost) {
+            return;
+        }
+        if (state.requested) {
+            if (!has_hero(*state.requested)) {
+                if (now < state.reply_deadline) {
+                    return;
+                }
+                state.restoring = false;
+                return;
+            }
+            state.requested.reset();
+        }
+        if (state.missing.empty() || current.occupied >= current.cap) {
+            state.restoring = false;
+            if (current.cap >= state.original_cap) {
+                state.missing.clear();
+                state.original_cap = 0;
+            }
+            return;
+        }
+        const auto id = state.missing.front();
+        state.missing.erase(state.missing.begin());
+        if (GW::PartyMgr::AddHero(id)) {
+            state.requested = id;
+            state.reply_deadline = now + 3000;
+        }
+        else {
+            state.restoring = false;
+        }
+    }
+}
+
 void InventoryWindow::Update(float)
 {
+    RestoreTravelHeroes();
     WorkOutHeroHealth();
     {
         // An earlier build tried to move the game's inventory window and left its saved place far off the screen
@@ -5491,6 +5652,9 @@ void InventoryWindow::DrawPage()
         const auto bags = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);
         ImGui::TextDisabled("Game's Bags window: %s (state 0x%x)", !bags ? "not found" : bags->visible() ? "open" : "closed", bags ? static_cast<unsigned>(bags->state) : 0u);
     }
+    EndCard();
+    BeginCard("Hero party", ICON_FA_USERS);
+    Toggle("Restore heroes after travel", &options.restore_travel_heroes, "Remembers heroes lost to a smaller party limit in this session. When the party limit increases, fills free slots in an outpost if you lead the same group.");
     EndCard();
     WindowLooks::Card("Hero window: Equipment", options.equipment_look, &options.window_size, 0.7f, 1.6f, "1 is the size of the Guild Wars 2 window it copies, on a 1440p screen. Shared by all pages of the Hero window.");
     WindowLooks::Card("Bags window", options.bags_look, &options.bags_size, 0.7f, 1.5f, "On top of the size of the game's interface. Drag its corner to change how many places it shows.");
