@@ -40,7 +40,6 @@ namespace {
             Features::Add(&FogOfWar::Instance());
             Features::Add(&Navigation::Instance());
             Features::Add(&NavigationTrail::Instance());
-            Features::Add(&TargetFrame::Instance());
             Features::Add(&Nameplates::Instance());
             Features::Add(&CombatText::Instance());
             Features::Add(&WorldCompletion::Instance());
@@ -50,6 +49,7 @@ namespace {
             Features::Add(&ChatPane::Instance());
             Features::Add(&ActionBar::Instance());
             Features::Add(&PetBar::Instance());
+            Features::Add(&TargetFrame::Instance());
             Features::Add(&QuestTracker::Instance());
             Features::Add(&DailyPage::Instance());
             Features::Add(&UnitFrames::Instance());

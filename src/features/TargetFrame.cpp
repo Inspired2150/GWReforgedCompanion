@@ -25,7 +25,6 @@
 #include "../core/Settings.h"
 #include "../core/SkillTooltip.h"
 #include "../core/Textures.h"
-#include "../core/WorldSnapshot.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/EffectIcon.h"
 #include "../ui/GwUi.h"
@@ -573,49 +572,10 @@ namespace {
     };
     NativeMonitor player_monitor{L"SkillWarmup"}, target_monitor{L"SkillMonitor"}, damage_monitor{L"DamageMonitor"};
     GameFrame game_display{2044388929u};
-
-    bool VisibleTreeRect(GW::UI::Frame* frame, ImVec2& min, ImVec2& max)
-    {
-        if (!frame) {
-            return false;
-        }
-        bool any = false;
-        if (frame->IsCreated() && !frame->IsBeingDestroyed() && frame->IsVisible()) {
-            const auto top_left = frame->position.GetTopLeftOnScreen(frame);
-            const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
-            if (bottom_right.x > top_left.x && bottom_right.y > top_left.y) {
-                min = {top_left.x, top_left.y};
-                max = {bottom_right.x, bottom_right.y};
-                any = true;
-            }
-        }
-        for (auto& relation : frame->relation.children) {
-            auto* child = relation.GetFrame();
-            if (!child) {
-                continue;
-            }
-            ImVec2 child_min{}, child_max{};
-            if (VisibleTreeRect(child, child_min, child_max)) {
-                if (!any) {
-                    min = child_min;
-                    max = child_max;
-                    any = true;
-                }
-                else {
-                    min.x = std::min(min.x, child_min.x);
-                    min.y = std::min(min.y, child_min.y);
-                    max.x = std::max(max.x, child_max.x);
-                    max.y = std::max(max.y, child_max.y);
-                }
-            }
-        }
-        return any;
-    }
 } // namespace
 
 void TargetFrame::Init()
 {
-    WorldSnapshot::Init();
     Settings::Register("Target Frame", &options);
     using Message = GW::UI::UIMessage;
     for (const auto message : {Message::kAgentSkillStartedCast, Message::kAgentSkillActivated, Message::kAgentSkillCancelled, Message::kAgentSkillInterrupted}) {
@@ -629,7 +589,6 @@ void TargetFrame::Init()
 
 void TargetFrame::Shutdown()
 {
-    WorldSnapshot::SetWanted(&options, false);
     GW::UI::RemoveUIMessageCallback(&cast_entry);
     player_monitor.Hide(false);
     target_monitor.Hide(false);
@@ -709,28 +668,6 @@ void TargetFrame::Draw(IDirect3DDevice9*)
 {
     visible = options.visible;
     lock_move = options.lock_move;
-    const bool hide_game_display = options.visible && options.hide_game_display && GW::Agents::GetTargetId();
-    WorldSnapshot::SetWanted(&options, hide_game_display);
-    if (hide_game_display) {
-        if (auto* world = WorldSnapshot::Take()) {
-            if (auto* frame = game_display.Find()) {
-                ImVec2 min{}, max{};
-                if (VisibleTreeRect(frame, min, max)) {
-                    min.x -= 2.f;
-                    min.y -= 2.f;
-                    max.x += 2.f;
-                    max.y += 2.f;
-                    const auto display = ImGui::GetIO().DisplaySize;
-                    ImGui::GetBackgroundDrawList()->AddImage(world, min, max, {min.x / display.x, min.y / display.y}, {max.x / display.x, max.y / display.y});
-                    static bool logged = false;
-                    if (!logged) {
-                        logged = true;
-                        Log::Log("target display: patched world over %.0f,%.0f-%.0f,%.0f", min.x, min.y, max.x, max.y);
-                    }
-                }
-            }
-        }
-    }
     if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
         return;
     }

@@ -13,7 +13,6 @@
 #include "../core/Log.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
-#include "../core/WorldSnapshot.h"
 #include "../core/WorldView.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
@@ -434,139 +433,6 @@ namespace {
         }
     }
 
-    GW::UI::Frame* FindGameFrame()
-    {
-        for (uint32_t id = 1; id < 4096; id++) {
-            auto* frame = GW::UI::GetFrameById(id);
-            if (frame && frame->IsCreated() && frame->relation.frame_hash_id == 2044388929u) {
-                auto* parent = frame->relation.GetParent();
-                if (parent && parent->IsCreated() && !parent->IsBeingDestroyed()) {
-                    return parent;
-                }
-            }
-        }
-        return nullptr;
-    }
-
-    bool VisibleTreeRect(GW::UI::Frame* frame, ImVec2& min, ImVec2& max)
-    {
-        if (!frame) {
-            return false;
-        }
-        bool any = false;
-        if (frame->IsCreated() && !frame->IsBeingDestroyed() && frame->IsVisible()) {
-            const auto top_left = frame->position.GetTopLeftOnScreen(frame);
-            const auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
-            if (bottom_right.x > top_left.x && bottom_right.y > top_left.y) {
-                min = {top_left.x, top_left.y};
-                max = {bottom_right.x, bottom_right.y};
-                any = true;
-            }
-        }
-        for (auto& relation : frame->relation.children) {
-            auto* child = relation.GetFrame();
-            if (!child) {
-                continue;
-            }
-            ImVec2 child_min{}, child_max{};
-            if (VisibleTreeRect(child, child_min, child_max)) {
-                if (!any) {
-                    min = child_min;
-                    max = child_max;
-                    any = true;
-                }
-                else {
-                    min.x = std::min(min.x, child_min.x);
-                    min.y = std::min(min.y, child_min.y);
-                    max.x = std::max(max.x, child_max.x);
-                    max.y = std::max(max.y, child_max.y);
-                }
-            }
-        }
-        return any;
-    }
-
-    void PatchOverheadBars(ImDrawList* list, IDirect3DTexture9* world, const std::set<uint32_t>& enemies)
-    {
-        auto* game = FindGameFrame();
-        if (!game || !world) {
-            return;
-        }
-        const auto display = ImGui::GetIO().DisplaySize;
-        for (auto& relation : game->relation.children) {
-            auto* child = relation.GetFrame();
-            if (!child || !child->IsCreated() || child->IsBeingDestroyed() || child->template_type != 7) {
-                continue;
-            }
-            const auto offset = child->child_offset_id;
-            if (offset < 0x2000000u || offset >= 0x2001000u || !enemies.contains(offset - 0x2000000u)) {
-                continue;
-            }
-            ImVec2 min{}, max{};
-            if (!VisibleTreeRect(child, min, max)) {
-                continue;
-            }
-            min.x -= 2.f;
-            min.y -= 2.f;
-            max.x += 2.f;
-            max.y += 2.f;
-            list->AddImage(world, min, max, {min.x / display.x, min.y / display.y}, {max.x / display.x, max.y / display.y});
-            static int logged = 0;
-            if (logged < 12) {
-                logged++;
-                Log::Log("nameplates: patched world over frame %u (agent %u) at %.0f,%.0f-%.0f,%.0f", child->frame_id, offset - 0x2000000u, min.x, min.y, max.x, max.y);
-            }
-        }
-    }
-
-    bool UnderHash(const GW::UI::Frame* frame, const uint32_t hash)
-    {
-        for (const auto* at = frame; at; at = at->relation.GetParent()) {
-            if (at->relation.frame_hash_id == hash) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    void LogGameChildren()
-    {
-        GW::UI::Frame* target_display = nullptr;
-        for (uint32_t id = 1; id < 4096 && !target_display; id++) {
-            auto* frame = GW::UI::GetFrameById(id);
-            if (frame && frame->IsCreated() && frame->relation.frame_hash_id == 2044388929u) {
-                target_display = frame;
-            }
-        }
-        if (!target_display) {
-            Log::Log("nameplates: no target display for game child probe");
-            return;
-        }
-        auto* game = target_display->relation.GetParent();
-        if (!game) {
-            Log::Log("nameplates: target display has no game parent");
-            return;
-        }
-        Log::Log("nameplates: small children of game frame %u:", game->frame_id);
-        int lines = 0;
-        for (auto& relation : game->relation.children) {
-            auto* child = relation.GetFrame();
-            if (!child || !child->IsCreated() || child->IsBeingDestroyed() || (lines >= 100)) {
-                continue;
-            }
-            const auto top_left = child->position.GetTopLeftOnScreen(child);
-            const auto bottom_right = child->position.GetBottomRightOnScreen(child);
-            const auto width = bottom_right.x - top_left.x, height = bottom_right.y - top_left.y;
-            if (width > 400.f || height > 60.f || (!child->IsVisible() && child->template_type != 7)) {
-                continue;
-            }
-            Log::Log("nameplates:   game child %4u offset %u hash %10u type %u/%u %s rect %.0f,%.0f-%.0f,%.0f (%.0f x %.0f)", child->frame_id, child->child_offset_id, child->relation.frame_hash_id, child->type,
-                     child->template_type, child->IsVisible() ? "visible" : "hidden", top_left.x, top_left.y, bottom_right.x, bottom_right.y, width, height);
-            lines++;
-        }
-        Log::Log("nameplates: %d small game children", lines);
-    }
-
     bool UnderKnownMonitor(const GW::UI::Frame* frame)
     {
         for (const auto* at = frame; at; at = at->relation.GetParent()) {
@@ -631,7 +497,6 @@ namespace {
 
 void Nameplates::Init()
 {
-    WorldSnapshot::Init();
     native_map = GW::Map::GetMapID();
     Settings::Register("Nameplates", &options);
     CompanionWindow::RegisterPage(Name(), Icon(), "Enemy health and casts above creatures in the world", DrawSettings, 13.2f);
@@ -736,24 +601,8 @@ void Nameplates::Update(float)
                 break;
             }
         }
-        int visible_descendants = 0;
-        if (display_found) {
-            for (uint32_t id = 1; id < 4096; id++) {
-                const auto* frame = GW::UI::GetFrameById(id);
-                if (frame && frame->IsCreated() && frame->IsVisible() && frame->relation.frame_hash_id != 2044388929u && UnderHash(frame, 2044388929u)) {
-                    visible_descendants++;
-                }
-            }
-        }
-        Log::Log("nameplates: target %u name_properties 0x%X, target display frame %s/%s, visible descendants %d", focus, agent ? static_cast<unsigned>(agent->name_properties) : 0u,
-                 display_found ? "found" : "missing", display_visible ? "visible" : "hidden", visible_descendants);
-        static int game_child_logs = 0;
-        static ULONGLONG next_game_child_log = 0;
-        if (game_child_logs < 3 && now >= next_game_child_log) {
-            next_game_child_log = now + 5000;
-            game_child_logs++;
-            LogGameChildren();
-        }
+        Log::Log("nameplates: target %u name_properties 0x%X, target display frame %s/%s", focus, agent ? static_cast<unsigned>(agent->name_properties) : 0u,
+                 display_found ? "found" : "missing", display_visible ? "visible" : "hidden");
         std::vector<PlateAnchor> anchors;
         {
             std::scoped_lock lock(anchors_mutex);
@@ -783,9 +632,7 @@ void Nameplates::Update(float)
 
 void Nameplates::Draw(IDirect3DDevice9*)
 {
-    const bool can_show = CanShow();
-    WorldSnapshot::SetWanted(&options, options.replace_native && can_show);
-    if (!can_show) {
+    if (!CanShow()) {
         return;
     }
     const auto projection = WorldView::MakeProjection();
@@ -900,24 +747,20 @@ void Nameplates::Draw(IDirect3DDevice9*)
         used.push_back(box);
         positioned.push_back({plate, box, std::move(layout)});
     }
-    if (options.replace_native) {
-        if (auto* world = WorldSnapshot::Take()) {
-            std::set<uint32_t> enemies;
-            {
-                std::scoped_lock lock(tags_mutex);
-                enemies = suppressed;
-            }
-            PatchOverheadBars(list, world, enemies);
-        }
-    }
     for (auto it = positioned.rbegin(); it != positioned.rend(); ++it) {
         PaintPlate(list, it->plate, it->box, size, it->layout);
+    }
+    static ULONGLONG next_render_diagnostic = 0;
+    if (now >= next_render_diagnostic) {
+        next_render_diagnostic = now + 2000;
+        if (const auto* target_agent = GW::Agents::GetTarget()) {
+            Log::Log("nameplates: render target %u name_properties 0x%X", target_agent->agent_id, static_cast<unsigned>(target_agent->name_properties));
+        }
     }
 }
 
 void Nameplates::Shutdown()
 {
-    WorldSnapshot::SetWanted(&options, false);
     GW::UI::RemoveUIMessageCallback(&native_entry);
     std::set<uint32_t> restore;
     {

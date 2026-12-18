@@ -4557,7 +4557,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     visible = options.visible;
     window_open.store(false);
     const auto world_behind = WorldSnapshot::Take(); // the screen before the game's interface, if it was asked for last frame
-    WorldSnapshot::SetWanted(&options, false);
+    WorldSnapshot::Want(false);
     if (!options.visible || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
         return;
     }
@@ -4621,7 +4621,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         shown_page = page;
     }
     window_open.store(true);
-    WorldSnapshot::SetWanted(&options, true);
+    WorldSnapshot::Want(true);
     // each page of the window is lettered and shaded as its own settings say
     const WindowLooks::Use use(page == HeroPage::Build      ? BuildPage::Instance().Look()
                                : page == HeroPage::Quests   ? QuestPage::Instance().Look()
