@@ -574,6 +574,35 @@ namespace {
     NativeMonitor player_monitor{L"SkillWarmup"}, target_monitor{L"SkillMonitor"}, damage_monitor{L"DamageMonitor"};
     GameFrame game_display{2044388929u, true};
 
+    struct GameWindowHider {
+        bool hidden = false;
+        bool known = false;
+        bool restore_visible = true;
+
+        void SetHidden(const bool hide)
+        {
+            const auto* position = GW::UI::GetWindowPosition(GW::UI::WindowID_TargetDisplay);
+            const bool visible = position && position->visible();
+            if (hide) {
+                if (!known) {
+                    restore_visible = visible;
+                    known = true;
+                }
+                if (visible) {
+                    GW::UI::SetWindowVisible(GW::UI::WindowID_TargetDisplay, false);
+                    hidden = true;
+                }
+            }
+            else if (hidden) {
+                if (restore_visible) {
+                    GW::UI::SetWindowVisible(GW::UI::WindowID_TargetDisplay, true);
+                }
+                hidden = false;
+            }
+        }
+    };
+    GameWindowHider target_display_window;
+
     bool InTargetDisplay(const GW::UI::Frame* frame)
     {
         int steps = 0;
@@ -620,6 +649,7 @@ void TargetFrame::Shutdown()
 {
     GW::UI::RemoveFrameUIMessageCallback(&render_entry);
     GW::UI::RemoveUIMessageCallback(&cast_entry);
+    target_display_window.SetHidden(false);
     player_monitor.Hide(false);
     target_monitor.Hide(false);
     damage_monitor.Hide(false);
@@ -687,9 +717,11 @@ void TargetFrame::Update(float)
             const auto life = static_cast<ULONGLONG>(std::clamp(options.incoming_seconds, 1.f, 20.f) * 1000.f);
             std::erase_if(incoming, [now, life](const Hit& hit) { return !options.incoming_skills || now - hit.time >= life; });
         }
+        const bool hide_game_display = options.visible && options.hide_game_display;
+        target_display_window.SetHidden(hide_game_display);
         // without a target the game has nothing to show, so there is nothing to bring back either
         if (GW::Agents::GetTargetId()) {
-            game_display.SetHidden(options.visible && options.hide_game_display);
+            game_display.SetHidden(hide_game_display);
         }
     }
 }
