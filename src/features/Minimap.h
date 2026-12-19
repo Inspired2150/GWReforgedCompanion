@@ -26,9 +26,11 @@ public:
         bool visible = true;
         bool lock_move = false;
         bool docked = true;      // held in the bottom right corner instead of floating where you drag it
-        float width = 362.f;
-        float height = 363.f;
-        bool pixel_layout = false;
+        static constexpr float default_width = 468.f;
+        static constexpr float default_height = 222.f;
+        float width = default_width;
+        float height = default_height;
+        bool wide_layout = false;
         float bottom = 36.f;     // how far above the bottom edge it sits when docked
         bool show_zone_name = true;
         bool show_bag_slots = true; // a dot for every slot of your bags, lit where one is filled, to the left of the map

@@ -1363,13 +1363,12 @@ void DamageMeter::Draw(IDirect3DDevice9*)
     const float width = map ? display.x - map->x : std::floor(400.f * screen);
     ImGui::SetNextWindowPos({display.x, top}, ImGuiCond_FirstUseEver, {1.f, 1.f});
     ImGui::SetNextWindowSize({width, std::floor(250.f * screen)}, ImGuiCond_FirstUseEver);
-    // Keep an existing locked stack clear of the taller map. Leave freely
-    // positioned meters and custom sizes alone.
+    // Keep the locked right-edge stack together when the map shrinks as well as
+    // when it grows. Preserve the meter's height and leave floating meters alone.
     if (const auto meter = ImGui::FindWindowByName("Damage Meter"); map && meter && options.lock_move &&
-        std::abs(meter->Pos.x + meter->Size.x - display.x) <= 6.f && meter->Pos.y < top && meter->Pos.y + meter->Size.y > top) {
+        std::abs(meter->Pos.x + meter->Size.x - display.x) <= 6.f) {
         ImGui::SetNextWindowPos({display.x, top}, ImGuiCond_Always, {1.f, 1.f});
-        if (std::abs(meter->Size.x - 362.f * display.y / 1080.f) <= 5.f)
-            ImGui::SetNextWindowSize({width, meter->Size.y});
+        ImGui::SetNextWindowSize({width, meter->Size.y});
     }
     ImGui::SetNextWindowSizeConstraints({std::floor(260.f * screen), std::floor(110.f * screen)}, {FLT_MAX, FLT_MAX});
     GwUi::PushTheme();

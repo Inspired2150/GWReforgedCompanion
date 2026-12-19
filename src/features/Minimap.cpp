@@ -559,10 +559,13 @@ namespace {
 
 void Minimap::Update(float)
 {
-    if (!options.pixel_layout) {
-        if (options.width == 362.f && options.height == 171.f)
-            options.height = 363.f;
-        options.pixel_layout = true;
+    if (!options.wide_layout) {
+        // Migrate only the old defaults. A later manual resize to a square must stick.
+        if (options.width == 362.f && (options.height == 363.f || options.height == 171.f)) {
+            options.width = Options::default_width;
+            options.height = Options::default_height;
+        }
+        options.wide_layout = true;
     }
     // The game shows its compass again on its own now and then, so keep it hidden while ours is up
     SetGameMinimapHidden(options.visible && options.hide_game_minimap);
