@@ -26,7 +26,7 @@ namespace {
     using Msg = GW::UI::UIMessage;
     using GW::UI::GetChildFrame;
     enum class Mode { Buy, Craft, Customize, Sell };
-    enum class Action { Select, Submit, Quick, Switch, Close, Native, Junk };
+    enum class Action { Select, Submit, Quick, Switch, Close, Native, Junk, Confirm, Cancel };
     struct Row {
         uint32_t id, model, frame, quantity, bag;
         std::optional<unsigned> price;
@@ -38,6 +38,8 @@ namespace {
         size_t active = 0;
         std::vector<Row> rows;
         bool can_submit = false, busy = false, selection_failed = false;
+        uint32_t question = 0;
+        Row sale{};
     };
     struct Command {
         Action action;
@@ -53,6 +55,7 @@ namespace {
     ULONGLONG double_click_until = 0;
     // Let the game own input while a native confirmation or quantity picker is up.
     uint32_t confirming = 0;
+    std::optional<Command> rare_sale;
     std::vector<uint32_t> before_submit;
     uint32_t prompt = 0;
     bool was_disabled = false;
@@ -91,6 +94,7 @@ namespace {
         if (!shop.vendor) {
             command.reset();
             double_click.reset();
+            rare_sale.reset();
         }
         snapshot = std::move(shop);
     }
@@ -318,11 +322,16 @@ namespace {
         return frame->template_type == 4 || parent == vendor || parent == vendor->relation.GetParent();
     }
 
-    void Submit(Frame* vendor, Frame* button, bool rare_sale)
+    void Submit(Frame* vendor, Frame* button, const Command* rare)
     {
         const auto id = vendor->frame_id;
-        if (rare_sale && vendor->IsHidden() && !GW::UI::SetFrameVisible(vendor, true))
+        if (rare) {
+            rare_sale = *rare;
+            submitted_at = GetTickCount64();
+            cooldown = submitted_at + 500;
+            GW::UI::ButtonClick(button);
             return;
+        }
         before_submit.clear();
         for (uint32_t i = 1; i < 8192; ++i) {
             const auto frame = GW::UI::GetFrameById(i);
@@ -335,10 +344,62 @@ namespace {
         submitted_at = GetTickCount64();
         cooldown = submitted_at + 500;
         // Never answer a confirmation on the player's behalf.
-        const bool sent = GW::UI::ButtonClick(button);
-        Log::Log("vendor: submitted button, rare %d sent %d pending %u", rare_sale, sent, confirming);
-        if (rare_sale && GW::UI::GetFrameByLabel(L"Vendor") == vendor && Valid(vendor) && vendor->IsVisible())
-            GW::UI::SetFrameVisible(vendor, false);
+        GW::UI::ButtonClick(button);
+    }
+
+    // The rare-item question is a child of Sell, so hiding the shop also hides
+    // its buttons. Mirror the question and forward only an explicit answer.
+    bool SaleQuestion(Frame* vendor, Frame* page, const Shop& shop, const std::optional<Command>& answer)
+    {
+        if (!rare_sale)
+            return false;
+        const auto sale = *rare_sale;
+        if (sale.vendor != shop.vendor || sale.page != shop.page || shop.tabs[shop.active] != Mode::Sell) {
+            rare_sale.reset();
+            return false;
+        }
+        const auto dialog = GetChildFrame(page, 6);
+        if (!Valid(dialog) || !dialog->IsVisible()) {
+            if (GetTickCount64() - submitted_at < 400)
+                return true;
+            rare_sale.reset();
+            return false;
+        }
+        const auto yes = GetChildFrame(dialog, 6);
+        const auto no = GetChildFrame(dialog, 4);
+        const auto& row = sale.row;
+        const auto item = GW::Items::GetItemById(row.id);
+        const auto source = GW::UI::GetFrameById(row.frame);
+        if (!Valid(yes) || !Valid(no) || !yes->IsVisible() || !no->IsVisible() ||
+            !Valid(GetChildFrame(dialog, 0)) || !Valid(GetChildFrame(dialog, 1)) ||
+            !item || !item->bag || static_cast<unsigned>(item->bag->bag_id()) != row.bag ||
+            item->model_id != row.model || item->quantity != row.quantity || shop.selected != row.id ||
+            !InPage(source, page) || IconId(source) != row.id || Price(source, Mode::Sell, item) != row.price) {
+            rare_sale.reset();
+            bypass = shop.vendor;
+            Restore(vendor);
+            return true;
+        }
+        if (answer && answer->vendor == shop.vendor && answer->page == shop.page &&
+            answer->tab == dialog->frame_id && answer->row.id == row.id &&
+            (answer->action == Action::Confirm || answer->action == Action::Cancel)) {
+            const auto button = answer->action == Action::Confirm ? yes : no;
+            if (!button->IsDisabled()) {
+                rare_sale.reset();
+                cooldown = GetTickCount64() + 500;
+                GW::UI::ButtonClick(button);
+                std::lock_guard lock(guard);
+                snapshot.question = 0;
+                snapshot.busy = true;
+                snapshot.can_submit = false;
+            }
+        }
+        else {
+            std::lock_guard lock(guard);
+            snapshot.question = dialog->frame_id;
+            snapshot.sale = row;
+        }
+        return true;
     }
 
     bool WaitingForDialog(Frame* vendor, ULONGLONG now)
@@ -429,7 +490,7 @@ namespace {
         else if (cmd.action == Action::Submit && shop.can_submit && wanted.id == shop.selected && wanted.price) {
             const auto price = Price(row, mode, item);
             if (price == wanted.price || (!price && mode == Mode::Buy && wanted.estimated && wanted.price == 2u * item->value))
-                Submit(vendor, Button(page, false), mode == Mode::Sell && (item->interaction & 0x20010u));
+                Submit(vendor, Button(page, false), mode == Mode::Sell && (item->interaction & 0x20010u) ? &cmd : nullptr);
         }
     }
 } // namespace
@@ -507,6 +568,8 @@ void Update(bool enabled)
     const auto page = GetChildFrame(tabs, static_cast<unsigned>(shop.active));
     const auto action = Button(page, false);
     shop.selected = IconId(Detail(page));
+    if (SaleQuestion(vendor, page, shop, request))
+        return;
     if (pending_item == shop.selected)
         pending_item = 0;
     if (pending_item) {
@@ -698,6 +761,7 @@ void Draw()
     if (ImGui::Begin("Vendor##companion", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse)) {
         const Canvas c{ImGui::GetWindowDrawList(), ImGui::GetWindowPos(), u};
         const auto d = c.dl;
+        ImGui::BeginDisabled(shop.question != 0);
         c.Image("gw2/inventory/window.png", 57,69,540,680, IM_COL32(136,161,164,241));
         d->AddRectFilledMultiColor(c.At(58,78), c.At(585,711), IM_COL32(1,9,10,208), IM_COL32(7,14,17,150), IM_COL32(10,9,8,105), IM_COL32(7,10,11,190));
         c.Image("gw2/inventory/cloud_wash.png",57,80,529,615,IM_COL32(103,120,128,100));
@@ -707,7 +771,7 @@ void Draw()
         c.Text(190,54,14,mode == Mode::Buy ? "Merchant" : Label(mode));
         const bool close = c.Hit("##close", 550,50,24,24);
         c.Image(ImGui::IsItemHovered() ? "gw2/inventory/close_hover.png" : "gw2/inventory/close.png",548,48,28,28);
-        if (close || (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape,false)))
+        if (close || (!shop.question && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape,false)))
             send(Action::Close);
         if (c.Hit("##original",520,51,22,22))
             send(Action::Native);
@@ -828,6 +892,34 @@ void Draw()
             send(Action::Junk);
         if (c.Button(Label(mode),568-w,670,w,selected && selected->price && shop.can_submit))
             send(Action::Submit,*selected);
+        ImGui::EndDisabled();
+        if (shop.question) {
+            ImGui::SetCursorScreenPos(c.At(0,0));
+            if (ImGui::BeginChild("##sale_question", {601*u,749*u}, 0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse)) {
+                const Canvas q{ImGui::GetWindowDrawList(), c.origin, u};
+                q.dl->AddRectFilled(q.At(17,39),q.At(587,710),IM_COL32(0,0,0,144));
+                q.dl->AddRectFilled(q.At(100,284),q.At(550,444),IM_COL32(10,15,17,255));
+                q.Image("gw2/inventory/cloud_wash.png",100,284,450,160,IM_COL32(112,139,145,145));
+                q.dl->AddRect(q.At(100,284),q.At(550,444),IM_COL32(169,153,119,255));
+                q.Text(120,301,19,"Sell this item?",IM_COL32(255,235,185,255));
+                const auto item = GW::Items::GetItemById(shop.sale.id);
+                bool ready = false;
+                if (item && item->model_id == shop.sale.model && item->quantity == shop.sale.quantity) {
+                    if (const auto icon = InventoryWindow::ShopIcon(item))
+                        q.dl->AddImage(icon,q.At(120,339),q.At(166,385));
+                    const auto& name = InventoryWindow::ShopText(item->complete_name_enc ? item->complete_name_enc : item->name_enc);
+                    ready = !name.empty() && shop.sale.price.has_value();
+                    q.dl->AddText(Fonts::Quest(),15*u,q.At(179,338),ItemTools::RarityColor(item),name.c_str(),nullptr,352*u);
+                    if (ready)
+                        q.Money(250,403,*shop.sale.price);
+                }
+                if (q.Button("Yes",369,399,75,ready))
+                    send(Action::Confirm,shop.sale,shop.question);
+                if (q.Button("No",453,399,75,true) || ImGui::IsKeyPressed(ImGuiKey_Escape,false))
+                    send(Action::Cancel,shop.sale,shop.question);
+            }
+            ImGui::EndChild();
+        }
     }
     ImGui::End();
     ImGui::PopStyleVar(3);

@@ -52,6 +52,8 @@ namespace {
 
     // The game's inventory window and the frame of its character model have hashes that stay the same; their ids do not,
     // for the frames are made again each time the window opens.
+    // Large merchant lists can push the next inventory and bag frames above 4095.
+    constexpr uint32_t InventoryFrameLimit = 8192;
     constexpr uint32_t WINDOW_HASH = 2874675009u;
     constexpr uint32_t MODEL_HASH = 1747576232u;
 
@@ -141,7 +143,7 @@ namespace {
 
     GW::UI::Frame* FindByHash(const uint32_t hash, const GW::UI::Frame* inside = nullptr)
     {
-        for (uint32_t id = 1; id < 4096; id++) {
+        for (uint32_t id = 1; id < InventoryFrameLimit; id++) {
             const auto frame = GW::UI::GetFrameById(id);
             if (Shown(frame) && frame->relation.frame_hash_id == hash && (!inside || Within(frame, inside))) {
                 return frame;
@@ -1044,7 +1046,7 @@ namespace {
             // Every tab is a container with a button inside it, both as big as a tab; the selected one has a different
             // child. Tabs are told apart by where they stand, and it is the button that takes the click.
             std::vector<std::pair<float, GW::UI::Frame*>> found;
-            for (uint32_t id = 1; id < 4096; id++) {
+            for (uint32_t id = 1; id < InventoryFrameLimit; id++) {
                 const auto frame = GW::UI::GetFrameById(id);
                 if (!Shown(frame) || !Within(frame, window) || frame == window) {
                     continue;
@@ -2997,7 +2999,7 @@ namespace {
             Log::Log("bank window: the vault box is shown (storage open %d)", GW::Items::GetIsStorageOpen() ? 1 : 0);
             // every frame of its title bar, hidden or not, to tell the close button from the rest
             const auto window_top = bank_frame->position.GetTopLeftOnScreen(bank_frame);
-            for (uint32_t id = 1; id < 4096; id++) {
+            for (uint32_t id = 1; id < InventoryFrameLimit; id++) {
                 const auto frame = GW::UI::GetFrameById(id);
                 if (!frame || !frame->IsCreated() || frame->IsBeingDestroyed() || frame == bank_frame || !Within(frame, bank_frame)) {
                     continue;
@@ -4089,7 +4091,7 @@ namespace {
         if (of != window || frames++ % 30 == 0) {
             of = window;
             controls.clear();
-            for (uint32_t id = 1; id < 4096; id++) {
+            for (uint32_t id = 1; id < InventoryFrameLimit; id++) {
                 const auto frame = GW::UI::GetFrameById(id);
                 if (!frame || frame == window || !Shown(frame)) {
                     continue;
@@ -4399,7 +4401,7 @@ void InventoryWindow::Update(float)
                 PressKey(GW::UI::ControlAction_ToggleInventoryWindow);
             }
             GW::UI::Frame* bags = nullptr;
-            for (uint32_t id = 1; id < 4096 && !bags; ++id) {
+            for (uint32_t id = 1; id < InventoryFrameLimit && !bags; ++id) {
                 const auto frame = GW::UI::GetFrameById(id);
                 if (frame && frame->IsCreated() && !frame->IsBeingDestroyed() && frame->relation.frame_hash_id == BAGS_HASH) {
                     bags = frame;
@@ -4461,7 +4463,7 @@ void InventoryWindow::Update(float)
         // Our window takes the place of the game's: it is up while the game's window exists (its key, B, makes and unmakes it), and the
         // game's is kept out of sight meanwhile
         GW::UI::Frame* game_bags = nullptr;
-        for (uint32_t id = 1; id < 4096 && !game_bags; id++) {
+        for (uint32_t id = 1; id < InventoryFrameLimit && !game_bags; id++) {
             const auto frame = GW::UI::GetFrameById(id);
             if (frame && frame->IsCreated() && !frame->IsBeingDestroyed() && frame->relation.frame_hash_id == BAGS_HASH) {
                 game_bags = frame;
@@ -4503,7 +4505,7 @@ void InventoryWindow::Update(float)
         const bool in_bank = bank_open.load() && cursor.x >= bank_rect[0].load() && cursor.x < bank_rect[2].load() && cursor.y >= bank_rect[1].load() && cursor.y < bank_rect[3].load();
         const bool in_bags = bags_shown.load() && cursor.x >= bags_rect[0].load() && cursor.x < bags_rect[2].load() && cursor.y >= bags_rect[1].load() && cursor.y < bags_rect[3].load();
         if (GetTickCount64() >= upgrade_busy_until.load() && (in_inventory || in_bank || in_bags)) {
-            for (uint32_t id = 1; id < 4096; id++) {
+            for (uint32_t id = 1; id < InventoryFrameLimit; id++) {
                 const auto frame = GW::UI::GetFrameById(id);
                 if (!frame || !frame->IsVisible() || frame->template_type != 2 || frame->child_offset_id != 0xFFFFFFFFu) {
                     continue;
