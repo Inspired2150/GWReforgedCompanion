@@ -124,17 +124,127 @@ namespace
         return frame && frame->IsCreated() && !frame->IsBeingDestroyed() && frame->IsVisible();
     }
 
+    // The bounty queue raises kDialogueMessageUpdated without sending a
+    // kOnScreenMessage. Its panel contains one text control per reward.
+    GW::UI::Frame *NoticePanel(ULONGLONG now)
+    {
+        constexpr uint32_t queue_hash = 2464483101u;
+        static uint32_t queue_id = 0;
+        static ULONGLONG next_search = 0;
+        auto queue = queue_id ? GW::UI::GetFrameById(queue_id) : nullptr;
+        if (!queue || queue->relation.frame_hash_id != queue_hash) {
+            if (now < next_search)
+                return nullptr;
+            next_search = now + 1000;
+            queue_id = 0;
+            for (uint32_t id = 1; id < 4096; ++id) {
+                queue = GW::UI::GetFrameById(id);
+                if (queue && queue->relation.frame_hash_id == queue_hash) {
+                    queue_id = id;
+                    break;
+                }
+            }
+        }
+        if (!queue_id || !Shown(queue))
+            return nullptr;
+        const auto panel = GW::UI::GetChildFrame(queue, 0);
+        return Shown(panel) && panel->template_type == 4 ? panel : nullptr;
+    }
+
+    // Copy the label while the native control is still valid. Never keep
+    // game-owned strings or control pointers for the render thread.
+    bool CopyNoticeText(GW::UI::Frame *label, wchar_t (&buffer)[1024])
+    {
+        __try {
+            const auto text = static_cast<GW::MultiLineTextLabelFrame *>(label)->GetDecodedLabel();
+            if (!text || !*text)
+                return false;
+            const auto length = wcsnlen(text, 1024);
+            if (length == 1024)
+                return false;
+            wmemcpy(buffer, text, length + 1);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            return false;
+        }
+    }
+
+    void ReadNotice(ULONGLONG now, DialogueViews &views)
+    {
+        static uint32_t current_id = 0;
+        static ULONGLONG next_read = 0;
+        static std::string body;
+        const auto panel = NoticePanel(now);
+        if (!panel) {
+            current_id = 0;
+            return;
+        }
+        const auto a = panel->position.GetTopLeftOnScreen(panel);
+        const auto b = panel->position.GetBottomRightOnScreen(panel);
+        if (!(b.x > a.x && b.y > a.y))
+            return;
+        for (const auto &existing : views) {
+            if (!existing.body.empty() && existing.min.x == a.x && existing.min.y == a.y)
+                return;
+        }
+        if (panel->frame_id != current_id || now >= next_read) {
+            next_read = now + 100;
+            struct Row {
+                float y;
+                std::string text;
+            };
+            std::vector<Row> rows;
+            const bool was_empty = body.empty();
+            body.clear();
+            // Row offsets do not indicate display order. Match labels under
+            // this panel only, then sort by their actual screen positions.
+            for (uint32_t id = 1; id < 4096; ++id) {
+                const auto label = GW::UI::GetFrameById(id);
+                if (!Shown(label) || label->template_type != 7)
+                    continue;
+                auto parent = GW::UI::GetParentFrame(label);
+                for (int level = 0; level < 2 && Shown(parent) && parent != panel; ++level)
+                    parent = GW::UI::GetParentFrame(parent);
+                if (parent != panel)
+                    continue;
+                const auto top = label->position.GetTopLeftOnScreen(label);
+                wchar_t buffer[1024];
+                if (!(top.y >= a.y && top.y < b.y) || !CopyNoticeText(label, buffer)) {
+                    rows.clear();
+                    break;
+                }
+                auto text = Text::Utf8(Text::StripTags(buffer));
+                if (!text.empty())
+                    rows.push_back({top.y, std::move(text)});
+            }
+            std::ranges::sort(rows, {}, &Row::y);
+            for (const auto &row : rows) {
+                if (!body.empty())
+                    body += '\n';
+                body += row.text;
+            }
+            if (current_id != panel->frame_id || was_empty != body.empty())
+                Log::Log("notice: panel %u, %zu rows, %.0f x %.0f", panel->frame_id, rows.size(), b.x - a.x, b.y - a.y);
+            current_id = panel->frame_id;
+        }
+        if (!body.empty())
+            views[2] = {{a.x, a.y}, {b.x, b.y}, {}, body};
+    }
+
     void UpdateDialogue()
     {
         const auto now = GetTickCount64();
-        if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading)
+        const bool loading = GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading;
+        if (loading)
             pending_dialogues.clear();
         std::erase_if(pending_dialogues, [now](const Dialogue &line) {
             return line.finished || !(line.notice ? options.style_notifications : options.style_dialogue) ||
                    (!line.label_id && now - line.received > (line.notice ? 15000 : 60000));
         });
         DialogueViews views{};
-        if (!pending_dialogues.empty() && GW::UI::GetIsUIDrawn() && !GW::Map::GetIsInCinematic() && !GW::UI::GetIsWorldMapShowing()) {
+        const bool hud = !loading && GW::UI::GetIsUIDrawn() && !GW::Map::GetIsInCinematic() && !GW::UI::GetIsWorldMapShowing();
+        if (hud && !pending_dialogues.empty()) {
             const std::array queues{GW::UI::GetFrameByLabel(L"NpcDialogue1"), GW::UI::GetFrameByLabel(L"NpcDialogue2"),
                                     GW::UI::GetFrameByLabel(L"NotifyText")};
             for (auto &line : pending_dialogues) {
@@ -176,6 +286,8 @@ namespace
                 views[match - queues.begin()] = {{a.x, a.y}, {b.x, b.y}, speaker, body, inset};
             }
         }
+        if (hud && options.style_notifications)
+            ReadNotice(now, views);
         std::lock_guard lock(guard);
         dialogue_views = std::move(views);
     }
