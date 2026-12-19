@@ -26,6 +26,7 @@ class ChatPane final : public Feature
         std::vector<Tab> tabs;
         int selected = 0;
         bool style_dialogue = true;
+        bool style_notifications = true;
     };
     const char *Name() const override { return "Chat"; }
     const char *Icon() const override { return ICON_FA_COMMENTS; }
