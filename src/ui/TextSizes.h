@@ -5,22 +5,22 @@
 // Base sizes before the panel's own scale. Multipliers preserve dynamic sizes.
 namespace TextSizes {
     inline float plateName = 14.f;
-    inline float plateHealth = 11.f;
-    inline float plateCast = 12.f;
+    inline float plateHealth = 14.f;
+    inline float plateCast = 14.3f;
     void Init();
     void Draw(std::string_view page);
 
     // Quest Tracker
-    inline float questTitle = 15.7f;
-    inline float questObjective = 15.7f;
-    inline float questLine = 14.5f;
-    inline float questSmall = 13.4f;
+    inline float questTitle = 21.4f;
+    inline float questObjective = 19.3f;
+    inline float questLine = 19.3f;
+    inline float questSmall = 18.f;
 
     // Chat
-    inline float chatHistory = 1.f;
-    inline float chatTab = 16.f;
-    inline float chatChannel = 16.f;
-    inline float chatInput = 16.f;
+    inline float chatHistory = 1.08f;
+    inline float chatTab = 18.1f;
+    inline float chatChannel = 16.7f;
+    inline float chatInput = 17.3f;
     inline float chatMenu = 16.f;
 
     // Quest Page
@@ -39,9 +39,9 @@ namespace TextSizes {
     inline float inventoryHead = 15.f;
     inline float inventoryTabs = 11.5f;
     inline float inventorySearch = 1.f;
-    inline float heroTitle = 30.f;
-    inline float heroLabel = 14.f;
-    inline float heroButton = 14.f;
+    inline float heroTitle = 29.4f;
+    inline float heroLabel = 14.8f;
+    inline float heroButton = 14.2f;
     inline float inventoryTitle = 27.f;
     inline float inventoryKey = 12.f;
     inline float bagLabel = 14.f;
@@ -79,17 +79,17 @@ namespace TextSizes {
     inline float friendsLocation = 15.f;
 
     // Action Bar
-    inline float energy = 17.f;
-    inline float cooldown = 20.f;
-    inline float skillKey = 13.f;
+    inline float energy = 25.6f;
+    inline float cooldown = 30.6f;
+    inline float skillKey = 19.5f;
     inline float weaponKey = 13.f;
     inline float effectCount = 1.f;
 
     // Experience Bar
-    inline float xp = 16.f;
+    inline float xp = 22.f;
 
     // Pet Bar
-    inline float petHealth = 13.5f;
+    inline float petHealth = 18.8f;
 
     // Target Frame
     inline float targetName = 14.5f;
@@ -122,7 +122,7 @@ namespace TextSizes {
     inline float skillNote = 14.f;
 
     // Minimap
-    inline float zone = 15.f;
+    inline float zone = 20.5f;
     inline float north = 1.f;
 
     // World Completion

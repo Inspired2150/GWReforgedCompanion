@@ -31,10 +31,10 @@ public:
         float width = default_width;
         float height = default_height;
         bool wide_layout = false;
-        float bottom = 36.f;     // how far above the bottom edge it sits when docked
+        float bottom = 32.f;     // how far above the bottom edge it sits when docked
         bool show_zone_name = true;
         bool show_bag_slots = true; // a dot for every slot of your bags, lit where one is filled, to the left of the map
-        float zoom = 2600.f;     // game units from the middle to the edge, of a square the same area as the map
+        float zoom = 7000.f;     // game units from the middle to the edge, of a square the same area as the map
         bool lock_rotation = true;      // north stays at the top instead of turning with the camera
         bool hide_game_minimap = true;  // the game's own compass is hidden while this one is showing
         bool show_terrain = true;
@@ -56,7 +56,7 @@ public:
         bool show_all_quests = true;
         bool show_toolbox_markers = true;
         float opacity = 0.88f;
-        float agent_size = 4.5f;
+        float agent_size = 5.1f;
         Colors::SettingColor ground_color = IM_COL32(86, 74, 56, 255);
         Colors::SettingColor background_color = IM_COL32(12, 11, 10, 255);
         std::array<RangeRing, 5> range_rings = {{
@@ -73,6 +73,7 @@ public:
     void Draw(IDirect3DDevice9*) override;
     void Shutdown() override;
     static std::optional<ImVec2> DockedOrigin();
+    static ImVec2 DisplaySize();
 
     // You, your party, hero flags and pings, for another map laid over the same ground (the mission map).
     static void DrawParty(ImDrawList* draw_list, const std::function<ImVec2(float, float)>& to_screen, const ImVec2& min, const ImVec2& max);

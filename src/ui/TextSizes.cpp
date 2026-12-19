@@ -149,7 +149,7 @@ namespace TextSizes {
                 open = true;
             }
             GwUi::SliderFloat(entry.label, &entry.value, entry.low, entry.high,
-                              entry.initial == 1.f ? "%.2fx" : "%.1f px",
+                              entry.low < 1.f ? "%.2fx" : "%.1f px",
                               "Base size before interface and panel scaling. Multipliers adjust the existing size.");
         }
         if (open) {

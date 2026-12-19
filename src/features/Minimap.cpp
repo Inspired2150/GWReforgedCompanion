@@ -651,14 +651,20 @@ namespace {
     }
 } // namespace
 
+ImVec2 Minimap::DisplaySize()
+{
+    const auto screen = HudLayout::Scale(ImGui::GetIO().DisplaySize.y);
+    return {std::floor(options.width * screen), std::floor(options.height * screen)};
+}
+
 std::optional<ImVec2> Minimap::DockedOrigin()
 {
     if (!options.visible || !options.docked)
         return std::nullopt;
     const auto display = ImGui::GetIO().DisplaySize;
     const auto screen = HudLayout::Scale(display.y);
-    return ImVec2{display.x - std::floor(options.width * screen),
-                  display.y - std::floor(options.bottom * screen) - std::floor(options.height * screen)};
+    const auto box = DisplaySize();
+    return ImVec2{display.x - box.x, display.y - std::floor(options.bottom * screen) - box.y};
 }
 
 void Minimap::Draw(IDirect3DDevice9*)
@@ -677,7 +683,7 @@ void Minimap::Draw(IDirect3DDevice9*)
     const auto scale = GwUi::Scale();
     const auto display = ImGui::GetIO().DisplaySize;
     const auto screen = HudLayout::Scale(display.y);
-    const ImVec2 box{std::floor(options.width * screen), std::floor(options.height * screen)};
+    const auto box = DisplaySize();
     if (const auto dock = DockedOrigin()) {
         ImGui::SetNextWindowPos(*dock, ImGuiCond_Always);
     }

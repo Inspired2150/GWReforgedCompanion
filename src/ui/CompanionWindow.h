@@ -18,13 +18,13 @@ public:
     struct Options {
         bool open = true;
         bool show_button = true;
-        float button_size = 48.f; // px on a 1080p screen
+        float button_size = 39.f; // px on a 1080p screen
         bool lock_button = false;
         float ui_scale = 1.15f;
-        float tooltip_delay = 0.3f; // seconds before a tooltip fades in
+        float tooltip_delay = 0.14f; // seconds before a tooltip fades in
         float tooltip_fade = 0.15f; // seconds the fading takes
         int tooltip_font = 0;       // 0 is the panels' font, see Fonts::TooltipFont
-        float tooltip_size = 1.f;
+        float tooltip_size = 1.2f;
         float tooltip_shade = 0.f;
         bool tooltip_below = false;
         float tooltip_distance = 30.f;

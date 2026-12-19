@@ -18,10 +18,10 @@ public:
         bool visible = true;
         bool lock_move = false;
         int style = 1;
-        float portrait_size = 62.f;
-        float frame_width = 190.f;
+        float portrait_size = 70.f;
+        float frame_width = 241.f;
         float frame_height = 40.f;
-        float spacing = 7.f;
+        float spacing = 3.f;
         // Frames are shown in groups of four, each in its own movable window: you plus your first three heroes, then the next four, and so on
         bool show_group_1 = true;
         bool show_group_2 = true;
@@ -37,13 +37,13 @@ public:
         bool show_profession_icons = true;
         bool show_names = false;
         bool show_energy = true;
-        float energy_height = 5.f;
+        float energy_height = 6.f;
         int health_text = 2; // 0 none, 1 percent, 2 current value, 3 both
-        float text_scale = 1.f;
+        float text_scale = 1.33f;
         bool show_debuffs = true;
         bool show_boons = true;
-        float aura_size = 21.f;
-        int icons_per_row = 12;
+        float aura_size = 19.f;
+        int icons_per_row = 6;
         bool debuff_timers = true;
         Colors::SettingColor background_color = IM_COL32(16, 18, 22, 225);
         Colors::SettingColor border_color = IM_COL32(0, 0, 0, 255);
@@ -53,10 +53,10 @@ public:
         // Guild Wars 2 style portrait tile
         bool tint_by_profession = true;
         Colors::SettingColor tile_color = IM_COL32(70, 100, 120, 255);
-        float tile_brightness = 0.5f;
-        float tile_opacity = 0.7f;
-        int cloud_pattern = 0;
-        float cloud_opacity = 0.6f;
+        float tile_brightness = 0.f;
+        float tile_opacity = 0.f;
+        int cloud_pattern = 1;
+        float cloud_opacity = 0.33f;
         float cloud_brightness = 1.1f;
         float cloud_zoom = 1.f;
         float cloud_offset_x = 0.f;

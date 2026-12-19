@@ -22,8 +22,8 @@ public:
         float x = 0.3f;        // where it is, as a part of the screen
         float y = 0.12f;
         float size = 0.9f;
-        float width = 754.f;   // in the window's own units
-        float height = 660.f;
+        float width = 560.f;   // in the window's own units
+        float height = 580.f;
         WindowLook look;
     };
 

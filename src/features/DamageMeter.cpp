@@ -1254,13 +1254,90 @@ void DamageMeter::Shutdown()
     skill_names.clear();
 }
 
+DamageMeter::View DamageMeter::GetView(size_t slot)
+{
+    // Keep the original settings keys for the main window.
+    if (!slot) {
+        return {options.mode, options.segment_mode, selections[0]};
+    }
+    auto& extra = options.extra[slot - 1];
+    return {extra.mode, extra.segment_mode, selections[slot]};
+}
+
+void DamageMeter::AddWindow(int mode, size_t source)
+{
+    for (size_t i = 1; i < window_count; ++i) {
+        auto& extra = options.extra[i - 1];
+        if (!extra.enabled) {
+            const auto view = GetView(source);
+            extra = {mode, view.segment_mode, true};
+            selections[i] = {view.selection.history_id, {}};
+            options.docked[i] = true;
+            options.visible = true;
+            return;
+        }
+    }
+}
+
+void DamageMeter::SelectFight(size_t slot, int segment, uint32_t fight)
+{
+    for (size_t i = 0; i < window_count; ++i) {
+        if (i == slot || options.link_fights) {
+            auto view = GetView(i);
+            view.segment_mode = segment;
+            view.selection = {fight, {}};
+        }
+    }
+}
+
 void DamageMeter::DrawPage()
 {
     using namespace GwUi;
-    BeginCard("Window", ICON_FA_CHART_BAR);
+    BeginCard("Meter windows", ICON_FA_CHART_BAR);
     Toggle("Show damage meter", &options.visible);
-    Toggle("Lock position", &options.lock_move, "Stops the meter from being dragged.");
-    Toggle("Lock size", &options.lock_size, "Stops the meter from being resized.");
+    Toggle("Show totals", &options.show_total, "Show the combined value and rate above each ranking.");
+    if (Toggle("Link fight selection", &options.link_fights, "Choose a fight in one window to view it in all windows.") && options.link_fights) {
+        SelectFight(0, options.segment_mode, selections[0].history_id);
+    }
+    Toggle("Match minimap height", &options.match_height, "Docked meters follow the minimap width and stack above it.");
+    if (!options.match_height) {
+        SliderFloat("Docked height", &options.dock_height, 110.f, 500.f, "%.0f px");
+    }
+    Toggle("Lock floating positions", &options.lock_move);
+    Toggle("Lock floating sizes", &options.lock_size);
+    EndCard();
+    for (size_t i = 0; i < window_count; ++i) {
+        if (i && !options.extra[i - 1].enabled) {
+            continue;
+        }
+        ImGui::PushID(static_cast<int>(i));
+        const auto title = std::format("Meter {}", i + 1);
+        BeginCard(title.c_str(), ICON_FA_CHART_BAR);
+        auto view = GetView(i);
+        if (Choice("Show", &view.mode, mode_names, ModeCount)) {
+            view.selection.selected_row.clear();
+        }
+        Toggle("Dock above minimap", &options.docked[i], "Turn off to move and resize this window independently when floating windows are unlocked.");
+        if (i && Button("Remove window")) {
+            options.extra[i - 1].enabled = false;
+        }
+        EndCard();
+        ImGui::PopID();
+    }
+    BeginCard("Window controls", ICON_FA_CHART_BAR);
+    if (std::ranges::any_of(options.extra, [](const auto& w) { return !w.enabled; })) {
+        static int next_mode = Healing;
+        Choice("New window", &next_mode, mode_names, ModeCount);
+        if (Button("Add window")) {
+            AddWindow(next_mode, 0);
+        }
+    }
+    else {
+        Note("All four windows are in use.");
+    }
+    Note("Choose Overall, Current fight or a previous fight in each header. Click a row for its breakdown. Clearing combat history affects all windows.");
+    EndCard();
+    BeginCard("Appearance", ICON_FA_CHART_BAR);
     Toggle("Painted panel", &options.painted_background, "A faint brushed texture over the dark panel, as on Guild Wars 2 windows.");
     Toggle("Custom background", &options.use_own_background, "Use a background just for this window instead of the shared theme color.");
     if (options.use_own_background) {
@@ -1300,11 +1377,12 @@ void DamageMeter::DrawPage()
 
 void DamageMeter::PrintSummary(const int rank, const bool own)
 {
-    Instance().Print(rank, own);
+    Instance().Print(0, rank, own);
 }
 
 void DamageMeter::Reset()
 {
+    Instance().selections = {};
     overall = {};
     fights.clear();
     next_fight_id = 1;
@@ -1359,18 +1437,45 @@ void DamageMeter::Draw(IDirect3DDevice9*)
     const auto display = ImGui::GetIO().DisplaySize;
     const auto screen = HudLayout::Scale(display.y);
     const auto map = Minimap::DockedOrigin();
-    const float top = map ? map->y - 2.f : display.y - 40.f * screen;
-    const float width = map ? display.x - map->x : std::floor(400.f * screen);
-    ImGui::SetNextWindowPos({display.x, top}, ImGuiCond_FirstUseEver, {1.f, 1.f});
-    ImGui::SetNextWindowSize({width, std::floor(250.f * screen)}, ImGuiCond_FirstUseEver);
-    // Keep the locked right-edge stack together when the map shrinks as well as
-    // when it grows. Preserve the meter's height and leave floating meters alone.
-    if (const auto meter = ImGui::FindWindowByName("Damage Meter"); map && meter && options.lock_move &&
-        std::abs(meter->Pos.x + meter->Size.x - display.x) <= 6.f) {
-        ImGui::SetNextWindowPos({display.x, top}, ImGuiCond_Always, {1.f, 1.f});
-        ImGui::SetNextWindowSize({width, meter->Size.y});
+    const auto box = Minimap::DisplaySize();
+    const auto anchor = map.value_or(ImVec2{display.x - box.x, display.y - std::floor(40.f * screen)});
+    std::array<bool, window_count> active{};
+    int stacked = 0;
+    for (size_t i = 0; i < window_count; ++i) {
+        active[i] = !i || options.extra[i - 1].enabled;
+        if (active[i] && options.docked[i]) {
+            ++stacked;
+        }
     }
-    ImGui::SetNextWindowSizeConstraints({std::floor(260.f * screen), std::floor(110.f * screen)}, {FLT_MAX, FLT_MAX});
+    const float wanted = options.match_height ? box.y : std::floor(options.dock_height * screen);
+    const float available = std::floor((anchor.y - 4.f) / std::max(stacked, 1)) - 2.f;
+    const float height = std::max(std::floor(68.f * screen), std::min(wanted, available));
+    float bottom = anchor.y;
+    for (size_t i = 0; i < window_count; ++i) {
+        if (!active[i]) {
+            continue;
+        }
+        if (options.docked[i]) {
+            bottom -= height + 2.f;
+            DrawWindow(i, {anchor.x, bottom}, {box.x, height}, true);
+        }
+        else {
+            const float offset = 30.f * screen * static_cast<float>(i);
+            DrawWindow(i, {std::max(0.f, anchor.x - box.x - 12.f - offset),
+                           std::max(0.f, anchor.y - box.y - offset)}, box, false);
+        }
+    }
+}
+
+void DamageMeter::DrawWindow(size_t slot, ImVec2 origin, ImVec2 size, bool docked)
+{
+    const auto screen = HudLayout::Scale(ImGui::GetIO().DisplaySize.y);
+    const auto condition = docked ? ImGuiCond_Always : ImGuiCond_FirstUseEver;
+    ImGui::SetNextWindowPos(origin, condition);
+    ImGui::SetNextWindowSize(size, condition);
+    if (!docked) {
+        ImGui::SetNextWindowSizeConstraints({std::floor(260.f * screen), std::floor(110.f * screen)}, {FLT_MAX, FLT_MAX});
+    }
     GwUi::PushTheme();
     ImGui::PushStyleColor(ImGuiCol_WindowBg, 0);
     ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(110, 102, 88, 180));
@@ -1394,13 +1499,18 @@ void DamageMeter::Draw(IDirect3DDevice9*)
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {std::floor(9.f * screen), std::floor(8.f * screen)});
     constexpr int pushed_vars = 4;
     auto flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar;
+    if (docked) {
+        // Saved floating coordinates and WindowKeeper must never override the map anchor.
+        flags |= ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize;
+    }
     if (options.lock_move) {
         flags |= ImGuiWindowFlags_NoMove;
     }
-    if (options.lock_move || options.lock_size) {
+    if (options.lock_size) {
         flags |= ImGuiWindowFlags_NoResize;
     }
-    if (ImGui::Begin("Damage Meter", nullptr, flags)) {
+    const auto title = std::format("Damage Meter##{}{}", docked ? "dock" : "float", slot);
+    if (ImGui::Begin(title.c_str(), nullptr, flags)) {
         const auto draw_list = ImGui::GetWindowDrawList();
         const auto min = ImGui::GetWindowPos();
         const ImVec2 max{min.x + ImGui::GetWindowWidth(), min.y + ImGui::GetWindowHeight()};
@@ -1408,18 +1518,18 @@ void DamageMeter::Draw(IDirect3DDevice9*)
         DrawPanel(draw_list, min, max, screen);
         draw_list->PopClipRect();
 
-        auto& mode = options.mode;
-        auto& segment_mode = options.segment_mode;
+        auto [mode, segment_mode, selection] = GetView(slot);
+        auto& [history_id, selected_row] = selection;
         ImGui::PushFont(Fonts::Quest(), std::floor(12.5f * screen * options.text_scale));
         mode = std::clamp(mode, 0, ModeCount - 1);
-        DrawToolbar();
+        DrawToolbar(slot);
 
         if (ImGui::BeginChild("##content")) {
             if (!selected_row.empty() && RowTotals(ViewedSegment(segment_mode, history_id), mode).contains(selected_row)) {
-                DrawBreakdown();
+                DrawBreakdown(slot);
             }
             else {
-                DrawBars();
+                DrawBars(slot);
             }
         }
         ImGui::EndChild();
@@ -1431,10 +1541,10 @@ void DamageMeter::Draw(IDirect3DDevice9*)
     GwUi::PopTheme();
 }
 
-void DamageMeter::DrawToolbar()
+void DamageMeter::DrawToolbar(size_t slot)
 {
-    auto& mode = options.mode;
-    auto& segment_mode = options.segment_mode;
+    auto [mode, segment_mode, selection] = GetView(slot);
+    auto& [history_id, selected_row] = selection;
     const auto screen = HudLayout::Scale(ImGui::GetIO().DisplaySize.y);
     const auto draw_list = ImGui::GetWindowDrawList();
     const auto origin = ImGui::GetCursorScreenPos();
@@ -1459,6 +1569,7 @@ void DamageMeter::DrawToolbar()
     // right side: report and reset, with the fight clock before them
     const auto clock = Clock(viewed.Duration());
     const auto clock_width = TextWidth(font, size, clock.c_str());
+    const bool compact = width < size * 23.f;
     auto x = origin.x + width;
     const auto icon_button = [&](const char* id, const char* glyph, const char* tip) {
         x -= height;
@@ -1472,26 +1583,47 @@ void DamageMeter::DrawToolbar()
         }
         return clicked;
     };
-    if (icon_button("##reset", ICON_FA_TRASH, "Clear everything recorded")) {
+    if (!compact && icon_button("##reset", ICON_FA_TRASH, "Clear combat history in all windows")) {
         Reset();
     }
     const auto report_tip = std::format("Post the top {} of this view to party chat", REPORT_ROWS);
-    if (icon_button("##report", ICON_FA_COMMENT_ALT, report_tip.c_str())) {
-        Report();
+    if (!compact && icon_button("##report", ICON_FA_COMMENT_ALT, report_tip.c_str())) {
+        Print(slot, 0, false);
     }
-    ShadowText(draw_list, font, size, {x - clock_width - gap * 0.5f, text_y}, TEXT_MUTED, clock.c_str());
-    const auto left_limit = x - clock_width - gap * 1.5f;
+    const bool can_add = std::ranges::any_of(options.extra, [](const auto& w) { return !w.enabled; });
+    const auto new_window_menu = [&] {
+        for (int i = 0; i < ModeCount; ++i) {
+            if (ImGui::MenuItem(mode_names[i])) {
+                AddWindow(i, slot);
+            }
+        }
+    };
+    if (!compact && can_add && icon_button("##add", ICON_FA_PLUS, "Add meter window")) {
+        ImGui::OpenPopup("##new_meter");
+    }
+    if (ImGui::BeginPopup("##new_meter")) {
+        new_window_menu();
+        ImGui::EndPopup();
+    }
+    if (!compact) {
+        x -= clock_width + gap * 0.5f;
+        ShadowText(draw_list, font, size, {x, text_y}, TEXT_MUTED, clock.c_str());
+    }
+    const auto left_limit = x - gap;
 
     // left side: what is measured, then which fight
     const auto mode_text = mode_names[mode];
-    const auto mode_width = TextWidth(bold, size, mode_text);
+    const auto mode_width = std::min(TextWidth(bold, size, mode_text),
+                                     std::max(1.f, (left_limit - origin.x) * .64f - chevron_half * 2.f - gap * 1.5f));
     const auto mode_button = mode_width + chevron_half * 2.f + gap * 1.5f;
     ImGui::SetCursorScreenPos(origin);
     if (ImGui::InvisibleButton("##mode", {mode_button, height})) {
         ImGui::OpenPopup("##modes");
     }
     const bool mode_hovered = ImGui::IsItemHovered();
+    draw_list->PushClipRect(origin, {origin.x + 3.f + mode_width, origin.y + height}, true);
     ShadowText(draw_list, bold, size, {origin.x + 2.f, text_y}, mode_hovered ? GwUi::kGold : TEXT_CREAM, mode_text);
+    draw_list->PopClipRect();
     Chevron(draw_list, {origin.x + 2.f + mode_width + gap * 0.7f + chevron_half, middle_y}, chevron_half, mode_hovered ? GwUi::kGold : TEXT_MUTED);
 
     const auto segment_x = origin.x + mode_button + gap;
@@ -1518,19 +1650,33 @@ void DamageMeter::DrawToolbar()
                 selected_row.clear();
             }
         }
+        ImGui::Separator();
+        if (ImGui::BeginMenu("New window", can_add)) {
+            new_window_menu();
+            ImGui::EndMenu();
+        }
+        if (compact && ImGui::MenuItem("Report to party chat")) {
+            Print(slot, 0, false);
+        }
+        if (compact && ImGui::MenuItem("Clear all combat history")) {
+            Reset();
+        }
+        ImGui::MenuItem("Dock above minimap", nullptr, &options.docked[slot]);
+        if (slot && ImGui::MenuItem("Remove window")) {
+            options.extra[slot - 1].enabled = false;
+        }
         ImGui::EndPopup();
     }
     if (ImGui::BeginPopup("##segments")) {
         for (int i = 0; i < 2; i++) {
             if (ImGui::Selectable(i == 0 ? "Overall" : "Current fight", history_id == 0 && segment_mode == i)) {
-                segment_mode = i;
-                history_id = 0;
+                SelectFight(slot, i, 0);
             }
         }
         ImGui::Separator();
         for (const auto& fight : fights | std::views::reverse) {
             if (ImGui::Selectable(std::format("{}###fight{}", FightName(fight), fight.id).c_str(), history_id == fight.id)) {
-                history_id = fight.id;
+                SelectFight(slot, segment_mode, fight.id);
             }
         }
         ImGui::EndPopup();
@@ -1547,10 +1693,10 @@ void DamageMeter::DrawToolbar()
     ImGui::Dummy({1.f, 1.f});
 }
 
-void DamageMeter::DrawBars()
+void DamageMeter::DrawBars(size_t slot)
 {
-    auto& mode = options.mode;
-    auto& segment_mode = options.segment_mode;
+    auto [mode, segment_mode, selection] = GetView(slot);
+    auto& [history_id, selected_row] = selection;
     const auto& segment = ViewedSegment(segment_mode, history_id);
     const auto rows = SortedRows(segment, mode);
     uint64_t sum = 0;
@@ -1563,6 +1709,12 @@ void DamageMeter::DrawBars()
     }
 
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0.f, options.bar_spacing});
+    if (options.show_total) {
+        const auto total = options.compact_numbers ? Short(static_cast<float>(sum)) : std::to_string(sum);
+        const auto rate = mode != Deaths && options.show_per_second
+                              ? std::format("   {}/s", Short(PerSecond(sum, segment.Duration()))) : std::string{};
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(GwUi::kGold), "Total   %s%s", total.c_str(), rate.c_str());
+    }
     size_t rank = 0;
     for (const auto& [key, amount] : rows) {
         const auto min = ImGui::GetCursorScreenPos();
@@ -1609,10 +1761,10 @@ void DamageMeter::DrawBars()
     ImGui::PopStyleVar();
 }
 
-void DamageMeter::DrawBreakdown()
+void DamageMeter::DrawBreakdown(size_t slot)
 {
-    auto& mode = options.mode;
-    auto& segment_mode = options.segment_mode;
+    auto [mode, segment_mode, selection] = GetView(slot);
+    auto& [history_id, selected_row] = selection;
     const auto& segment = ViewedSegment(segment_mode, history_id);
     const bool right_clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
     if (ImGui::SmallButton("< Back") || right_clicked) {
@@ -1724,16 +1876,11 @@ void DamageMeter::DrawBreakdown()
     ImGui::EndTabBar();
 }
 
-void DamageMeter::Report() const
+void DamageMeter::Print(size_t slot, const int rank, const bool own)
 {
-    Print(0, false);
-}
-
-void DamageMeter::Print(const int rank, const bool own) const
-{
-    auto& mode = options.mode;
-    auto& segment_mode = options.segment_mode;
-    const auto& segment = ViewedSegment(segment_mode, history_id);
+    const auto view = GetView(slot);
+    const auto mode = std::clamp(view.mode, 0, ModeCount - 1);
+    const auto& segment = ViewedSegment(view.segment_mode, view.selection.history_id);
     const auto rows = SortedRows(segment, mode);
     if (rows.empty() || !chat_queue.empty()) {
         return;

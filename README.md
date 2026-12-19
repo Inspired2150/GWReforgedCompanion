@@ -122,8 +122,9 @@ press **Add enemy**. Pick a color to apply it to every enemy with that name.
 - A damage monitor of its own, in its own settings page, for the skills that have just damaged you. Hover a row for
   the skill, and set its place, size, how many rows and how long they stay.
 - An experience bar, with the skill points you have earned.
-- A damage meter with a bar per player and a breakdown by skill and target. It keeps counting across zones until you
-  reset it yourself.
+- The damage meter docks above the minimap. Click **+** or choose **Damage Meter → New window → Healing done → Add window**
+  to compare healing and damage. Up to four windows can show different fights or share a fight selection.
+  Click a row for a breakdown by skill and target. All windows share one combat history, so clearing it resets every meter.
 - Loot beams: a pillar of light over drops worth picking up, coloured by quality. You can also set a price above which
   a drop counts as valuable.
 

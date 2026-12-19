@@ -17,15 +17,15 @@ public:
 
     struct Options {
         bool use_quest_color = false;
-        Colors::SettingColor color = IM_COL32(110, 215, 255, 255);
-        float width = 16.f;
-        float opacity = 0.85f;
-        float glow = 0.55f;
+        Colors::SettingColor color = IM_COL32(0, 255, 39, 255);
+        float width = 6.f;
+        float opacity = 0.44f;
+        float glow = 0.57f;
         bool chevrons = true;
-        float chevron_spacing = 190.f;
-        float flow_speed = 240.f;
+        float chevron_spacing = 443.f;
+        float flow_speed = 35.f;
         float fade_near = 260.f;
-        float trail_length = 4000.f;
+        float trail_length = 3477.f;
         bool beacon = true;
         float beacon_height = 900.f;
         bool occlude = true;
