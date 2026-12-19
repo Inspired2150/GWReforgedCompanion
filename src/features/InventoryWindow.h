@@ -5,6 +5,7 @@
 
 namespace GW {
     struct WeaponSet;
+    struct Item;
 }
 
 // The inventory window in the manner of Guild Wars 2's Hero: Equipment window, drawn over the game's own. The game's
@@ -44,6 +45,7 @@ public:
         WindowLook vault_look;
         float vault_size = 1.f;
         bool restore_travel_heroes = true;
+        bool vendor_window = true;
     };
 
     void Init() override;
@@ -68,6 +70,9 @@ public:
     static SetPictures WeaponPictures(const GW::WeaponSet& set);
     static void WeaponSetTip(const GW::WeaponSet& set, int index, bool active);
     static void ActivateWeaponSet(int set);
+    static IDirect3DTexture9* ShopIcon(const GW::Item* item);
+    static const std::string& ShopText(const wchar_t* encoded);
+    static void ShopTooltip(const GW::Item* item, const char* note);
 
 private:
     void DrawInventory(IDirect3DDevice9*);

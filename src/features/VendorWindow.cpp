@@ -1,0 +1,717 @@
+#include "../core/Common.h"
+#include "VendorWindow.h"
+
+#include <GWCA/Constants/Constants.h>
+#include <GWCA/GameEntities/Frame.h>
+#include <GWCA/GameEntities/Item.h>
+#include <GWCA/Managers/ItemMgr.h>
+#include <GWCA/Managers/MapMgr.h>
+#include <GWCA/Managers/MerchantMgr.h>
+#include <GWCA/Managers/UIMgr.h>
+
+#include "../core/Fonts.h"
+#include "../core/GameTooltip.h"
+#include "../core/Text.h"
+#include "../core/Textures.h"
+#include "../ui/GwUi.h"
+#include "../ui/HudLayout.h"
+#include "../ui/TextSizes.h"
+#include "InventoryWindow.h"
+#include "ItemTools.h"
+
+namespace VendorWindow {
+namespace {
+    using Frame = GW::UI::Frame;
+    using Trade = GW::Merchant::TransactionType;
+    using Msg = GW::UI::UIMessage;
+    using GW::UI::GetChildFrame;
+    enum class Mode { Buy, Craft, Customize, Sell };
+    enum class Action { Select, Submit, Switch, Close, Native, Junk };
+    struct Row {
+        uint32_t id, model, frame, quantity, bag;
+        std::optional<unsigned> price;
+    };
+    struct Shop {
+        uint32_t vendor = 0, page = 0, selected = 0, funds = 0;
+        std::vector<Mode> tabs;
+        size_t active = 0;
+        std::vector<Row> rows;
+        bool can_submit = false, busy = false, selection_failed = false;
+    };
+    struct Command {
+        Action action;
+        uint32_t vendor, page;
+        size_t tab;
+        Row row;
+    };
+    // Only the game thread touches native controls. A draw never retains a frame pointer.
+    std::mutex guard;
+    Shop snapshot;
+    std::optional<Command> command;
+    GW::HookEntry entry;
+    uint32_t hidden = 0, bypass = 0;
+    uint32_t pending_item = 0;
+    ULONGLONG selection_time = 0;
+    ULONGLONG refresh = 0, cooldown = 0;
+    std::atomic<uint32_t> native_hover = 0;
+
+    bool Valid(Frame* frame)
+    {
+        return frame && frame->IsCreated() && !frame->IsBeingDestroyed();
+    }
+
+    uint32_t Hash(Frame* frame)
+    {
+        return Valid(frame) ? frame->relation.frame_hash_id : 0;
+    }
+
+    uint32_t IconId(Frame* row)
+    {
+        if (!Valid(row))
+            return 0;
+        const auto icon = GetChildFrame(row, 0);
+        if (Hash(icon) != 1820256588u)
+            return 0;
+        const auto tip = icon->tooltip_info;
+        return tip && tip->payload && tip->payload_len == 8 ? tip->payload[0] : 0;
+    }
+
+    void Publish(Shop shop)
+    {
+        std::lock_guard lock(guard);
+        if (!shop.vendor)
+            command.reset();
+        snapshot = std::move(shop);
+    }
+
+    void Restore(Frame* vendor)
+    {
+        if (Valid(vendor) && vendor->frame_id == hidden && vendor->IsHidden())
+            GW::UI::SetFrameVisible(vendor, true);
+        hidden = 0;
+        pending_item = 0;
+        refresh = 0;
+        Publish({});
+    }
+
+    void OnVendor(GW::HookStatus* status, Msg message, void*, void*)
+    {
+        if (status->blocked)
+            return;
+        refresh = 0;
+        pending_item = 0;
+        if (message == Msg::kMapChange) {
+            hidden = bypass = 0;
+            native_hover = 0;
+            Publish({});
+        }
+        if (message == Msg::kVendorWindow)
+            bypass = 0;
+    }
+
+    bool ReadLabel(Frame* label, wchar_t (&buffer)[64])
+    {
+        __try {
+            const auto value = static_cast<GW::TextLabelFrame*>(label)->GetDecodedLabel();
+            if (!value || !*value || wcsnlen(value, 64) >= 64)
+                return false;
+            return wcscpy_s(buffer, value) == 0;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            return false;
+        }
+    }
+
+    // Read the displayed denominations instead of guessing a merchant markup.
+    std::optional<unsigned> Number(Frame* label)
+    {
+        if (!Valid(label) || label->template_type != 7)
+            return {};
+        wchar_t value[64]{};
+        if (!ReadLabel(label, value))
+            return {};
+        const auto digits = Text::StripTags(value);
+        unsigned result = 0;
+        bool found = false;
+        for (const auto c : digits) {
+            if (c >= L'0' && c <= L'9') {
+                found = true;
+                result = result * 10 + (c - L'0');
+                if (result > 100000)
+                    return {};
+            }
+        }
+        return found ? std::optional(result) : std::nullopt;
+    }
+
+    std::optional<unsigned> Price(Frame* row, Mode mode, const GW::Item* item)
+    {
+        if (mode == Mode::Sell)
+            return item->value * std::max<unsigned>(1, item->quantity);
+        if (mode == Mode::Craft) {
+            if (const auto formula = GW::Items::GetItemFormula(item))
+                return formula->gold_cost;
+        }
+        auto money = GetChildFrame(row, 5);
+        if (Hash(money) != 1852904459u)
+            money = GetChildFrame(row, 4);
+        if (Hash(money) != 1852904459u)
+            return {};
+        const auto denomination = [&](unsigned offset) -> std::optional<unsigned> {
+            const auto label = GetChildFrame(money, offset);
+            if (!Valid(label))
+                return {};
+            return label->IsHidden() ? std::optional(0u) : Number(label);
+        };
+        const auto gold = denomination(2);
+        const auto platinum = denomination(3);
+        if (!gold || !platinum || *gold >= 1000 || *platinum > 100)
+            return {};
+        return *gold + *platinum * 1000;
+    }
+
+    Frame* Button(Frame* page, bool close)
+    {
+        if (!Valid(page))
+            return nullptr;
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto button = GetChildFrame(page, i);
+            // Inactive tabs can have template type zero until first displayed.
+            if (Valid(button) && (Hash(button) == 3738633661u) == close)
+                return button;
+        }
+        return nullptr;
+    }
+
+    bool Pages(Frame* tabs, Shop& shop)
+    {
+        if (!Valid(tabs))
+            return false;
+        bool found = false;
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto page = GetChildFrame(tabs, i);
+            if (!Valid(page))
+                break;
+            const auto action = Hash(Button(page, false));
+            Mode mode;
+            if (action == 1517397806u)
+                mode = Mode::Craft;
+            else if (action == 731118013u)
+                mode = Mode::Customize;
+            else if (action == 3461553848u)
+                mode = Mode::Sell;
+            else if (i == 0 && action == 1532320307u && Button(page, true))
+                mode = Mode::Buy;
+            else
+                return false;
+            shop.tabs.push_back(mode);
+            if (page->IsVisible()) {
+                shop.active = i;
+                shop.page = page->frame_id;
+                found = true;
+            }
+        }
+        return found && !shop.tabs.empty();
+    }
+
+    Frame* Detail(Frame* page)
+    {
+        const auto detail = GetChildFrame(page, 2);
+        return Hash(detail) == 2704211171u ? detail : GetChildFrame(page, 4);
+    }
+
+    void CollectRows(Frame* page, Shop& shop)
+    {
+        const auto mode = shop.tabs[shop.active];
+        const bool bags = mode == Mode::Sell || mode == Mode::Customize;
+        const auto panel = bags ? GetChildFrame(page, 3) : page;
+        if (!Valid(panel))
+            return;
+        const auto scroll = GetChildFrame(panel, 2);
+        if (!Valid(scroll))
+            return;
+        const auto inner = GetChildFrame(scroll, 0);
+        const auto list = Valid(inner) ? GetChildFrame(inner, 0) : nullptr;
+        if (!Valid(list))
+            return;
+        const auto add = [&](Frame* group, const GW::Item* item, unsigned bag) {
+            if (!item || !item->item_id || !Valid(group))
+                return;
+            const auto row = GetChildFrame(group, item->item_id);
+            if (!Valid(row) || Hash(GetChildFrame(row, 0)) != 1820256588u)
+                return;
+            shop.rows.push_back({item->item_id, item->model_id, row->frame_id, item->quantity, bag, Price(row, mode, item)});
+        };
+        if (bags) {
+            for (unsigned index = 1; index <= 5; ++index) {
+                const auto bag = GW::Items::GetBag(static_cast<GW::Constants::Bag>(index));
+                if (!bag || !bag->items.valid())
+                    continue;
+                const auto group = GetChildFrame(list, 7 + index);
+                for (const auto item : bag->items)
+                    add(group, item, index);
+            }
+        }
+        else {
+            const auto type = mode == Mode::Craft ? Trade::CrafterBuy : Trade::MerchantBuy;
+            const auto count = GW::Merchant::GetMerchantItems(type);
+            if (count > 2048)
+                return;
+            if (count) {
+                std::vector<uint32_t> ids(count);
+                ids.resize(std::min(count, GW::Merchant::GetMerchantItems(type, count, ids.data())));
+                for (const auto id : ids)
+                    add(list, GW::Items::GetItemById(id), 0);
+            }
+            if (shop.rows.empty()) {
+                if (const auto items = GW::Items::GetItemArray(); items && items->valid()) {
+                    for (const auto item : *items) {
+                        if (item && !item->bag)
+                            add(list, item, 0);
+                    }
+                }
+            }
+        }
+    }
+
+    bool InPage(Frame* row, Frame* page)
+    {
+        for (int i = 0; i < 8 && Valid(row); ++i) {
+            if (row == page)
+                return true;
+            row = GW::UI::GetParentFrame(row);
+        }
+        return false;
+    }
+
+    void Execute(const Command& cmd, Frame* vendor, Frame* tabs, Frame* page, const Shop& shop)
+    {
+        if (cmd.vendor != vendor->frame_id || hidden != cmd.vendor || cmd.page != page->frame_id)
+            return;
+        if (cmd.action == Action::Native) {
+            bypass = cmd.vendor;
+            Restore(vendor);
+            return;
+        }
+        if (cmd.action == Action::Close) {
+            if (const auto close = Button(page, true))
+                GW::UI::ButtonClick(close);
+            return;
+        }
+        if (cmd.action == Action::Switch && cmd.tab < shop.tabs.size()) {
+            // A background junk sale can be waiting for Sell to become visible.
+            pending_item = 0;
+            static_cast<GW::TabsFrame*>(tabs)->ChooseTab(static_cast<uint32_t>(cmd.tab));
+            return;
+        }
+        if (shop.busy)
+            return;
+        const auto mode = shop.tabs[shop.active];
+        if (cmd.action == Action::Junk && mode == Mode::Sell && shop.tabs.front() == Mode::Buy) {
+            ItemTools::SellMarked(cmd.vendor);
+            return;
+        }
+        const auto& wanted = cmd.row;
+        if (cmd.action == Action::Select) {
+            pending_item = wanted.id;
+            selection_time = GetTickCount64();
+        }
+        const auto item = GW::Items::GetItemById(wanted.id);
+        const auto row = GW::UI::GetFrameById(wanted.frame);
+        if (!item || item->model_id != wanted.model || item->quantity != wanted.quantity ||
+            (wanted.bag && (!item->bag || static_cast<unsigned>(item->bag->bag_id()) != wanted.bag)) ||
+            !InPage(row, page) || row->IsDisabled() || row->child_offset_id != wanted.id || IconId(row) != wanted.id)
+            return;
+        if (cmd.action == Action::Select) {
+            struct Press {
+                uint32_t button = 0, double_click = 0;
+                float x = 4, y = 4;
+                uint32_t flags[4] = {1, 1, 0, 0};
+            } press;
+            GW::UI::SendFrameUIMessage(row, Msg::kMouseClick, &press);
+        }
+        else if (cmd.action == Action::Submit && shop.can_submit && wanted.id == shop.selected &&
+                 wanted.price && Price(row, mode, item) == wanted.price) {
+            // The game still owns quantity, confirmation, cost and affordability.
+            cooldown = GetTickCount64() + 500;
+            GW::UI::ButtonClick(Button(page, false));
+        }
+    }
+} // namespace
+
+bool Owns(uint32_t frame_id) { return hidden && hidden == frame_id; }
+
+void Init()
+{
+    for (const auto message : {Msg::kVendorWindow, Msg::kMapChange, Msg::kVendorItems, Msg::kVendorTransComplete, Msg::kVendorError})
+        GW::UI::RegisterUIMessageCallback(&entry, message, OnVendor);
+}
+
+void Shutdown()
+{
+    GW::UI::RemoveUIMessageCallback(&entry);
+    Restore(GW::UI::GetFrameByLabel(L"Vendor"));
+}
+
+void Update(bool enabled)
+{
+    const auto vendor = GW::UI::GetFrameByLabel(L"Vendor");
+    if (!Valid(vendor) || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
+        native_hover = 0;
+        if (hidden)
+            Publish({});
+        hidden = bypass = 0;
+        pending_item = 0;
+        return;
+    }
+    if (!enabled || vendor->frame_id == bypass || GW::UI::GetIsWorldMapShowing()) {
+        native_hover = 0;
+        if (hidden)
+            Restore(vendor);
+        return;
+    }
+    const auto now = GetTickCount64();
+    std::optional<Command> request;
+    {
+        std::lock_guard lock(guard);
+        request.swap(command);
+    }
+    if (!Owns(vendor->frame_id)) {
+        const auto tip = GW::UI::GetCurrentTooltip();
+        const auto item = tip && tip->payload_len == 8 && tip->payload && tip->bit_field == 0x1000
+            ? GW::Items::GetItemById(tip->payload[0]) : nullptr;
+        const auto hovered = item && vendor->IsVisible() && !item->bag ? item->item_id : 0u;
+        if (native_hover.exchange(hovered) != hovered && hovered)
+            GameTooltip::Hide();
+    }
+    if (!request && now < refresh)
+        return;
+    refresh = now + 120;
+    Shop shop;
+    shop.vendor = vendor->frame_id;
+    const auto tabs = GetChildFrame(vendor, 0);
+    if (!Pages(tabs, shop) || (!Owns(shop.vendor) && !vendor->IsVisible())) {
+        if (hidden)
+            Restore(vendor);
+        return;
+    }
+    const auto page = GetChildFrame(tabs, static_cast<unsigned>(shop.active));
+    const auto action = Button(page, false);
+    shop.selected = IconId(Detail(page));
+    if (pending_item == shop.selected)
+        pending_item = 0;
+    if (pending_item) {
+        shop.selected = 0;
+        shop.selection_failed = now - selection_time > 500;
+    }
+    shop.funds = GW::Items::GetGoldAmountOnCharacter();
+    shop.busy = ItemTools::SellingJunk() || now < cooldown;
+    shop.can_submit = Valid(action) && action->IsVisible() && !action->IsDisabled() && !shop.busy;
+    if (request) {
+        Execute(*request, vendor, tabs, page, shop);
+        refresh = 0;
+        return;
+    }
+    CollectRows(page, shop);
+    if (shop.rows.empty() && (shop.active == 0 || !hidden)) {
+        if (hidden)
+            Restore(vendor);
+        return;
+    }
+    if (!Owns(shop.vendor)) {
+        Log::Log("vendor: panel %u, %zu tabs, %zu rows", shop.vendor, shop.tabs.size(), shop.rows.size());
+        if (!GW::UI::SetFrameVisible(vendor, false))
+            return;
+        hidden = shop.vendor;
+        native_hover = 0;
+    }
+    Publish(std::move(shop));
+}
+
+namespace {
+    const char* Label(Mode mode)
+    {
+        switch (mode) {
+            case Mode::Buy: return "Buy";
+            case Mode::Craft: return "Craft";
+            case Mode::Customize: return "Customize";
+            case Mode::Sell: return "Sell";
+        }
+        return "";
+    }
+
+    std::string Requirements(const GW::Item* item)
+    {
+        const auto formula = GW::Items::GetItemFormula(item);
+        if (!formula || !formula->material_cost_buffer || formula->material_cost_count > 32)
+            return {};
+        std::string result;
+        for (uint32_t i = 0; i < formula->material_cost_count; ++i) {
+            const auto& cost = formula->material_cost_buffer[i];
+            if (!cost.amount)
+                continue;
+            const auto& name = InventoryWindow::ShopText(ItemTools::MaterialLabel(cost.material));
+            if (!result.empty())
+                result += "   ";
+            result += std::format("{} {}", cost.amount, name.empty() ? "..." : name);
+        }
+        return result;
+    }
+
+    struct Canvas {
+        ImDrawList* dl;
+        ImVec2 origin;
+        float u;
+        ImVec2 At(float x, float y) const { return {std::round(origin.x + x * u), std::round(origin.y + y * u)}; }
+        void Image(const char* file, float x, float y, float w, float h, ImU32 color = IM_COL32_WHITE,
+                   ImVec2 uv0 = {0, 0}, ImVec2 uv1 = {1, 1}) const
+        {
+            if (const auto art = Textures::FromAsset(file); art && *art)
+                dl->AddImage(*art, At(x,y), At(x+w,y+h), uv0, uv1, color);
+        }
+        void Text(float x, float y, float size, const char* text, ImU32 color = IM_COL32_WHITE) const
+        {
+            GwUi::ShadowText(dl, Fonts::Quest(), size*u, At(x,y), color, text);
+        }
+        float Width(const char* text, float size) const
+        {
+            return Fonts::Quest()->CalcTextSizeA(size*u, FLT_MAX, 0, text).x/u;
+        }
+        void Money(float right, float y, unsigned value) const
+        {
+            const auto part = [&](unsigned amount, const char* coin, ImU32 tint) {
+                const auto digits = std::to_string(amount);
+                right -= 15;
+                Image(coin, right, y+1, 15, 14);
+                right -= Width(digits.c_str(), TextSizes::bagFooter) + 2;
+                Text(right, y, TextSizes::bagFooter, digits.c_str(), tint);
+                right -= 7;
+            };
+            part(value % 1000, "gw2/inventory/coin_gold.png", IM_COL32(239, 191, 99, 255));
+            if (value >= 1000)
+                part(value / 1000, "gw2/inventory/coin_platinum.png", IM_COL32(213, 221, 225, 255));
+        }
+        bool Hit(const char* id, float x, float y, float w, float h) const
+        {
+            ImGui::SetCursorScreenPos(At(x,y));
+            return ImGui::InvisibleButton(id, {w*u, h*u});
+        }
+        bool Button(const char* text, float x, float y, float w, bool enabled) const
+        {
+            const bool clicked = Hit(text, x, y, w, 22);
+            const auto color = !enabled ? IM_COL32(124, 122, 115, 210) : ImGui::IsItemHovered() ? IM_COL32(255, 246, 204, 255) : IM_COL32(222, 213, 190, 255);
+            dl->AddRectFilled(At(x,y), At(x+w,y+22), color);
+            dl->AddRect(At(x,y), At(x+w,y+22), IM_COL32_BLACK);
+            dl->AddText(Fonts::Quest(), 14*u, At(x+(w-Width(text,14))/2, y+4), enabled ? IM_COL32_BLACK : IM_COL32(54,52,48,255), text);
+            return enabled && clicked;
+        }
+    };
+
+    // Ivory drawstring purse, repeated in miniature on the purchase tab.
+    void Purse(const Canvas& c, float x, float y, float scale)
+    {
+        const auto p = [&](float dx, float dy){ return c.At(x+dx*scale, y+dy*scale); };
+        const auto ink = IM_COL32(19,15,12,245);
+        const auto canvas = IM_COL32(244,235,207,255);
+        auto d = c.dl;
+        d->PathLineTo(p(31,30));
+        d->PathBezierCubicCurveTo(p(25,43),p(1,42),p(3,77));
+        d->PathBezierCubicCurveTo(p(4,105),p(65,102),p(63,77));
+        d->PathBezierCubicCurveTo(p(62,48),p(45,43),p(41,29));
+        d->PathLineTo(p(50,3));
+        d->PathLineTo(p(25,14));
+        d->PathLineTo(p(31,30));
+        d->PathStroke(ink, ImDrawFlags_Closed, 3*c.u);
+        d->AddTriangleFilled(p(25,14),p(50,3),p(37,34),canvas);
+        d->AddTriangleFilled(p(7,60),p(36,24),p(61,62),canvas);
+        d->AddEllipseFilled(p(33,69), {30*scale*c.u,27*scale*c.u}, IM_COL32(173,158,134,255));
+        d->AddEllipseFilled(p(33,65), {29*scale*c.u,25*scale*c.u}, canvas);
+        d->AddLine(p(22,34),p(45,28),ink, std::max(1.f,4*scale*c.u));
+        d->AddLine(p(30,32),p(15,46),ink, std::max(1.f,3*scale*c.u));
+        if (scale > .5f) {
+            c.Image("gw2/inventory/cloud_wash.png", x+9,y+44,46,41,IM_COL32(97,76,51,100));
+            d->AddTriangleFilled(p(42,43),p(51,66),p(53,50),IM_COL32(139,112,81,90));
+            d->AddTriangleFilled(p(35,20),p(47,6),p(38,28),IM_COL32(139,112,81,120));
+        }
+    }
+
+    void TabArt(const Canvas& c, Mode mode, float y, bool active)
+    {
+        const auto tint = active ? IM_COL32(255,252,205,255) : IM_COL32(212,208,169,255);
+        if (mode == Mode::Sell) {
+            for (int i = 0; i < 3; ++i) {
+                const auto centre = c.At(38, y+28-5.f*i);
+                c.dl->AddEllipseFilled(centre, {11*c.u, 4.5f*c.u}, tint);
+                c.dl->AddEllipse(centre, {11*c.u, 4.5f*c.u}, IM_COL32(24,18,14,230));
+            }
+        }
+        else if (mode == Mode::Buy)
+            Purse(c, 30, y+9, .26f);
+        else
+            c.Image(mode == Mode::Craft ? "gw2/inventory/rail_skills.png" : "gw2/inventory/rail_hero.png", 22,y+6,32,32,tint);
+    }
+} // namespace
+
+void Draw()
+{
+    Shop shop;
+    {
+        std::lock_guard lock(guard);
+        shop = snapshot;
+    }
+    if (!shop.vendor) {
+        if (const auto id = native_hover.load()) {
+            if (const auto item = GW::Items::GetItemById(id))
+                InventoryWindow::ShopTooltip(item, nullptr);
+        }
+        return;
+    }
+    const auto send = [&](Action action, const Row& row = {}, size_t tab = 0) {
+        std::lock_guard lock(guard);
+        if (!command)
+            command = Command{action, shop.vendor, shop.page, tab, row};
+    };
+    const auto mode = shop.tabs[shop.active];
+    const auto display = ImGui::GetIO().DisplaySize;
+    const auto u = std::min({1.f, display.y/780.f, display.x/625.f});
+    if (!(u > 0))
+        return;
+    ImGui::SetNextWindowSize({602*u,750*u});
+    ImGui::SetNextWindowPos({std::min(80.f, display.x*.06f), std::max(0.f,(display.y-750*u)*.42f)}, ImGuiCond_FirstUseEver);
+    GwUi::PushTheme();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0,0});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0,0});
+    if (ImGui::Begin("Vendor##companion", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse)) {
+        const Canvas c{ImGui::GetWindowDrawList(), ImGui::GetWindowPos(), u};
+        const auto d = c.dl;
+        c.Image("gw2/inventory/window.png", 57,69,540,680, IM_COL32(136,161,164,241));
+        d->AddRectFilledMultiColor(c.At(58,78), c.At(585,711), IM_COL32(1,9,10,208), IM_COL32(7,14,17,150), IM_COL32(10,9,8,105), IM_COL32(7,10,11,190));
+        c.Image("gw2/inventory/cloud_wash.png",57,80,529,615,IM_COL32(103,120,128,100));
+        c.Image("gw2/inventory/title_bar.png",28,39,560,46,IM_COL32_WHITE,{0,0},{.865f,.844f});
+        c.Image("gw2/inventory/title_end.png",501,39,88,46,IM_COL32_WHITE,{.1f,.03f},{.875f,.86f});
+        c.Text(91,48,27,"Vendor",IM_COL32(255,235,185,255));
+        c.Text(190,54,14,mode == Mode::Buy ? "Merchant" : Label(mode));
+        const bool close = c.Hit("##close", 550,50,24,24);
+        c.Image(ImGui::IsItemHovered() ? "gw2/inventory/close_hover.png" : "gw2/inventory/close.png",548,48,28,28);
+        if (close || (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape,false)))
+            send(Action::Close);
+        if (c.Hit("##original",520,51,22,22))
+            send(Action::Native);
+        d->AddRect(c.At(525,57),c.At(537,67),ImGui::IsItemHovered() ? IM_COL32_WHITE : IM_COL32(201,193,166,200));
+        d->AddLine(c.At(525,60),c.At(537,60),IM_COL32(201,193,166,220));
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Use the original window for this visit");
+        const float tab = 112 + 44.f*static_cast<float>(shop.active);
+        d->AddRectFilled(c.At(17,77),c.At(58,tab),IM_COL32(0,0,0,235));
+        d->AddRectFilled(c.At(17,tab+44),c.At(58,694),IM_COL32(0,0,0,235));
+        d->AddLine(c.At(57,tab+44),c.At(57,690),IM_COL32(209,201,187,136));
+        d->AddRectFilledMultiColor(c.At(0,tab),c.At(64,tab+44),0,IM_COL32(32,40,43,221),IM_COL32(32,40,43,221),0);
+        for (const auto y : {tab,tab+44})
+            d->AddLine(c.At(5,y),c.At(58,y),IM_COL32(243,239,217,185));
+        for (size_t i = 0; i < shop.tabs.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            const float y = 112 + 44.f*static_cast<float>(i);
+            if (c.Hit("##tab",16,y,42,44) && i != shop.active)
+                send(Action::Switch, {}, i);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", Label(shop.tabs[i]));
+            TabArt(c,shop.tabs[i],y,i == shop.active || ImGui::IsItemHovered());
+            ImGui::PopID();
+        }
+        c.Image("gw2/inventory/splat1.png",16,33,78,93,IM_COL32(133,107,82,205));
+        Purse(c,3,1,1);
+        d->AddLine(c.At(71,114),c.At(571,114),IM_COL32_BLACK);
+        d->AddLine(c.At(71,657),c.At(571,657),IM_COL32_BLACK);
+        const Row* selected = nullptr;
+        bool junk = false;
+        for (const auto& row : shop.rows) {
+            if (row.id == shop.selected)
+                selected = &row;
+            if (mode == Mode::Sell && ItemTools::IsJunk(GW::Items::GetItemById(row.id)))
+                junk = true;
+        }
+
+        ImGui::SetCursorScreenPos(c.At(71,115));
+        ImGui::PushID(static_cast<int>(shop.page));
+        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 12*u);
+        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.f);
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, IM_COL32(145,134,99,235));
+        if (ImGui::BeginChild("##stock",{500*u,541*u},0,ImGuiWindowFlags_NoBackground)) {
+            const auto list = ImGui::GetWindowDrawList();
+            unsigned bag = 0;
+            int stripe = 0;
+            for (const auto& row : shop.rows) {
+                const auto item = GW::Items::GetItemById(row.id);
+                if (!item || item->model_id != row.model)
+                    continue;
+                if (row.bag && row.bag != bag) {
+                    constexpr const char* names[]{"","Backpack","Belt Pouch","Bag 1","Bag 2","Equipment Pack"};
+                    bag = row.bag;
+                    const auto at = ImGui::GetCursorScreenPos();
+                    GwUi::ShadowText(list, Fonts::Quest(), TextSizes::bagLabel*u, at, IM_COL32_WHITE, names[bag]);
+                    ImGui::Dummy({1,19*u});
+                }
+                const float indent = bag ? 16.f : 0.f;
+                const auto pos = ImGui::GetCursorScreenPos();
+                const Canvas line{list,{pos.x+indent*u,pos.y},u};
+                const float h = mode == Mode::Craft ? 49.f : 38.f;
+                ImGui::PushID(static_cast<int>(row.id));
+                const bool clicked = ImGui::InvisibleButton("##item",{484*u,h*u});
+                const bool over = ImGui::IsItemHovered();
+                ImGui::PopID();
+                ++stripe;
+                if (!ImGui::IsItemVisible())
+                    continue;
+                if (clicked)
+                    send(Action::Select, row);
+                const auto bg = selected == &row ? IM_COL32(162,122,56,151) : over ? IM_COL32(207,200,171,54)
+                    : stripe%2 ? IM_COL32(0,0,0,130) : IM_COL32(0,0,0,45);
+                list->AddRectFilled(line.At(0,0),line.At(484-indent,h-1),bg);
+                const float iy = (h-32)/2;
+                list->AddRectFilled(line.At(4,iy),line.At(36,iy+32),IM_COL32_BLACK);
+                if (const auto icon = InventoryWindow::ShopIcon(item))
+                    list->AddImage(icon,line.At(4,iy),line.At(36,iy+32));
+                if (row.quantity > 1) {
+                    const auto qty = std::to_string(row.quantity);
+                    line.Text(35-line.Width(qty.c_str(),13),iy,13,qty.c_str(),IM_COL32(255,235,185,255));
+                }
+                const auto& name = InventoryWindow::ShopText(item->complete_name_enc ? item->complete_name_enc : item->name_enc);
+                const auto materials = mode == Mode::Craft ? Requirements(item) : std::string{};
+                list->PushClipRect(line.At(44,0),line.At(372-indent,h),true);
+                line.Text(46,materials.empty()?11.f:6.f,TextSizes::vendorItem,name.c_str(),ItemTools::RarityColor(item));
+                if (!materials.empty())
+                    line.Text(46,26,13,materials.c_str(),IM_COL32(224,203,159,255));
+                list->PopClipRect();
+                if (row.price)
+                    line.Money(469-indent,(h-15)/2,*row.price);
+                else
+                    line.Text(391-indent,(h-15)/2,13,"See original");
+                if (over) {
+                    const auto cost = row.price ? std::format("{}: {} gold", Label(mode), *row.price) : "Open the original window to check this price.";
+                    const auto note = materials.empty() ? cost : cost + "\n" + materials;
+                    InventoryWindow::ShopTooltip(item, note.c_str());
+                }
+            }
+            if (shop.rows.empty())
+                ImGui::TextDisabled("No eligible items.");
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(2);
+        ImGui::PopID();
+        c.Text(74,676,TextSizes::bagFooter,"Your funds:");
+        c.Money(241,676,shop.funds);
+        if (shop.selection_failed)
+            c.Text(252,676,13,"Selection not verified",IM_COL32(255,182,117,255));
+        const float w = std::max(56.f,c.Width(Label(mode),14)+20.f);
+        if (mode == Mode::Sell && shop.tabs.front() == Mode::Buy && c.Button("Sell Junk", 489-w,670,77,junk && !shop.busy))
+            send(Action::Junk);
+        if (c.Button(Label(mode),568-w,670,w,selected && selected->price && shop.can_submit))
+            send(Action::Submit,*selected);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+    GwUi::PopTheme();
+}
+} // namespace VendorWindow

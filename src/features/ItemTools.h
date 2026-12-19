@@ -52,6 +52,9 @@ public:
 
     // Marks apply to a particular carried stack for this session.
     static bool IsJunk(const GW::Item* item);
+    static const wchar_t* MaterialLabel(GW::Constants::MaterialSlot slot);
+    static bool SellingJunk();
+    static void SellMarked(uint32_t vendor_id);
     static bool ShowJunkMarkers();
     static bool ShowJunkSummary();
     static void ClearJunk();

@@ -43,6 +43,7 @@
 #include "TrainingPage.h"
 #include "HeroFrame.h"
 #include "InventoryWindow.h"
+#include "VendorWindow.h"
 #include "UnitFrames.h"
 #include "ItemTools.h"
 
@@ -4178,8 +4179,25 @@ void InventoryWindow::ShowGameHeroWindow()
     });
 }
 
+IDirect3DTexture9* InventoryWindow::ShopIcon(const GW::Item* item)
+{
+    const auto texture = ItemIcon(item);
+    return texture ? *texture : nullptr;
+}
+
+const std::string& InventoryWindow::ShopText(const wchar_t* encoded)
+{
+    return Decoded(encoded);
+}
+
+void InventoryWindow::ShopTooltip(const GW::Item* item, const char* note)
+{
+    ItemTooltip(item, note, false, true);
+}
+
 void InventoryWindow::Init()
 {
+    VendorWindow::Init();
     WorldSnapshot::Init();
     Settings::Register("Inventory Window", &options);
     CompanionWindow::RegisterPage("Inventory Window", ICON_FA_BOX_OPEN, "Your inventory, in the manner of Guild Wars 2's Hero window", [this] { DrawPage(); }, 17.f);
@@ -4351,6 +4369,7 @@ namespace {
 
 void InventoryWindow::Update(float)
 {
+    VendorWindow::Update(options.vendor_window && !manage_native_bags.load());
     RestoreTravelHeroes();
     WorkOutHeroHealth();
     {
@@ -4504,6 +4523,7 @@ void InventoryWindow::Update(float)
 
 void InventoryWindow::Shutdown()
 {
+    VendorWindow::Shutdown();
     GW::UI::RemoveFrameUIMessageCallback(&vault_click_entry);
     GW::UI::RemoveKeydownCallback(&key_entry);
     window_open.store(false);
@@ -4536,6 +4556,7 @@ void InventoryWindow::Draw(IDirect3DDevice9* device)
     DrawBank();
     DrawBags();
     DrawBagEquipmentMenu();
+    VendorWindow::Draw();
     // a thing on the ground is described in the same tooltip as the things in the bags, in place of the game's own
     if (const auto item = GameTooltip::GroundItem(); item && !ImGui::GetIO().WantCaptureMouse && GW::Map::GetInstanceType() != GW::Constants::InstanceType::Loading) {
         ItemTooltip(item, nullptr, false, true);
@@ -5642,6 +5663,7 @@ void InventoryWindow::DrawPage()
 {
     using namespace GwUi;
     BeginCard("Inventory window", ICON_FA_BOX_OPEN);
+    Toggle("Use Companion vendor", &options.vendor_window, "Shop with inventory tooltips. Use the vendor's window icon to return to the game's shop for this visit.");
     Toggle("Replace the game's inventory window", &options.visible, "Draws a window of its own over the game's, in the manner of Guild Wars 2's Hero window. The game's window stays open underneath, which is where the character is drawn.");
     Toggle("Replace the game's Bags window (B) with one window", &options.bags_window, "Shows all bags together. Right-click a bag icon for bag actions. Move the window by its header.");
     Toggle("Replace the game's Vault Box with one window", &options.bank_window, "All the panes of the vault in one scrolling window, with a search box: names, stats, kinds (trophy, sword), rarity (gold, purple) and salvage materials. Double-click an item to send it to the bags; drag items between the vault and the bags. The game's Vault Box stays open underneath.");

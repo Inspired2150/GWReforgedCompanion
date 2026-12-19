@@ -48,6 +48,7 @@ namespace TextSizes {
     inline float inventoryTitle = 27.f;
     inline float inventoryKey = 12.f;
     inline float bagLabel = 14.f;
+    inline float vendorItem = 14.f;
     inline float bagFooter = 14.f;
     inline float stack = 14.f;
     inline float uses = 11.f;

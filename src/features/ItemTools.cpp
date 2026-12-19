@@ -32,6 +32,7 @@
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
 #include "ItemTools.h"
+#include "VendorWindow.h"
 #include "ItemExport.h"
 
 namespace {
@@ -1599,6 +1600,7 @@ namespace {
         ULONGLONG since = 0;
         bool submitting = false;
         bool background = false;
+        bool manual = false;
     };
     JunkSale sale;
     bool merchant_open = false;
@@ -1656,7 +1658,8 @@ namespace {
                 sale = {};
                 return;
             }
-            if (merchant_open || status->blocked || !options.sell_junk || !options.junk_enabled) {
+            // Crafters also announce MerchantSell, but page 1 there is Customize.
+            if (type != Trade::MerchantBuy || merchant_open || status->blocked || !options.sell_junk || !options.junk_enabled) {
                 return;
             }
             merchant_open = true;
@@ -1769,7 +1772,7 @@ namespace {
         }
         const auto now = GetTickCount64();
         const auto vendor = GW::UI::GetFrameByLabel(L"Vendor");
-        if (!vendor || !vendor->IsCreated() || vendor->IsBeingDestroyed() || !vendor->IsVisible()) {
+        if (!vendor || !vendor->IsCreated() || vendor->IsBeingDestroyed() || (!vendor->IsVisible() && !VendorWindow::Owns(vendor->frame_id))) {
             if (!sale.frame && now - sale.since < 750) {
                 return;
             }
@@ -1780,7 +1783,7 @@ namespace {
         if (sale.step == SaleStep::Idle) {
             return;
         }
-        if ((sale.frame && sale.frame != vendor->frame_id) || !options.sell_junk || !options.junk_enabled || regather) {
+        if ((sale.frame && sale.frame != vendor->frame_id) || (!sale.manual && !options.sell_junk) || !options.junk_enabled || regather) {
             EndSale("Junk sale stopped.");
             return;
         }
@@ -2518,6 +2521,33 @@ void ItemTools::Update(float)
     else if (!GW::UI::GetCurrentTooltip()) {
         wanted_refresh_item = 0;
     }
+}
+
+const wchar_t* ItemTools::MaterialLabel(GW::Constants::MaterialSlot slot)
+{
+    return MaterialName(slot);
+}
+
+bool ItemTools::SellingJunk()
+{
+    return sale.step != SaleStep::Idle;
+}
+
+void ItemTools::SellMarked(uint32_t vendor_id)
+{
+    if (!VendorWindow::Owns(vendor_id) || SellingJunk() || !options.junk_enabled)
+        return;
+    std::scoped_lock lock(junk_mutex);
+    if (junk.empty())
+        return;
+    merchant_open = true;
+    sale = {};
+    for (const auto& entry : junk)
+        sale.items.push_back(entry);
+    sale.manual = true;
+    sale.frame = vendor_id;
+    sale.since = GetTickCount64();
+    sale.step = SaleStep::Ready;
 }
 
 bool ItemTools::IsJunk(const GW::Item* item)
