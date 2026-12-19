@@ -84,6 +84,7 @@ namespace
     {
         ImVec2 min, max;
         std::string speaker, body;
+        float body_inset = 0;
     };
     GW::HookEntry dialogue_hook;
     std::deque<Dialogue> pending_dialogues;
@@ -146,10 +147,11 @@ namespace
                 }
                 const auto a = panel->position.GetTopLeftOnScreen(panel);
                 const auto b = panel->position.GetBottomRightOnScreen(panel);
+                const float inset = label->position.GetTopLeftOnScreen(label).x - a.x;
                 if (!line.label_id)
-                    Log::Log("dialogue: matched NPC panel %u (%.0f x %.0f)", panel->frame_id, b.x - a.x, b.y - a.y);
+                    Log::Log("dialogue: matched NPC panel %u (%.0f x %.0f), body inset %.0f", panel->frame_id, b.x - a.x, b.y - a.y, inset);
                 line.label_id = label->frame_id;
-                views[queue == queues[0] ? 0 : 1] = {{a.x, a.y}, {b.x, b.y}, speaker, body};
+                views[queue == queues[0] ? 0 : 1] = {{a.x, a.y}, {b.x, b.y}, speaker, body, inset};
             }
         }
         std::lock_guard lock(guard);
@@ -178,7 +180,11 @@ namespace
             // The native portrait is 82px across in the 572 x 115 layout.
             const float u = std::min({width / 572.f, height / 115.f, 2.f});
             const auto p = [&](float x, float y) { return ImVec2{a.x + x * u, a.y + y * u}; };
-            const float wrap = width - 113 * u;
+            // Only cut through the background if the native text starts
+            // beyond the portrait. Some speakers have no portrait column.
+            const bool has_portrait = view.body_inset >= 85 * u && view.body_inset < width;
+            const float left = has_portrait ? 99.f : 14.f;
+            const float wrap = width - (left + 14) * u;
             auto *title = Fonts::QuestBold();
             auto *text = Fonts::Quest();
             float name_size = TextSizes::dialogueSpeaker * u;
@@ -195,7 +201,6 @@ namespace
                 continue; // Leave unusually long translations to the game.
 
             draw->PushClipRect(a, b, true);
-            const auto portrait = p(13, 28), end = p(85, 100);
             const auto paint = [&](ImVec2 from, ImVec2 to) {
                 draw->PushClipRect(from, to, true);
                 draw->AddRectFilled(a, b, IM_COL32(11, 16, 19, 255));
@@ -207,16 +212,21 @@ namespace
                     draw->AddImage(*t, p(0, 2), {b.x, p(0, 43).y}, {0, 0}, {1, 1}, IM_COL32(255, 255, 255, 188));
                 draw->PopClipRect();
             };
-            // Keep the live portrait visible and leave mouse input entirely native.
-            paint(a, {portrait.x, b.y});
-            paint({portrait.x, a.y}, {end.x, portrait.y});
-            paint({portrait.x, end.y}, {end.x, b.y});
-            paint({end.x, a.y}, b);
+            if (has_portrait) {
+                const auto portrait = p(13, 28), end = p(85, 100);
+                paint(a, {portrait.x, b.y});
+                paint({portrait.x, a.y}, {end.x, portrait.y});
+                paint({portrait.x, end.y}, {end.x, b.y});
+                paint({end.x, a.y}, b);
+                draw->AddRect(portrait, end, IM_COL32(191, 170, 127, 185));
+            }
+            else {
+                paint(a, b);
+            }
             draw->AddRect(a, b, IM_COL32(0, 0, 0, 245), 0, 0, 2);
-            draw->AddRect(portrait, end, IM_COL32(191, 170, 127, 185));
             const auto gold = IM_COL32(255, 220, 148, 255);
-            GwUi::ShadowText(draw, title, name_size, p(99, 21 - name_size / (2 * u)), gold, name);
-            const auto at = p(99, 45);
+            GwUi::ShadowText(draw, title, name_size, p(left, 21 - name_size / (2 * u)), gold, name);
+            const auto at = p(left, 45);
             draw->AddText(text, size, {at.x + 1, at.y + 1}, IM_COL32_BLACK, body, nullptr, wrap);
             draw->AddText(text, size, at, IM_COL32(246, 244, 233, 255), body, nullptr, wrap);
             const ImVec2 close{b.x - 25 * u, a.y + 2 * u}, corner{b.x - 4 * u, a.y + 23 * u};
