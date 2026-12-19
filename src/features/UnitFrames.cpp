@@ -925,6 +925,7 @@ namespace {
             }
             const auto& skill = bar->skills[slot];
             const bool filled = skill.skill_id != GW::Constants::SkillID::No_Skill;
+            const bool disabled = filled && (bar->disabled & (1u << slot)) != 0;
             const auto recharge = filled ? skill.GetRecharge() : 0u;
             const auto at = ImGui::GetCursorScreenPos();
             const ImVec2 end{at.x + side, at.y + side};
@@ -940,6 +941,15 @@ namespace {
                     draw_list->AddImage(*icon, {at.x + 1.f, at.y + 1.f}, {end.x - 1.f, end.y - 1.f},
                                         {0.f, 0.f}, {1.f, 1.f}, dead || recharge ? IM_COL32(140, 140, 140, 255) : IM_COL32_WHITE);
                 }
+                // Shift-click disables automatic use only. Keep the skill clickable
+                // and draw the cooldown above the slash so it stays legible.
+                if (disabled) {
+                    draw_list->AddRectFilled(at, end, IM_COL32(10, 5, 5, 72));
+                    const float pad = std::max(2.f, side * .12f);
+                    const ImVec2 from{at.x + pad, end.y - pad}, to{end.x - pad, at.y + pad};
+                    draw_list->AddLine(from, to, IM_COL32(30, 5, 3, 240), std::max(3.f, side * .18f));
+                    draw_list->AddLine(from, to, IM_COL32(255, 78, 60, 255), std::max(1.5f, side * .095f));
+                }
                 if (recharge) {
                     const auto seconds = std::to_string((recharge + 999u) / 1000u);
                     const auto font = Fonts::Quest();
@@ -948,7 +958,8 @@ namespace {
                     Outlined(draw_list, font, size, {at.x + (side - extent.x) / 2.f, at.y + (side - extent.y) / 2.f}, IM_COL32_WHITE, seconds.c_str());
                 }
             }
-            draw_list->AddRect(at, end, hovered ? IM_COL32(225, 198, 129, 255) : IM_COL32(82, 72, 53, 235));
+            const auto border = disabled ? IM_COL32(181, 62, 45, 255) : IM_COL32(82, 72, 53, 235);
+            draw_list->AddRect(at, end, hovered ? IM_COL32(225, 198, 129, 255) : border);
             if (hovered) {
                 SkillTooltip::Show(skill.skill_id, -1, static_cast<float>(recharge) / 1000.f);
             }
