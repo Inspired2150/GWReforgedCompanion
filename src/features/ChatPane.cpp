@@ -177,27 +177,30 @@ namespace
                 !(width >= 240 && width <= ImGui::GetIO().DisplaySize.x &&
                   height >= 55 && height <= ImGui::GetIO().DisplaySize.y))
                 continue;
-            // The native portrait is 82px across in the 572 x 115 layout.
-            const float u = std::min({width / 572.f, height / 115.f, 2.f});
+            // GW sizes the window to the line. Only the native portrait
+            // column indicates its scale (95px at normal interface size).
+            const bool has_portrait = view.body_inset >= 60 && view.body_inset < width;
+            const float u = has_portrait ? std::min({view.body_inset / 95.f, height / 105.f, 2.f}) : 1.f;
             const auto p = [&](float x, float y) { return ImVec2{a.x + x * u, a.y + y * u}; };
-            // Only cut through the background if the native text starts
-            // beyond the portrait. Some speakers have no portrait column.
-            const bool has_portrait = view.body_inset >= 85 * u && view.body_inset < width;
-            const float left = has_portrait ? 99.f : 14.f;
-            const float wrap = width - (left + 14) * u;
+            const float left = has_portrait ? 99.f * u : 14.f;
+            const float wrap = width - left - 14.f;
+            if (wrap < 60.f)
+                continue;
+            const float header = std::min(43.f, height * .4f);
+            const float body_room = height - header - 9.f;
             auto *title = Fonts::QuestBold();
             auto *text = Fonts::Quest();
-            float name_size = TextSizes::dialogueSpeaker * u;
-            float size = TextSizes::dialogueBody * u;
+            float name_size = TextSizes::dialogueSpeaker;
+            float size = TextSizes::dialogueBody;
             if (!(name_size > 0 && name_size <= 50 && size > 0 && size <= 46))
                 continue;
             const auto *name = view.speaker.c_str(), *body = view.body.c_str();
             const auto measure = [&] { return text->CalcTextSizeA(size, FLT_MAX, wrap, body).y; };
-            while (size > 13 * u && measure() > height - 52 * u)
-                size -= .5f * u;
-            while (name_size > 13 * u && title->CalcTextSizeA(name_size, FLT_MAX, 0, name).x > wrap - 20 * u)
-                name_size -= .5f * u;
-            if (measure() > height - 52 * u || title->CalcTextSizeA(name_size, FLT_MAX, 0, name).x > wrap - 20 * u)
+            while (size > 13 && measure() > body_room)
+                size = std::max(13.f, size - .5f);
+            while (name_size > 13 && title->CalcTextSizeA(name_size, FLT_MAX, 0, name).x > wrap - 20 * u)
+                name_size = std::max(13.f, name_size - .5f);
+            if (measure() > body_room || title->CalcTextSizeA(name_size, FLT_MAX, 0, name).x > wrap - 20 * u)
                 continue; // Leave unusually long translations to the game.
 
             draw->PushClipRect(a, b, true);
@@ -209,7 +212,7 @@ namespace
                 if (auto t = Textures::FromAsset("gw2/inventory/cloud_wash.png"); t && *t)
                     draw->AddImage(*t, a, b, {0, 1}, {1, 0}, IM_COL32(128, 154, 164, 105));
                 if (auto t = Textures::FromAsset("gw2/inventory/header_brush.png"); t && *t)
-                    draw->AddImage(*t, p(0, 2), {b.x, p(0, 43).y}, {0, 0}, {1, 1}, IM_COL32(255, 255, 255, 188));
+                    draw->AddImage(*t, p(0, 2), {b.x, a.y + header}, {0, 0}, {1, 1}, IM_COL32(255, 255, 255, 188));
                 draw->PopClipRect();
             };
             if (has_portrait) {
@@ -225,8 +228,8 @@ namespace
             }
             draw->AddRect(a, b, IM_COL32(0, 0, 0, 245), 0, 0, 2);
             const auto gold = IM_COL32(255, 220, 148, 255);
-            GwUi::ShadowText(draw, title, name_size, p(left, 21 - name_size / (2 * u)), gold, name);
-            const auto at = p(left, 45);
+            GwUi::ShadowText(draw, title, name_size, {a.x + left, a.y + std::floor((header - name_size) * .5f)}, gold, name);
+            const ImVec2 at{a.x + left, a.y + header + 2};
             draw->AddText(text, size, {at.x + 1, at.y + 1}, IM_COL32_BLACK, body, nullptr, wrap);
             draw->AddText(text, size, at, IM_COL32(246, 244, 233, 255), body, nullptr, wrap);
             const ImVec2 close{b.x - 25 * u, a.y + 2 * u}, corner{b.x - 4 * u, a.y + 23 * u};
