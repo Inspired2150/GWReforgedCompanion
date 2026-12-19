@@ -86,6 +86,7 @@ namespace
         ImVec2 min, max;
         std::string speaker, body;
         float body_inset = 0;
+        float right_inset = 0;
     };
     GW::HookEntry dialogue_hook;
     std::deque<Dialogue> pending_dialogues;
@@ -232,6 +233,22 @@ namespace
             views[2] = {{a.x, a.y}, {b.x, b.y}, {}, body};
     }
 
+    // The global text lookup can return another copy of a queued line.
+    // Prefer the visible body in either NPC queue when it matches.
+    GW::UI::Frame *VisibleBody(GW::UI::Frame *queue, const wchar_t *body)
+    {
+        if (!Shown(queue))
+            return nullptr;
+        const auto panel = GW::UI::GetChildFrame(queue, 0);
+        if (!Shown(panel))
+            return nullptr;
+        const auto label = GW::UI::GetChildFrame(panel, 1);
+        if (!Shown(label) || label->template_type != 7)
+            return nullptr;
+        const auto encoded = static_cast<GW::MultiLineTextLabelFrame *>(label)->GetEncodedLabel();
+        return encoded && wcsstr(encoded, body) ? label : nullptr;
+    }
+
     void UpdateDialogue()
     {
         const auto now = GetTickCount64();
@@ -253,11 +270,16 @@ namespace
                 if (body.empty() || (!line.notice && speaker.empty()))
                     continue;
                 auto label = line.label_id ? GW::UI::GetFrameById(line.label_id) : nullptr;
-                if (!line.label_id) {
+                if (!Shown(label)) {
                     if (now < line.next_lookup)
                         continue;
-                    line.next_lookup = now + 200;
-                    label = GW::UI::GetMultilineTextFrameByEncodedString(line.body.encoded().c_str(), true);
+                    line.next_lookup = now + 100;
+                    const auto message = line.body.encoded().c_str();
+                    label = line.notice ? nullptr : VisibleBody(queues[0], message);
+                    if (!line.notice && !label)
+                        label = VisibleBody(queues[1], message);
+                    if (!label)
+                        label = GW::UI::GetMultilineTextFrameByEncodedString(message, true);
                 }
                 if (!Shown(label)) {
                     line.finished = line.label_id != 0;
@@ -280,10 +302,13 @@ namespace
                 const auto a = panel->position.GetTopLeftOnScreen(panel);
                 const auto b = panel->position.GetBottomRightOnScreen(panel);
                 const float inset = label->position.GetTopLeftOnScreen(label).x - a.x;
+                const float right = b.x - label->position.GetBottomRightOnScreen(label).x;
+                if (!std::isfinite(inset) || !std::isfinite(right) || !(b.x > a.x && b.y > a.y))
+                    continue;
                 if (!line.label_id)
-                    Log::Log("dialogue: matched %s panel %u (%.0f x %.0f), body inset %.0f", line.notice ? "notice" : "NPC", panel->frame_id, b.x - a.x, b.y - a.y, inset);
+                    Log::Log("dialogue: matched %s panel %u (%.0f x %.0f), body insets %.0f / %.0f", line.notice ? "notice" : "NPC", panel->frame_id, b.x - a.x, b.y - a.y, inset, right);
                 line.label_id = label->frame_id;
-                views[match - queues.begin()] = {{a.x, a.y}, {b.x, b.y}, speaker, body, inset};
+                views[match - queues.begin()] = {{a.x, a.y}, {b.x, b.y}, speaker, body, inset, right};
             }
         }
         if (hud && options.style_notifications)
@@ -397,11 +422,13 @@ namespace
                 continue;
             // GW sizes the window to the line. Only the native portrait
             // column indicates its scale (95px at normal interface size).
-            const bool has_portrait = view.body_inset >= 60 && view.body_inset < width;
-            const float u = has_portrait ? std::min({view.body_inset / 95.f, height / 105.f, 2.f}) : 1.f;
+            const bool on_right = view.body_inset < 60 && view.right_inset >= 60 && view.right_inset <= height;
+            const float column = on_right ? view.right_inset : view.body_inset;
+            const bool has_portrait = column >= 60 && column < width;
+            const float u = has_portrait ? std::min({column / 95.f, height / 105.f, 2.f}) : 1.f;
             const auto p = [&](float x, float y) { return ImVec2{a.x + x * u, a.y + y * u}; };
-            const float left = has_portrait ? 99.f * u : 14.f;
-            const float wrap = width - left - 14.f;
+            const float left = has_portrait && !on_right ? 99.f * u : 14.f;
+            const float wrap = width - left - (on_right ? 99.f * u : 14.f);
             if (wrap < 60.f)
                 continue;
             const float header = std::min(43.f, height * .4f);
@@ -430,7 +457,8 @@ namespace
                 draw->PopClipRect();
             };
             if (has_portrait) {
-                const auto portrait = p(13, 28), end = p(85, 100);
+                const float x = on_right ? b.x - 85 * u : a.x + 13 * u;
+                const ImVec2 portrait{x, a.y + 28 * u}, end{x + 72 * u, a.y + 100 * u};
                 paint(a, {portrait.x, b.y});
                 paint({portrait.x, a.y}, {end.x, portrait.y});
                 paint({portrait.x, end.y}, {end.x, b.y});
