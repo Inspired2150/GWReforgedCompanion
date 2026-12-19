@@ -169,16 +169,22 @@ namespace
                 continue;
             const auto a = view.min, b = view.max;
             const float width = b.x - a.x, height = b.y - a.y;
-            if (width < 240 || height < 55)
+            // A newly created game frame can have NaN coordinates. A lower
+            // bound alone lets NaN reach ImGui's glyph rasterizer.
+            if (!std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(b.x) || !std::isfinite(b.y) ||
+                !(width >= 240 && width <= ImGui::GetIO().DisplaySize.x &&
+                  height >= 55 && height <= ImGui::GetIO().DisplaySize.y))
                 continue;
             // The native portrait is 82px across in the 572 x 115 layout.
-            const float u = std::min(width / 572.f, height / 115.f);
+            const float u = std::min({width / 572.f, height / 115.f, 2.f});
             const auto p = [&](float x, float y) { return ImVec2{a.x + x * u, a.y + y * u}; };
             const float wrap = width - 113 * u;
             auto *title = Fonts::QuestBold();
             auto *text = Fonts::Quest();
             float name_size = TextSizes::dialogueSpeaker * u;
             float size = TextSizes::dialogueBody * u;
+            if (!(name_size > 0 && name_size <= 50 && size > 0 && size <= 46))
+                continue;
             const auto *name = view.speaker.c_str(), *body = view.body.c_str();
             const auto measure = [&] { return text->CalcTextSizeA(size, FLT_MAX, wrap, body).y; };
             while (size > 13 * u && measure() > height - 52 * u)
