@@ -318,14 +318,15 @@ namespace {
         return frame->template_type == 4 || parent == vendor || parent == vendor->relation.GetParent();
     }
 
-    void Submit(Frame* vendor, Frame* button)
+    void Submit(Frame* vendor, Frame* button, bool rare_sale)
     {
         const auto id = vendor->frame_id;
-        if (vendor->IsHidden() && !GW::UI::SetFrameVisible(vendor, true))
+        if (rare_sale && vendor->IsHidden() && !GW::UI::SetFrameVisible(vendor, true))
             return;
         before_submit.clear();
         for (uint32_t i = 1; i < 8192; ++i) {
-            if (DialogFrame(GW::UI::GetFrameById(i), vendor))
+            const auto frame = GW::UI::GetFrameById(i);
+            if (Valid(frame) && frame->IsVisible())
                 before_submit.push_back(i);
         }
         confirming = id;
@@ -333,11 +334,11 @@ namespace {
         was_disabled = false;
         submitted_at = GetTickCount64();
         cooldown = submitted_at + 500;
-        hidden = 0;
-        Publish({});
         // Never answer a confirmation on the player's behalf.
-        if (!GW::UI::ButtonClick(button))
-            confirming = 0;
+        const bool sent = GW::UI::ButtonClick(button);
+        Log::Log("vendor: submitted button, rare %d sent %d pending %u", rare_sale, sent, confirming);
+        if (rare_sale && GW::UI::GetFrameByLabel(L"Vendor") == vendor && Valid(vendor) && vendor->IsVisible())
+            GW::UI::SetFrameVisible(vendor, false);
     }
 
     bool WaitingForDialog(Frame* vendor, ULONGLONG now)
@@ -348,32 +349,32 @@ namespace {
             confirming = 0;
             return false;
         }
-        if (vendor->IsDisabled()) {
-            was_disabled = true;
-            return true;
-        }
-        if (was_disabled) {
-            confirming = 0;
-            return false;
-        }
-        if (!prompt) {
-            if (now - submitted_at < 100)
-                return true;
+        if (!prompt && !was_disabled) {
+            if (now - submitted_at < 50)
+                return false;
             for (uint32_t i = 1; i < 8192; ++i) {
-                if (!DialogFrame(GW::UI::GetFrameById(i), vendor) ||
-                    std::binary_search(before_submit.begin(), before_submit.end(), i))
+                const auto frame = GW::UI::GetFrameById(i);
+                if (!Valid(frame) || !frame->IsVisible() || std::binary_search(before_submit.begin(), before_submit.end(), i))
                     continue;
-                prompt = i;
-                Log::Log("vendor: native prompt %u hash %u", i, Hash(GW::UI::GetFrameById(i)));
-                break;
+                const auto parent = frame->relation.GetParent();
+                Log::Log("vendor: new frame %u hash %u parent %u offset %u template %u nested %d", i,
+                         Hash(frame), parent ? parent->frame_id : 0u, frame->child_offset_id, frame->template_type, InPage(frame, vendor));
+                if (!prompt && (frame->template_type == 4 || parent == vendor))
+                    prompt = i;
             }
-            // Unknown prompt layout: leave the original accessible until completion or close.
-            if (!prompt) {
-                prompt = UINT32_MAX;
-                return true;
+            was_disabled = vendor->IsDisabled();
+            if (!prompt && !was_disabled) {
+                confirming = 0;
+                return false;
             }
+            Log::Log("vendor: prompt %u disabled %d", prompt, was_disabled);
+            if (prompt && InPage(GW::UI::GetFrameById(prompt), vendor)) {
+                // A child prompt cannot be shown independently of its parent.
+                GW::UI::SetFrameVisible(vendor, true);
+            }
+            Publish({});
         }
-        if (prompt == UINT32_MAX || DialogFrame(GW::UI::GetFrameById(prompt), vendor))
+        if (vendor->IsDisabled() || (prompt && DialogFrame(GW::UI::GetFrameById(prompt), vendor)))
             return true;
         confirming = 0;
         return false;
@@ -428,7 +429,7 @@ namespace {
         else if (cmd.action == Action::Submit && shop.can_submit && wanted.id == shop.selected && wanted.price) {
             const auto price = Price(row, mode, item);
             if (price == wanted.price || (!price && mode == Mode::Buy && wanted.estimated && wanted.price == 2u * item->value))
-                Submit(vendor, Button(page, false));
+                Submit(vendor, Button(page, false), mode == Mode::Sell && (item->interaction & 0x20010u));
         }
     }
 } // namespace
@@ -468,6 +469,8 @@ void Update(bool enabled)
     const auto now = GetTickCount64();
     if (WaitingForDialog(vendor, now))
         return;
+    if (Owns(vendor->frame_id) && vendor->IsVisible())
+        GW::UI::SetFrameVisible(vendor, false);
     std::optional<Command> request;
     {
         std::lock_guard lock(guard);

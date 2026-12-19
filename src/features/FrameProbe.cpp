@@ -36,7 +36,7 @@ namespace {
     void Mark()
     {
         marked.clear();
-        for (uint32_t id = 1; id < 4096; id++) {
+        for (uint32_t id = 1; id < 8192; id++) {
             if (Shown(GW::UI::GetFrameById(id))) {
                 marked.insert(id);
             }
@@ -53,7 +53,7 @@ namespace {
         }
         size_t shown = 0;
         Log::Log("probe: frames on screen now that were not at the mark (id parent depth hash child type template state flags rect)");
-        for (uint32_t id = 1; id < 4096; id++) {
+        for (uint32_t id = 1; id < 8192; id++) {
             const auto frame = GW::UI::GetFrameById(id);
             if (!Shown(frame) || marked.contains(id)) {
                 continue;
@@ -85,11 +85,11 @@ namespace {
     {
         // a number past the frame table is a hash: the frames of a window are made again each time it opens, with new ids
         GW::UI::Frame* root = nullptr;
-        if (id_or_hash < 4096) {
+        if (id_or_hash < 8192) {
             root = GW::UI::GetFrameById(id_or_hash);
         }
         else {
-            for (uint32_t other = 1; other < 4096 && !root; other++) {
+            for (uint32_t other = 1; other < 8192 && !root; other++) {
                 const auto frame = GW::UI::GetFrameById(other);
                 if (frame && frame->IsCreated() && !frame->IsBeingDestroyed() && frame->relation.frame_hash_id == id_or_hash && frame->IsVisible()) {
                     root = frame;
@@ -112,7 +112,7 @@ namespace {
         }
         Log::Log("probe: the whole tree below %u (id parent depth hash child type template state rect):", root->frame_id);
         size_t count = 0;
-        for (uint32_t other = 1; other < 4096 && count < 600; other++) {
+        for (uint32_t other = 1; other < 8192 && count < 600; other++) {
             const auto frame = GW::UI::GetFrameById(other);
             if (!frame || !frame->IsCreated() || frame->IsBeingDestroyed() || !Within(frame, root)) {
                 continue;
@@ -205,7 +205,7 @@ namespace {
         frame_message_lines = 0;
         watched.clear();
         message_counts.clear();
-        for (uint32_t id = 1; id < 4096; id++) {
+        for (uint32_t id = 1; id < 8192; id++) {
             const auto frame = GW::UI::GetFrameById(id);
             if (Shown(frame)) {
                 watched[id] = frame->relation.frame_hash_id;
@@ -238,7 +238,7 @@ namespace {
     {
         std::map<uint32_t, uint32_t> now;
         int lines = 0;
-        for (uint32_t id = 1; id < 4096; id++) {
+        for (uint32_t id = 1; id < 8192; id++) {
             const auto frame = GW::UI::GetFrameById(id);
             if (!Shown(frame)) {
                 continue;
@@ -328,7 +328,7 @@ namespace {
     {
         GW::UI::Frame* best = nullptr;
         float best_area = 1e30f;
-        for (uint32_t id = 1; id < 4096; id++) {
+        for (uint32_t id = 1; id < 8192; id++) {
             const auto frame = GW::UI::GetFrameById(id);
             if (!Shown(frame)) {
                 continue;
@@ -381,7 +381,7 @@ namespace {
 
     GW::UI::Frame* FindVisible(const uint32_t hash, const GW::UI::Frame* inside)
     {
-        for (uint32_t id = 1; id < 4096; id++) {
+        for (uint32_t id = 1; id < 8192; id++) {
             const auto frame = GW::UI::GetFrameById(id);
             if (frame && frame->IsCreated() && !frame->IsBeingDestroyed() && frame->IsVisible() && frame->relation.frame_hash_id == hash && (!inside || Within(frame, inside))) {
                 return frame;
