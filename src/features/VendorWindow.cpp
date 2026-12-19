@@ -26,10 +26,11 @@ namespace {
     using Msg = GW::UI::UIMessage;
     using GW::UI::GetChildFrame;
     enum class Mode { Buy, Craft, Customize, Sell };
-    enum class Action { Select, Submit, Switch, Close, Native, Junk };
+    enum class Action { Select, Submit, Quick, Switch, Close, Native, Junk };
     struct Row {
         uint32_t id, model, frame, quantity, bag;
         std::optional<unsigned> price;
+        bool estimated = false;
     };
     struct Shop {
         uint32_t vendor = 0, page = 0, selected = 0, funds = 0;
@@ -48,6 +49,14 @@ namespace {
     std::mutex guard;
     Shop snapshot;
     std::optional<Command> command;
+    std::optional<Command> double_click;
+    ULONGLONG double_click_until = 0;
+    // Let the game own input while a native confirmation or quantity picker is up.
+    uint32_t confirming = 0;
+    std::vector<uint32_t> before_submit;
+    uint32_t prompt = 0;
+    bool was_disabled = false;
+    ULONGLONG submitted_at = 0;
     GW::HookEntry entry;
     uint32_t hidden = 0, bypass = 0;
     uint32_t pending_item = 0;
@@ -79,8 +88,10 @@ namespace {
     void Publish(Shop shop)
     {
         std::lock_guard lock(guard);
-        if (!shop.vendor)
+        if (!shop.vendor) {
             command.reset();
+            double_click.reset();
+        }
         snapshot = std::move(shop);
     }
 
@@ -89,6 +100,7 @@ namespace {
         if (Valid(vendor) && vendor->frame_id == hidden && vendor->IsHidden())
             GW::UI::SetFrameVisible(vendor, true);
         hidden = 0;
+        confirming = prompt = 0;
         pending_item = 0;
         refresh = 0;
         Publish({});
@@ -100,6 +112,8 @@ namespace {
             return;
         refresh = 0;
         pending_item = 0;
+        if (message == Msg::kVendorTransComplete || message == Msg::kVendorError || message == Msg::kMapChange || message == Msg::kVendorWindow)
+            confirming = prompt = 0;
         if (message == Msg::kMapChange) {
             hidden = bypass = 0;
             native_hover = 0;
@@ -109,11 +123,12 @@ namespace {
             bypass = 0;
     }
 
-    bool ReadLabel(Frame* label, wchar_t (&buffer)[64])
+    bool ReadLabel(Frame* label, wchar_t (&buffer)[128], bool multiline)
     {
         __try {
-            const auto value = static_cast<GW::TextLabelFrame*>(label)->GetDecodedLabel();
-            if (!value || !*value || wcsnlen(value, 64) >= 64)
+            const auto value = multiline ? static_cast<GW::MultiLineTextLabelFrame*>(label)->GetDecodedLabel()
+                                         : static_cast<GW::TextLabelFrame*>(label)->GetDecodedLabel();
+            if (!value || !*value || wcsnlen(value, 128) >= 128)
                 return false;
             return wcscpy_s(buffer, value) == 0;
         }
@@ -127,8 +142,8 @@ namespace {
     {
         if (!Valid(label) || label->template_type != 7)
             return {};
-        wchar_t value[64]{};
-        if (!ReadLabel(label, value))
+        wchar_t value[128]{};
+        if (!ReadLabel(label, value, true) && !ReadLabel(label, value, false))
             return {};
         const auto digits = Text::StripTags(value);
         unsigned result = 0;
@@ -144,14 +159,8 @@ namespace {
         return found ? std::optional(result) : std::nullopt;
     }
 
-    std::optional<unsigned> Price(Frame* row, Mode mode, const GW::Item* item)
+    std::optional<unsigned> DisplayedPrice(Frame* row)
     {
-        if (mode == Mode::Sell)
-            return item->value * std::max<unsigned>(1, item->quantity);
-        if (mode == Mode::Craft) {
-            if (const auto formula = GW::Items::GetItemFormula(item))
-                return formula->gold_cost;
-        }
         auto money = GetChildFrame(row, 5);
         if (Hash(money) != 1852904459u)
             money = GetChildFrame(row, 4);
@@ -160,7 +169,7 @@ namespace {
         const auto denomination = [&](unsigned offset) -> std::optional<unsigned> {
             const auto label = GetChildFrame(money, offset);
             if (!Valid(label))
-                return {};
+                return offset == 3 ? std::optional(0u) : std::nullopt;
             return label->IsHidden() ? std::optional(0u) : Number(label);
         };
         const auto gold = denomination(2);
@@ -168,6 +177,17 @@ namespace {
         if (!gold || !platinum || *gold >= 1000 || *platinum > 100)
             return {};
         return *gold + *platinum * 1000;
+    }
+
+    std::optional<unsigned> Price(Frame* row, Mode mode, const GW::Item* item)
+    {
+        if (mode == Mode::Sell)
+            return item->value * std::max<unsigned>(1, item->quantity);
+        if (mode == Mode::Craft) {
+            if (const auto formula = GW::Items::GetItemFormula(item))
+                return formula->gold_cost;
+        }
+        return DisplayedPrice(row);
     }
 
     Frame* Button(Frame* page, bool close)
@@ -240,7 +260,13 @@ namespace {
             const auto row = GetChildFrame(group, item->item_id);
             if (!Valid(row) || Hash(GetChildFrame(row, 0)) != 1820256588u)
                 return;
-            shop.rows.push_back({item->item_id, item->model_id, row->frame_id, item->quantity, bag, Price(row, mode, item)});
+            Row offer{item->item_id, item->model_id, row->frame_id, item->quantity, bag, Price(row, mode, item)};
+            if (mode == Mode::Buy && !offer.price && item->value) {
+                // Ordinary merchants normally charge twice resale. Discounts can vary.
+                offer.price = 2u * item->value;
+                offer.estimated = true;
+            }
+            shop.rows.push_back(offer);
         };
         if (bags) {
             for (unsigned index = 1; index <= 5; ++index) {
@@ -281,6 +307,75 @@ namespace {
                 return true;
             row = GW::UI::GetParentFrame(row);
         }
+        return false;
+    }
+
+    bool DialogFrame(Frame* frame, Frame* vendor)
+    {
+        if (!Valid(frame) || !frame->IsVisible() || frame == vendor)
+            return false;
+        const auto parent = frame->relation.GetParent();
+        return frame->template_type == 4 || parent == vendor || parent == vendor->relation.GetParent();
+    }
+
+    void Submit(Frame* vendor, Frame* button)
+    {
+        const auto id = vendor->frame_id;
+        if (vendor->IsHidden() && !GW::UI::SetFrameVisible(vendor, true))
+            return;
+        before_submit.clear();
+        for (uint32_t i = 1; i < 8192; ++i) {
+            if (DialogFrame(GW::UI::GetFrameById(i), vendor))
+                before_submit.push_back(i);
+        }
+        confirming = id;
+        prompt = 0;
+        was_disabled = false;
+        submitted_at = GetTickCount64();
+        cooldown = submitted_at + 500;
+        hidden = 0;
+        Publish({});
+        // Never answer a confirmation on the player's behalf.
+        if (!GW::UI::ButtonClick(button))
+            confirming = 0;
+    }
+
+    bool WaitingForDialog(Frame* vendor, ULONGLONG now)
+    {
+        if (!confirming)
+            return false;
+        if (vendor->frame_id != confirming) {
+            confirming = 0;
+            return false;
+        }
+        if (vendor->IsDisabled()) {
+            was_disabled = true;
+            return true;
+        }
+        if (was_disabled) {
+            confirming = 0;
+            return false;
+        }
+        if (!prompt) {
+            if (now - submitted_at < 100)
+                return true;
+            for (uint32_t i = 1; i < 8192; ++i) {
+                if (!DialogFrame(GW::UI::GetFrameById(i), vendor) ||
+                    std::binary_search(before_submit.begin(), before_submit.end(), i))
+                    continue;
+                prompt = i;
+                Log::Log("vendor: native prompt %u hash %u", i, Hash(GW::UI::GetFrameById(i)));
+                break;
+            }
+            // Unknown prompt layout: leave the original accessible until completion or close.
+            if (!prompt) {
+                prompt = UINT32_MAX;
+                return true;
+            }
+        }
+        if (prompt == UINT32_MAX || DialogFrame(GW::UI::GetFrameById(prompt), vendor))
+            return true;
+        confirming = 0;
         return false;
     }
 
@@ -330,11 +425,10 @@ namespace {
             } press;
             GW::UI::SendFrameUIMessage(row, Msg::kMouseClick, &press);
         }
-        else if (cmd.action == Action::Submit && shop.can_submit && wanted.id == shop.selected &&
-                 wanted.price && Price(row, mode, item) == wanted.price) {
-            // The game still owns quantity, confirmation, cost and affordability.
-            cooldown = GetTickCount64() + 500;
-            GW::UI::ButtonClick(Button(page, false));
+        else if (cmd.action == Action::Submit && shop.can_submit && wanted.id == shop.selected && wanted.price) {
+            const auto price = Price(row, mode, item);
+            if (price == wanted.price || (!price && mode == Mode::Buy && wanted.estimated && wanted.price == 2u * item->value))
+                Submit(vendor, Button(page, false));
         }
     }
 } // namespace
@@ -361,6 +455,7 @@ void Update(bool enabled)
         if (hidden)
             Publish({});
         hidden = bypass = 0;
+        confirming = 0;
         pending_item = 0;
         return;
     }
@@ -371,10 +466,21 @@ void Update(bool enabled)
         return;
     }
     const auto now = GetTickCount64();
+    if (WaitingForDialog(vendor, now))
+        return;
     std::optional<Command> request;
     {
         std::lock_guard lock(guard);
         request.swap(command);
+        if (request || now >= double_click_until)
+            double_click.reset();
+        else if (double_click)
+            request = double_click;
+        if (request && request->action == Action::Quick) {
+            request->action = Action::Submit;
+            double_click = request;
+            double_click_until = now + 450;
+        }
     }
     if (!Owns(vendor->frame_id)) {
         const auto tip = GW::UI::GetCurrentTooltip();
@@ -408,6 +514,9 @@ void Update(bool enabled)
     shop.busy = ItemTools::SellingJunk() || now < cooldown;
     shop.can_submit = Valid(action) && action->IsVisible() && !action->IsDisabled() && !shop.busy;
     if (request) {
+        if (double_click && pending_item == request->row.id && request->page == shop.page && request->vendor == shop.vendor)
+            return;
+        double_click.reset();
         Execute(*request, vendor, tabs, page, shop);
         refresh = 0;
         return;
@@ -419,7 +528,8 @@ void Update(bool enabled)
         return;
     }
     if (!Owns(shop.vendor)) {
-        Log::Log("vendor: panel %u, %zu tabs, %zu rows", shop.vendor, shop.tabs.size(), shop.rows.size());
+        Log::Log("vendor: panel %u, %zu tabs, %zu rows, %zu estimated prices", shop.vendor, shop.tabs.size(), shop.rows.size(),
+                 static_cast<size_t>(std::count_if(shop.rows.begin(), shop.rows.end(), [](const Row& row) { return row.estimated; })));
         if (!GW::UI::SetFrameVisible(vendor, false))
             return;
         hidden = shop.vendor;
@@ -659,11 +769,15 @@ void Draw()
                 ImGui::PushID(static_cast<int>(row.id));
                 const bool clicked = ImGui::InvisibleButton("##item",{484*u,h*u});
                 const bool over = ImGui::IsItemHovered();
+                const bool quick = over && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+                    (mode == Mode::Buy || mode == Mode::Sell) && row.price && !shop.busy;
                 ImGui::PopID();
                 ++stripe;
                 if (!ImGui::IsItemVisible())
                     continue;
-                if (clicked)
+                if (quick)
+                    send(Action::Quick, row);
+                else if (clicked && !shop.busy)
                     send(Action::Select, row);
                 const auto bg = selected == &row ? IM_COL32(162,122,56,151) : over ? IM_COL32(207,200,171,54)
                     : stripe%2 ? IM_COL32(0,0,0,130) : IM_COL32(0,0,0,45);
@@ -683,12 +797,14 @@ void Draw()
                 if (!materials.empty())
                     line.Text(46,26,13,materials.c_str(),IM_COL32(224,203,159,255));
                 list->PopClipRect();
+                if (row.estimated)
+                    line.Text(383-indent,(h-15)/2,14,"~");
                 if (row.price)
                     line.Money(469-indent,(h-15)/2,*row.price);
                 else
                     line.Text(391-indent,(h-15)/2,13,"See original");
                 if (over) {
-                    const auto cost = row.price ? std::format("{}: {} gold", Label(mode), *row.price) : "Open the original window to check this price.";
+                    const auto cost = row.price ? std::format("{}: {} gold", row.estimated ? "Estimated purchase price" : Label(mode), *row.price) : "Open the original window to check this price.";
                     const auto note = materials.empty() ? cost : cost + "\n" + materials;
                     InventoryWindow::ShopTooltip(item, note.c_str());
                 }
