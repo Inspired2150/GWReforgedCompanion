@@ -1,6 +1,8 @@
 #include "../core/Common.h"
 #include "../ui/TextSizes.h"
 #include <GWCA/Managers/ChatMgr.h>
+#include <GWCA/GameEntities/Frame.h>
+#include <deque>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 #include "../core/EncString.h"
@@ -67,6 +69,157 @@ namespace
     std::string error;
     ULONGLONG last_poll = 0;
     bool initial = true;
+
+    // Let the game queue, time and dismiss messages. Only skin a line once its
+    // actual label is visible inside one of the two NPC dialogue windows.
+    struct Dialogue
+    {
+        EncString speaker, body;
+        ULONGLONG received;
+        uint32_t label_id = 0;
+        ULONGLONG next_lookup = 0;
+        bool finished = false;
+    };
+    struct DialogueView
+    {
+        ImVec2 min, max;
+        std::string speaker, body;
+    };
+    GW::HookEntry dialogue_hook;
+    std::deque<Dialogue> pending_dialogues;
+    std::array<DialogueView, 2> dialogue_views;
+
+    void OnDialogue(GW::HookStatus *status, GW::UI::UIMessage, void *data, void *)
+    {
+        const auto packet = static_cast<GW::UI::UIPacket::kDialogueMessage *>(data);
+        if (status->blocked || !options.style_dialogue || !packet || !packet->sender || !packet->message || !*packet->message)
+            return;
+        if (pending_dialogues.size() >= 16)
+            pending_dialogues.pop_front();
+        pending_dialogues.push_back({EncString(packet->sender), EncString(packet->message), GetTickCount64()});
+    }
+
+    bool Shown(GW::UI::Frame *frame)
+    {
+        return frame && frame->IsCreated() && !frame->IsBeingDestroyed() && frame->IsVisible();
+    }
+
+    void UpdateDialogue()
+    {
+        const auto now = GetTickCount64();
+        if (!options.style_dialogue || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading)
+            pending_dialogues.clear();
+        std::erase_if(pending_dialogues, [now](const Dialogue &line) {
+            return line.finished || (!line.label_id && now - line.received > 60000);
+        });
+        std::array<DialogueView, 2> views{};
+        if (!pending_dialogues.empty() && GW::UI::GetIsUIDrawn() && !GW::Map::GetIsInCinematic() && !GW::UI::GetIsWorldMapShowing()) {
+            const std::array queues{GW::UI::GetFrameByLabel(L"NpcDialogue1"), GW::UI::GetFrameByLabel(L"NpcDialogue2")};
+            for (auto &line : pending_dialogues) {
+                const auto &speaker = line.speaker.string();
+                const auto &body = line.body.string();
+                if (body.empty() || speaker.empty())
+                    continue;
+                auto label = line.label_id ? GW::UI::GetFrameById(line.label_id) : nullptr;
+                if (!line.label_id) {
+                    if (now < line.next_lookup)
+                        continue;
+                    line.next_lookup = now + 200;
+                    label = GW::UI::GetMultilineTextFrameByEncodedString(line.body.encoded().c_str(), true);
+                }
+                if (!Shown(label)) {
+                    line.finished = line.label_id != 0;
+                    continue;
+                }
+                const auto panel = GW::UI::GetParentFrame(label);
+                if (!Shown(panel) || GW::UI::GetChildFrame(panel, 1) != label)
+                    continue;
+                auto queue = GW::UI::GetParentFrame(panel);
+                for (int i = 0; i < 2 && Shown(queue) && queue != queues[0] && queue != queues[1]; ++i)
+                    queue = GW::UI::GetParentFrame(queue);
+                if (!Shown(queue) || (queue != queues[0] && queue != queues[1]))
+                    continue;
+                const auto encoded = static_cast<GW::MultiLineTextLabelFrame *>(label)->GetEncodedLabel();
+                if (!encoded || !wcsstr(encoded, line.body.encoded().c_str())) {
+                    line.finished = line.label_id != 0;
+                    continue;
+                }
+                const auto a = panel->position.GetTopLeftOnScreen(panel);
+                const auto b = panel->position.GetBottomRightOnScreen(panel);
+                if (!line.label_id)
+                    Log::Log("dialogue: matched NPC panel %u (%.0f x %.0f)", panel->frame_id, b.x - a.x, b.y - a.y);
+                line.label_id = label->frame_id;
+                views[queue == queues[0] ? 0 : 1] = {{a.x, a.y}, {b.x, b.y}, speaker, body};
+            }
+        }
+        std::lock_guard lock(guard);
+        dialogue_views = std::move(views);
+    }
+
+    void DrawDialogue()
+    {
+        std::array<DialogueView, 2> views;
+        {
+            std::lock_guard lock(guard);
+            views = dialogue_views;
+        }
+        auto *draw = ImGui::GetBackgroundDrawList();
+        for (const auto &view : views) {
+            if (view.body.empty())
+                continue;
+            const auto a = view.min, b = view.max;
+            const float width = b.x - a.x, height = b.y - a.y;
+            if (width < 240 || height < 55)
+                continue;
+            // The native portrait is 82px across in the 572 x 115 layout.
+            const float u = std::min(width / 572.f, height / 115.f);
+            const auto p = [&](float x, float y) { return ImVec2{a.x + x * u, a.y + y * u}; };
+            const float wrap = width - 113 * u;
+            auto *title = Fonts::QuestBold();
+            auto *text = Fonts::Quest();
+            float name_size = TextSizes::dialogueSpeaker * u;
+            float size = TextSizes::dialogueBody * u;
+            const auto *name = view.speaker.c_str(), *body = view.body.c_str();
+            const auto measure = [&] { return text->CalcTextSizeA(size, FLT_MAX, wrap, body).y; };
+            while (size > 13 * u && measure() > height - 52 * u)
+                size -= .5f * u;
+            while (name_size > 13 * u && title->CalcTextSizeA(name_size, FLT_MAX, 0, name).x > wrap - 20 * u)
+                name_size -= .5f * u;
+            if (measure() > height - 52 * u || title->CalcTextSizeA(name_size, FLT_MAX, 0, name).x > wrap - 20 * u)
+                continue; // Leave unusually long translations to the game.
+
+            draw->PushClipRect(a, b, true);
+            const auto portrait = p(13, 28), end = p(85, 100);
+            const auto paint = [&](ImVec2 from, ImVec2 to) {
+                draw->PushClipRect(from, to, true);
+                draw->AddRectFilled(a, b, IM_COL32(11, 16, 19, 255));
+                if (auto t = Textures::FromAsset("gw2/tooltip/background.png"); t && *t)
+                    draw->AddImage(*t, a, b, {0, .35f}, {1, .95f}, IM_COL32(194, 214, 218, 227));
+                if (auto t = Textures::FromAsset("gw2/inventory/cloud_wash.png"); t && *t)
+                    draw->AddImage(*t, a, b, {0, 1}, {1, 0}, IM_COL32(128, 154, 164, 105));
+                if (auto t = Textures::FromAsset("gw2/inventory/header_brush.png"); t && *t)
+                    draw->AddImage(*t, p(0, 2), {b.x, p(0, 43).y}, {0, 0}, {1, 1}, IM_COL32(255, 255, 255, 188));
+                draw->PopClipRect();
+            };
+            // Keep the live portrait visible and leave mouse input entirely native.
+            paint(a, {portrait.x, b.y});
+            paint({portrait.x, a.y}, {end.x, portrait.y});
+            paint({portrait.x, end.y}, {end.x, b.y});
+            paint({end.x, a.y}, b);
+            draw->AddRect(a, b, IM_COL32(0, 0, 0, 245), 0, 0, 2);
+            draw->AddRect(portrait, end, IM_COL32(191, 170, 127, 185));
+            const auto gold = IM_COL32(255, 220, 148, 255);
+            GwUi::ShadowText(draw, title, name_size, p(99, 21 - name_size / (2 * u)), gold, name);
+            const auto at = p(99, 45);
+            draw->AddText(text, size, {at.x + 1, at.y + 1}, IM_COL32_BLACK, body, nullptr, wrap);
+            draw->AddText(text, size, at, IM_COL32(246, 244, 233, 255), body, nullptr, wrap);
+            const ImVec2 close{b.x - 25 * u, a.y + 2 * u}, corner{b.x - 4 * u, a.y + 23 * u};
+            const bool over = ImGui::IsMouseHoveringRect(close, corner, false);
+            if (auto t = Textures::FromAsset(over ? "gw2/inventory/close_hover.png" : "gw2/inventory/close.png"); t && *t)
+                draw->AddImage(*t, close, corner);
+            draw->PopClipRect();
+        }
+    }
 
     void SetHidden(bool hide)
     {
@@ -143,6 +296,7 @@ namespace
         using namespace GwUi;
         BeginCard("Chat panel", ICON_FA_COMMENTS);
         Toggle("Use Companion chat", &options.enabled, "Switch off to restore the game's chat and interactive links.");
+        Toggle("Style NPC dialogue", &options.style_dialogue, "Restyle timed story messages in their original windows.");
         Note("Enter to type. Click the channel name to change it. For whispers, type Name,message. Use / for commands.");
         Note("Right-click a tab for filters. Drag the gold corner to resize. Backslash hides the panel.");
         if (ImGui::Button("Reset panel size")) {
@@ -655,12 +809,14 @@ namespace
 
 void ChatPane::Init()
 {
+    GW::UI::RegisterUIMessageCallback(&dialogue_hook, GW::UI::UIMessage::kDialogueMessage, OnDialogue);
     Settings::Register(Name(), &options);
     CompanionWindow::RegisterPage(Name(), Icon(), "Channels, tabs and message history", DrawPage, 13.6f);
 }
 
 void ChatPane::Update(float)
 {
+    UpdateDialogue();
     std::wstring send;
     {
         std::lock_guard lock(guard);
@@ -700,6 +856,7 @@ bool ChatPane::WndProc(UINT msg, WPARAM key, LPARAM bits)
 
 void ChatPane::Draw(IDirect3DDevice9 *)
 {
+    DrawDialogue();
     if (ready)
         DrawChat();
     else {
@@ -710,6 +867,8 @@ void ChatPane::Draw(IDirect3DDevice9 *)
 
 void ChatPane::Shutdown()
 {
+    GW::UI::RemoveUIMessageCallback(&dialogue_hook);
+    pending_dialogues.clear();
     ready = false;
     SetHidden(false);
 }

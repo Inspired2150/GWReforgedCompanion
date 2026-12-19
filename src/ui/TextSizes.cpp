@@ -28,6 +28,8 @@ namespace TextSizes {
         {"Chat", "Channel name", "chatChannel", chatChannel, 11.f, 21.f},
         {"Chat", "Message input", "chatInput", chatInput, 11.f, 21.f},
         {"Chat", "Menus and notices", "chatMenu", chatMenu, 11.f, 18.f},
+        {"Chat", "Dialogue speaker", "dialogueSpeaker", dialogueSpeaker, 13.f, 25.f},
+        {"Chat", "Dialogue text", "dialogueBody", dialogueBody, 12.f, 23.f},
         {"Quest Page", "Search and dialogs", "journalSearch", journalSearch, 0.7f, 1.4f},
         {"Quest Page", "Status and completion", "journalStatus", journalStatus, 0.7f, 1.4f},
         {"Quest Page", "Quest list", "journalList", journalList, 10.f, 21.f},

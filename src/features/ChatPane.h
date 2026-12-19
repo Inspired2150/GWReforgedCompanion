@@ -25,6 +25,7 @@ class ChatPane final : public Feature
         bool timestamps = false, tags = false, shadows = true, recent = true;
         std::vector<Tab> tabs;
         int selected = 0;
+        bool style_dialogue = true;
     };
     const char *Name() const override { return "Chat"; }
     const char *Icon() const override { return ICON_FA_COMMENTS; }

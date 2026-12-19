@@ -22,6 +22,8 @@ namespace TextSizes {
     inline float chatChannel = 16.7f;
     inline float chatInput = 17.3f;
     inline float chatMenu = 16.f;
+    inline float dialogueSpeaker = 19.f;
+    inline float dialogueBody = 17.f;
 
     // Quest Page
     inline float journalSearch = 1.f;
