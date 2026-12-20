@@ -788,6 +788,27 @@ namespace {
         }
     };
 
+    void VendorPaper(const Canvas& c, float tab)
+    {
+        // Keep the wash at native scale. Reveal its left edge only through the
+        // active tab, and let the ink bleed outside the interactive window.
+        constexpr auto paper = "gw2/inventory/vendor_wash.png";
+        const auto d = c.dl;
+        d->PushClipRectFullScreen();
+        c.Image(paper,58,56,740,768,IM_COL32_WHITE,{84.f/1024,0},{824.f/1024,.75f});
+        c.Image(paper,-26,tab,84,44,IM_COL32_WHITE,
+            {0,(tab-56)/1024},{84.f/1024,(tab-12)/1024});
+        d->PopClipRect();
+
+        // Darken the stock area without obscuring the spatter beyond the prices.
+        d->AddRectFilledMultiColor(c.At(71,114),c.At(574,657),
+            IM_COL32(0,0,0,115),IM_COL32(0,0,0,105),IM_COL32(0,0,0,42),IM_COL32(0,0,0,64));
+        if (const auto ink = Textures::FromAsset("gw2/inventory/vendor_ink.png"); ink && *ink) {
+            d->AddImageQuad(*ink,c.At(575,114),c.At(575,465),c.At(570,465),c.At(570,114));
+            d->AddImageQuad(*ink,c.At(587,707),c.At(587,590),c.At(584,590),c.At(584,707));
+        }
+    }
+
     void TabArt(const Canvas& c, Mode mode, float y, bool active)
     {
         const auto tint = active ? IM_COL32(255,252,205,255) : IM_COL32(212,208,169,255);
@@ -839,9 +860,8 @@ void Draw()
         const Canvas c{ImGui::GetWindowDrawList(), ImGui::GetWindowPos(), u};
         const auto d = c.dl;
         ImGui::BeginDisabled(shop.question != 0);
-        c.Image("gw2/inventory/window.png", 57,69,540,680, IM_COL32(179,197,204,182));
-        d->AddRectFilledMultiColor(c.At(58,78), c.At(585,711), IM_COL32(0,7,9,166), IM_COL32(2,9,10,79), IM_COL32(4,4,4,38), IM_COL32(6,10,11,138));
-        c.Image("gw2/inventory/cloud_wash.png",57,80,529,260,IM_COL32(103,120,128,75));
+        const float tab = 112 + 44.f*static_cast<float>(shop.active);
+        VendorPaper(c,tab);
         c.Image("gw2/inventory/title_bar.png",28,39,560,46,IM_COL32_WHITE,{0,0},{.865f,.844f});
         c.Image("gw2/inventory/title_end.png",501,39,88,46,IM_COL32_WHITE,{.1f,.03f},{.875f,.86f});
         c.Text(91,48,30,"Vendor",IM_COL32(255,235,185,255));
@@ -856,14 +876,12 @@ void Draw()
         d->AddLine(c.At(525,60),c.At(537,60),IM_COL32(201,193,166,220));
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Use the original window for this visit");
-        const float tab = 112 + 44.f*static_cast<float>(shop.active);
         d->AddRectFilled(c.At(17,77),c.At(58,tab),IM_COL32(0,0,0,235));
-        d->AddRectFilledMultiColor(c.At(17,tab+44),c.At(58,706),IM_COL32_BLACK,IM_COL32_BLACK,
-            IM_COL32(0,0,0,70),IM_COL32(0,0,0,15));
+        d->AddRectFilled(c.At(17,tab+44),c.At(58,410),IM_COL32_BLACK);
+        d->AddRectFilledMultiColor(c.At(17,410),c.At(58,706),IM_COL32_BLACK,IM_COL32_BLACK,0,0);
         d->AddRectFilledMultiColor(c.At(57,tab+44),c.At(58,706),IM_COL32_WHITE,IM_COL32_WHITE,0,0);
         if (shop.active)
             d->AddLine(c.At(57,82),c.At(57,tab),IM_COL32(209,201,187,180));
-        d->AddRectFilledMultiColor(c.At(0,tab),c.At(64,tab+44),0,IM_COL32(32,40,43,221),IM_COL32(32,40,43,221),0);
         for (const auto y : {tab,tab+44})
             d->AddRectFilledMultiColor(c.At(0,y),c.At(58,y+1),0,IM_COL32_WHITE,IM_COL32_WHITE,0);
         for (size_t i = 0; i < shop.tabs.size(); ++i) {
@@ -927,9 +945,11 @@ void Draw()
                     send(Action::Quick, row);
                 else if (clicked && !shop.busy)
                     send(Action::Select, row);
-                const auto bg = selected == &row ? IM_COL32(183,167,122,85) : over ? IM_COL32(207,200,171,54)
-                    : stripe%2 ? IM_COL32(0,0,0,108) : IM_COL32(0,0,0,16);
-                list->AddRectFilled(line.At(0,0),line.At(484-indent,h-1),bg);
+                const auto bg = selected == &row ? IM_COL32(194,181,146,69) : over ? IM_COL32(207,200,171,48)
+                    : stripe%2 ? IM_COL32(0,0,0,128) : IM_COL32(0,0,0,12);
+                const auto clear = bg & ~IM_COL32_A_MASK;
+                list->AddRectFilled(line.At(0,0),line.At(255-indent,h),bg);
+                list->AddRectFilledMultiColor(line.At(255-indent,0),line.At(484-indent,h),bg,clear,clear,bg);
                 const float iy = (h-32)/2;
                 list->AddRectFilled(line.At(4,iy),line.At(36,iy+32),IM_COL32_BLACK);
                 if (const auto icon = InventoryWindow::ShopIcon(item))
