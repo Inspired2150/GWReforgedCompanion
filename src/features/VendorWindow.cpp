@@ -317,6 +317,45 @@ namespace {
         144555, 152695, 152696, 86533, 152702, 152705, 175553, 175554
     };
 
+    // The hidden native window can leave the initial profession's rows visible.
+    // Rune models are shared by attributes of one grade and profession. The
+    // model IDs below are the item portion of the upgrade keys in Prices.cpp.
+    unsigned RuneFilter(const GW::Item* item)
+    {
+        struct Family {
+            unsigned minor, major, superior, first_insignia, last_insignia;
+        };
+        constexpr Family families[rune_filters]{
+            {0x0387,0x15b6,0x15b7,0x4ad0,0x4ad4}, // Warrior
+            {0x0388,0x15b8,0x15b9,0x4ad5,0x4ada}, // Ranger
+            {0x0386,0x15b4,0x15b5,0x4acd,0x4acf}, // Monk
+            {0x0384,0x15b0,0x15b1,0x4ac2,0x4ac7}, // Necromancer
+            {0x0383,0x0e1c,0x15ad,0x4ab8,0x4aba}, // Mesmer
+            {0x0385,0x15b2,0x15b3,0x4ac8,0x4acc}, // Elementalist
+            {0x18b4,0x18b5,0x18b6,0x4ab4,0x4ab7}, // Assassin
+            {0x18b7,0x18b8,0x18b9,0x4add,0x4adf}, // Ritualist
+            {0x3cbc,0x3cbd,0x3cbe,0x4ae0,0x4ae0}, // Paragon
+            {0x3cb9,0x3cba,0x3cbb,0x4adb,0x4adc}, // Dervish
+            {0x0382,0x15ae,0x15af,0x4abb,0x4ac1}, // Universal
+        };
+        const auto id = item->model_id;
+        for (unsigned i = 0; i < rune_filters; ++i) {
+            const auto& f = families[i];
+            if (id == f.minor || id == f.major || id == f.superior ||
+                (id >= f.first_insignia && id <= f.last_insignia))
+                return i;
+        }
+        return item->profession >= 1 && item->profession <= 10 ? item->profession - 1u : 10u;
+    }
+
+    bool TraderRowMatches(const Shop& shop, const GW::Item* item, Frame* row)
+    {
+        if (shop.runes && !shop.active)
+            return !item->bag && RuneFilter(item) == shop.filter;
+        // Sell also creates hidden rows for items the trader refuses.
+        return !shop.trader || row->IsVisible();
+    }
+
     void CollectRows(Frame* page, Shop& shop)
     {
         const auto mode = shop.tabs[shop.active];
@@ -356,8 +395,7 @@ namespace {
             const auto row = GetChildFrame(group, item->item_id);
             if (!Valid(row) || Hash(GetChildFrame(row, 0)) != 1820256588u)
                 return;
-            // Trader Sell creates hidden rows even for equipment the trader refuses.
-            if (shop.trader && row->IsHidden())
+            if (!TraderRowMatches(shop, item, row))
                 return;
             Row offer{item->item_id, item->model_id, row->frame_id, item->quantity, bag,
                       shop.trader ? std::nullopt : Price(row, mode, item)};
@@ -602,12 +640,11 @@ namespace {
                 return;
             }
             const auto filter = GetChildFrame(page, 3 + static_cast<unsigned>(cmd.tab));
-            if (Valid(filter) && filter->IsVisible() && !filter->IsDisabled()) {
-                quote = {};
-                trader_selection = 0;
-                if (PressControl(filter, 15.f))
-                    rune_filter = static_cast<unsigned>(cmd.tab);
-            }
+            quote = {};
+            trader_selection = 0;
+            rune_filter = static_cast<unsigned>(cmd.tab);
+            if (Valid(filter) && filter->IsVisible() && !filter->IsDisabled())
+                PressControl(filter, 15.f);
             return;
         }
         const auto mode = shop.tabs[shop.active];
@@ -620,7 +657,7 @@ namespace {
         const auto row = GW::UI::GetFrameById(wanted.frame);
         if (!item || item->model_id != wanted.model || item->quantity != wanted.quantity ||
             (wanted.bag && (!item->bag || static_cast<unsigned>(item->bag->bag_id()) != wanted.bag)) ||
-            !InPage(row, page) || row->IsDisabled() || (shop.trader && row->IsHidden()) ||
+            !InPage(row, page) || row->IsDisabled() || !TraderRowMatches(shop, item, row) ||
             row->child_offset_id != wanted.id || IconId(row) != wanted.id)
             return;
         if (cmd.action == Action::Select) {
@@ -775,6 +812,14 @@ void Update(bool enabled)
         return;
     }
     CollectRows(page, shop);
+    if (shop.runes && !shop.active) {
+        static unsigned logged_filter = rune_filters;
+        if (!Owns(shop.vendor) || logged_filter != shop.filter) {
+            logged_filter = shop.filter;
+            Log::Log("vendor: rune filter %u, %zu offers, first model %u", shop.filter, shop.rows.size(),
+                     shop.rows.empty() ? 0u : shop.rows.front().model);
+        }
+    }
     if (shop.rows.empty() && (shop.active == 0 || !hidden)) {
         if (hidden)
             Restore(vendor);
