@@ -2,6 +2,14 @@
 #include "VendorWindow.h"
 
 #include <GWCA/Constants/Constants.h>
+#include <GWCA/Constants/Skills.h>
+#include <GWCA/Context/WorldContext.h>
+#include <GWCA/GameEntities/Skill.h>
+#include <GWCA/Managers/SkillbarMgr.h>
+#include "../core/BuildRules.h"
+#include "../core/EncString.h"
+#include "../core/ItemSearch.h"
+#include "../core/SkillTooltip.h"
 #include <GWCA/GameEntities/Frame.h>
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/Managers/AgentMgr.h>
@@ -29,7 +37,7 @@ namespace {
     using Trade = GW::Merchant::TransactionType;
     using Msg = GW::UI::UIMessage;
     using GW::UI::GetChildFrame;
-    enum class Mode { Buy, Craft, Customize, Sell };
+    enum class Mode { Buy, Craft, Customize, Sell, Learn, Exchange };
     enum class Action { Select, Submit, Quick, Switch, Close, Native, Junk, Confirm, Cancel, Quote, Filter };
     constexpr unsigned rune_filters = 11;
     using Material = GW::Constants::MaterialSlot;
@@ -44,6 +52,8 @@ namespace {
         std::optional<unsigned> price;
         bool estimated = false;
         std::vector<Ingredient> ingredients{};
+        unsigned attribute = 0;
+        bool known = false;
     };
     struct Shop {
         uint32_t vendor = 0, page = 0, selected = 0, funds = 0;
@@ -58,12 +68,15 @@ namespace {
         bool runes = false;
         bool profession_ready = false;
         unsigned filter = 0;
+        std::string selection, cost, description;
+        std::optional<unsigned> skill_points;
     };
     struct Command {
         Action action;
         uint32_t vendor, page;
         size_t tab;
         Row row;
+        std::string selection{}, cost{};
     };
     // Only the game thread touches native controls. A draw never retains a frame pointer.
     std::mutex guard;
@@ -78,9 +91,11 @@ namespace {
     uint32_t prompt = 0;
     bool was_disabled = false;
     ULONGLONG submitted_at = 0;
-    GW::HookEntry entry;
+    GW::HookEntry entry, opened_entry;
     uint32_t hidden = 0, bypass = 0;
+    uint32_t collector_vendor = 0;
     uint32_t pending_item = 0;
+    std::string pending_skill;
     ULONGLONG selection_time = 0;
     ULONGLONG refresh = 0, cooldown = 0;
     std::atomic<uint32_t> native_hover = 0;
@@ -122,6 +137,7 @@ namespace {
             sync_profession = false;
             quote = {};
             trader_selection = 0;
+            pending_skill.clear();
             command.reset();
             double_click.reset();
             rare_sale.reset();
@@ -174,12 +190,53 @@ namespace {
             bypass = 0;
     }
 
-    bool ReadLabel(Frame* label, wchar_t (&buffer)[128], bool multiline)
+    bool enabled_last_tick = false;
+    uint32_t opening = 0;
+    ULONGLONG opening_until = 0;
+
+    // Vendor data arrives after the window can already be painted. Hide
+    // supported windows after native creation, before the next game tick.
+    void OnOpened(GW::HookStatus* status, Msg, void* param, void*)
+    {
+        if (!enabled_last_tick || status->blocked || !param || GW::UI::GetIsWorldMapShowing())
+            return;
+        const auto type = static_cast<GW::UI::UIPacket::kVendorWindow*>(param)->transaction_type;
+        if (type != Trade::TraderBuy && type != Trade::MerchantBuy && type != Trade::CrafterBuy &&
+            type != Trade::CollectorBuy && type != Trade::SkillTrainer)
+            return;
+        const auto vendor = GW::UI::GetFrameByLabel(L"Vendor");
+        if (!Valid(vendor) || hidden || bypass || !vendor->IsVisible())
+            return;
+        collector_vendor = type == Trade::CollectorBuy ? vendor->frame_id : 0;
+        if (GW::UI::SetFrameVisible(vendor, false)) {
+            opening = hidden = vendor->frame_id;
+            Log::Log("vendor: hid panel %u on opening", opening);
+            opening_until = GetTickCount64() + 450;
+            refresh = 0;
+        }
+    }
+
+    void Incomplete(Frame* vendor, ULONGLONG now)
+    {
+        refresh = 0;
+        if (opening == vendor->frame_id && now < opening_until)
+            return;
+        if (opening)
+            Log::Log("vendor: panel %u did not initialize before first paint", opening);
+        opening = 0;
+        if (hidden)
+            Restore(vendor);
+    }
+
+    template<size_t N>
+    bool ReadLabel(Frame* label, wchar_t (&buffer)[N], bool multiline, bool encoded = false)
     {
         __try {
-            const auto value = multiline ? static_cast<GW::MultiLineTextLabelFrame*>(label)->GetDecodedLabel()
-                                         : static_cast<GW::TextLabelFrame*>(label)->GetDecodedLabel();
-            if (!value || !*value || wcsnlen(value, 128) >= 128)
+            const auto multi = static_cast<GW::MultiLineTextLabelFrame*>(label);
+            const auto single = static_cast<GW::TextLabelFrame*>(label);
+            const auto value = multiline ? (encoded ? multi->GetEncodedLabel() : multi->GetDecodedLabel())
+                                         : (encoded ? single->GetEncodedLabel() : single->GetDecodedLabel());
+            if (!value || !*value || wcsnlen(value, N) >= N)
                 return false;
             return wcscpy_s(buffer, value) == 0;
         }
@@ -241,6 +298,90 @@ namespace {
         return DisplayedPrice(row);
     }
 
+    bool Trainer(Frame* page)
+    {
+        return Valid(page) && Hash(GetChildFrame(page, 0)) == 4162812990u &&
+               Hash(GetChildFrame(page, 1)) == 784833442u && Hash(GetChildFrame(page, 3)) == 1746895597u;
+    }
+
+    bool Collector(Frame* page)
+    {
+        // Collector controls are anonymous. Require the complete layout before
+        // using offsets 6 and 7 for Exchange and Goodbye.
+        if (!Valid(page) || Hash(GetChildFrame(page, 6)) || Hash(GetChildFrame(page, 7)))
+            return false;
+        // Before the first paint some controls have no template yet. Accept
+        // those only on the exact vendor that announced a collector exchange.
+        const auto tabs = page->relation.GetParent();
+        const auto vendor = Valid(tabs) ? tabs->relation.GetParent() : nullptr;
+        const bool announced = Valid(vendor) && vendor->frame_id == collector_vendor;
+        constexpr unsigned types[]{7, 7, 7, 5, 1, 0, 7, 7};
+        for (unsigned i = 0; i < std::size(types); ++i) {
+            const auto part = GetChildFrame(page, i);
+            if (!Valid(part) || (part->template_type != types[i] && !(announced && !part->template_type)))
+                return false;
+        }
+        return Hash(GetChildFrame(page, 5, 0)) == 1820256588u;
+    }
+
+    std::string LabelText(Frame* label, EncString& decoder, bool multiline = false)
+    {
+        if (!Valid(label) || (label->template_type && label->template_type != 7))
+            return {};
+        wchar_t value[512]{};
+        // A hidden label may never be painted, so decode its source independently.
+        if (ReadLabel(label, value, multiline, true)) {
+            decoder.reset(value);
+            return decoder.string();
+        }
+        if (ReadLabel(label, value, multiline))
+            return Text::Utf8(Text::StripTags(value));
+        return {};
+    }
+
+    Frame* Descendant(Frame* parent, std::initializer_list<unsigned> path)
+    {
+        for (const auto offset : path) {
+            if (!Valid(parent))
+                return nullptr;
+            parent = GetChildFrame(parent, offset);
+        }
+        return Valid(parent) ? parent : nullptr;
+    }
+
+    // The trainer owns the offer list. Only take direct entries of its
+    // attribute groups, never the character's entire skill catalogue.
+    bool SkillRow(Frame* row, Frame* list)
+    {
+        if (!Valid(row) || !list || !row->child_offset_id || row->child_offset_id >= GW::SkillbarMgr::GetSkillCount())
+            return false;
+        const auto group = row->relation.GetParent();
+        if (!Valid(group) || group->child_offset_id != 1)
+            return false;
+        const auto section = group->relation.GetParent();
+        return Valid(section) && section->relation.GetParent() == list;
+    }
+
+    void CollectSkills(Frame* page, Shop& shop)
+    {
+        const auto list = Descendant(page, {3, 0, 0, 0});
+        if (!list)
+            return;
+        for (uint32_t i = 1; i < 8192; ++i) {
+            const auto frame = GW::UI::GetFrameById(i);
+            if (!SkillRow(frame, list))
+                continue;
+            const auto id = static_cast<GW::Constants::SkillID>(frame->child_offset_id);
+            const auto data = GW::SkillbarMgr::GetSkillConstantData(id);
+            if (!data || !data->name)
+                continue;
+            Row offer{frame->child_offset_id, 0, i, 1, 0, std::nullopt};
+            offer.attribute = static_cast<unsigned>(data->attribute);
+            offer.known = GW::SkillbarMgr::GetIsSkillLearnt(id) && id != GW::Constants::SkillID::Signet_of_Capture;
+            shop.rows.push_back(offer);
+        }
+    }
+
     Frame* QuoteButton(Frame* page)
     {
         const auto button = GetChildFrame(page, 14);
@@ -254,6 +395,10 @@ namespace {
     {
         if (!Valid(page))
             return nullptr;
+        if (Trainer(page))
+            return GetChildFrame(page, close ? 1 : 0);
+        if (Collector(page))
+            return GetChildFrame(page, close ? 7 : 6);
         if (QuoteButton(page)) {
             const bool buy = Hash(GetChildFrame(page, 1)) == 1532320307u;
             const auto button = GetChildFrame(page, buy ? (close ? 2 : 1) : (close ? 1 : 3));
@@ -283,7 +428,11 @@ namespace {
             shop.trader = trader;
             const auto action = Hash(Button(page, false));
             Mode mode;
-            if (action == 1517397806u)
+            if (!i && Trainer(page))
+                mode = Mode::Learn;
+            else if (!i && Collector(page))
+                mode = Mode::Exchange;
+            else if (action == 1517397806u)
                 mode = Mode::Craft;
             else if (action == 731118013u)
                 mode = Mode::Customize;
@@ -381,7 +530,7 @@ namespace {
         const auto panel = bags ? GetChildFrame(page, shop.trader ? 6 : 3) : page;
         if (!Valid(panel))
             return;
-        const auto scroll = GetChildFrame(panel, shop.trader && !bags ? 18 : 2);
+        const auto scroll = GetChildFrame(panel, mode == Mode::Exchange ? 4 : shop.trader && !bags ? 18 : 2);
         if (!Valid(scroll))
             return;
         const auto inner = GetChildFrame(scroll, 0);
@@ -401,7 +550,7 @@ namespace {
             if (RuneBuy(shop) && row->IsVisible())
                 shop.profession_ready = true;
             Row offer{item->item_id, item->model_id, row->frame_id, item->quantity, bag,
-                      shop.trader ? std::nullopt : Price(row, mode, item)};
+                      shop.trader || mode == Mode::Exchange ? std::nullopt : Price(row, mode, item)};
             if (shop.trader) {
                 offer.price = item->item_id == shop.selected ? quote.price : std::nullopt;
                 if (item->item_id == shop.selected && item->type == GW::Constants::ItemType::Materials_Zcoins &&
@@ -437,7 +586,7 @@ namespace {
             }
         }
         else {
-            const auto type = shop.trader ? Trade::TraderBuy : mode == Mode::Craft ? Trade::CrafterBuy : Trade::MerchantBuy;
+            const auto type = mode == Mode::Exchange ? Trade::CollectorBuy : shop.trader ? Trade::TraderBuy : mode == Mode::Craft ? Trade::CrafterBuy : Trade::MerchantBuy;
             const auto count = GW::Merchant::GetMerchantItems(type);
             if (count > 2048)
                 return;
@@ -647,8 +796,22 @@ namespace {
             return;
         }
         const auto& wanted = cmd.row;
-        const auto item = GW::Items::GetItemById(wanted.id);
         const auto row = GW::UI::GetFrameById(wanted.frame);
+        if (mode == Mode::Learn) {
+            if (!SkillRow(row, Descendant(page, {3, 0, 0, 0})) || row->child_offset_id != wanted.id ||
+                row->IsHidden() || row->IsDisabled())
+                return;
+            if (cmd.action == Action::Select) {
+                pending_skill = cmd.selection;
+                selection_time = GetTickCount64();
+                PressControl(row, 4.f);
+            }
+            else if (cmd.action == Action::Submit && shop.can_submit && !cmd.selection.empty() && pending_skill.empty() &&
+                     cmd.selection == shop.selection && cmd.cost == shop.cost && !shop.cost.empty())
+                Submit(vendor, Button(page, false), nullptr);
+            return;
+        }
+        const auto item = GW::Items::GetItemById(wanted.id);
         if (!item || item->model_id != wanted.model || item->quantity != wanted.quantity ||
             (wanted.bag && (!item->bag || static_cast<unsigned>(item->bag->bag_id()) != wanted.bag)) ||
             !InPage(row, page) ||
@@ -682,6 +845,9 @@ namespace {
                 Submit(vendor, Button(page, false), nullptr);
             }
         }
+        else if (mode == Mode::Exchange && cmd.action == Action::Submit && shop.can_submit &&
+                 wanted.id == shop.selected && cmd.cost == shop.cost)
+            Submit(vendor, Button(page, false), nullptr);
         else if (cmd.action == Action::Submit && shop.can_submit && wanted.id == shop.selected && wanted.price) {
             const auto price = Price(row, mode, item);
             if (price == wanted.price || (!price && mode == Mode::Buy && wanted.estimated && wanted.price == 2u * item->value))
@@ -694,6 +860,7 @@ bool Owns(uint32_t frame_id) { return hidden && hidden == frame_id; }
 
 void Init()
 {
+    GW::UI::RegisterUIMessageCallback(&opened_entry, Msg::kVendorWindow, OnOpened, 0x8000);
     for (const auto message : {Msg::kVendorWindow, Msg::kMapChange, Msg::kVendorItems, Msg::kVendorQuote, Msg::kVendorTransComplete,
                                Msg::kVendorError})
         GW::UI::RegisterUIMessageCallback(&entry, message, OnVendor);
@@ -701,18 +868,20 @@ void Init()
 
 void Shutdown()
 {
+    GW::UI::RemoveUIMessageCallback(&opened_entry);
     GW::UI::RemoveUIMessageCallback(&entry);
     Restore(GW::UI::GetFrameByLabel(L"Vendor"));
 }
 
 void Update(bool enabled)
 {
+    enabled_last_tick = enabled;
     const auto vendor = GW::UI::GetFrameByLabel(L"Vendor");
     if (!Valid(vendor) || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
         native_hover = 0;
         if (hidden)
             Publish({});
-        hidden = bypass = 0;
+        hidden = bypass = opening = collector_vendor = 0;
         confirming = 0;
         pending_item = 0;
         return;
@@ -757,14 +926,32 @@ void Update(bool enabled)
     shop.vendor = vendor->frame_id;
     const auto tabs = GetChildFrame(vendor, 0);
     if (!Pages(tabs, shop) || (!Owns(shop.vendor) && !vendor->IsVisible())) {
-        if (hidden)
-            Restore(vendor);
+        Incomplete(vendor, now);
         return;
     }
     const auto page = GetChildFrame(tabs, static_cast<unsigned>(shop.active));
     const auto action = Button(page, false);
-    const auto detail = Detail(page);
+    const auto mode = shop.tabs[shop.active];
+    const auto detail = mode == Mode::Exchange ? GetChildFrame(page, 5) : mode == Mode::Learn ? nullptr : Detail(page);
+    static EncString offer_name, offer_cost, collector_text, collector_need, collector_count;
     shop.selected = IconId(detail);
+    if (mode == Mode::Learn) {
+        const auto title = Descendant(page, {3, 4, 7});
+        shop.selection = LabelText(title, offer_name);
+        const auto cost = GetChildFrame(page, 4);
+        shop.cost = LabelText(cost, offer_cost, true);
+        if (const auto world = GW::GetWorldContext())
+            shop.skill_points = world->current_skill_points;
+    }
+    if (mode == Mode::Exchange) {
+        shop.description = LabelText(GetChildFrame(page, 2), collector_text, true);
+        shop.cost = LabelText(GetChildFrame(page, 1), collector_need);
+        if (shop.cost.empty()) {
+            const auto count = LabelText(GetChildFrame(page, 0), collector_count);
+            if (!count.empty())
+                shop.cost = count + " required";
+        }
+    }
     if (shop.trader) {
         // Before a quote the game hides the detail icon behind instructions.
         // A click can request a quote, but only a matching server reply can enable a trade.
@@ -772,7 +959,7 @@ void Update(bool enabled)
             shop.selected = trader_selection;
         const auto buy = GetChildFrame(tabs, 0);
         shop.runes = Hash(GetChildFrame(buy, 3)) == 3536429428u && Hash(GetChildFrame(buy, 4)) == 2917988747u;
-        if (shop.runes && !Owns(shop.vendor)) {
+        if (shop.runes && (!Owns(shop.vendor) || opening == shop.vendor)) {
             const auto player = GW::Agents::GetControlledCharacter();
             const unsigned profession = player ? static_cast<unsigned>(player->primary) : 0;
             rune_filter = profession && profession <= 10 ? profession - 1 : 10;
@@ -794,7 +981,13 @@ void Update(bool enabled)
         shop.selected = trader_selection;
     if (SaleQuestion(vendor, page, shop, request))
         return;
-    if (pending_item == shop.selected)
+    if (mode != Mode::Learn || pending_skill == shop.selection)
+        pending_skill.clear();
+    if (!pending_skill.empty()) {
+        shop.selection.clear();
+        shop.selection_failed = now - selection_time > 500;
+    }
+    if (mode == Mode::Learn || pending_item == shop.selected)
         pending_item = 0;
     if (pending_item) {
         shop.selected = 0;
@@ -820,7 +1013,10 @@ void Update(bool enabled)
         refresh = 0;
         return;
     }
-    CollectRows(page, shop);
+    if (mode == Mode::Learn)
+        CollectSkills(page, shop);
+    else
+        CollectRows(page, shop);
     if (shop.runes && !shop.active) {
         static unsigned logged_filter = rune_filters;
         static bool ready = false;
@@ -830,16 +1026,17 @@ void Update(bool enabled)
             Log::Log("vendor: rune filter %u, %zu offers, native stock visible %d", shop.filter, shop.rows.size(), ready);
         }
     }
+
     if (shop.rows.empty() && (!hidden || (!shop.active && !RuneBuy(shop)))) {
-        if (hidden)
-            Restore(vendor);
+        Incomplete(vendor, now);
         return;
     }
-    if (!Owns(shop.vendor)) {
+    if (opening || !Owns(shop.vendor)) {
         Log::Log("vendor: panel %u, %zu tabs, %zu rows, %zu estimated prices", shop.vendor, shop.tabs.size(), shop.rows.size(),
                  static_cast<size_t>(std::count_if(shop.rows.begin(), shop.rows.end(), [](const Row& row) { return row.estimated; })));
-        if (!GW::UI::SetFrameVisible(vendor, false))
+        if (!Owns(shop.vendor) && !GW::UI::SetFrameVisible(vendor, false))
             return;
+        opening = 0;
         hidden = shop.vendor;
         native_hover = 0;
     }
@@ -850,6 +1047,8 @@ namespace {
     const char* Label(Mode mode)
     {
         switch (mode) {
+            case Mode::Learn: return "Buy";
+            case Mode::Exchange: return "Exchange";
             case Mode::Buy: return "Buy";
             case Mode::Craft: return "Craft";
             case Mode::Customize: return "Customize";
@@ -1013,7 +1212,9 @@ namespace {
                 c.dl->AddEllipse(centre, {11*c.u, 4.5f*c.u}, IM_COL32(24,18,14,230));
             }
         }
-        else if (mode == Mode::Buy)
+        else if (mode == Mode::Learn)
+            c.Image("gw2/inventory/rail_skills.png",22,y+6,32,32,tint);
+        else if (mode == Mode::Buy || mode == Mode::Exchange)
             c.Image("gw2/inventory/vendor_buy.png",22,y+6,32,32,tint);
         else
             c.Image(mode == Mode::Craft ? "gw2/inventory/vendor_craft.png" : "gw2/inventory/vendor_customize.png", 22,y+6,32,32,tint);
@@ -1022,12 +1223,15 @@ namespace {
 
 void Draw()
 {
+    static char search[128]{};
+    static bool unknown_only = false;
     Shop shop;
     {
         std::lock_guard lock(guard);
         shop = snapshot;
     }
     if (!shop.vendor) {
+        search[0] = 0;
         if (const auto id = native_hover.load()) {
             if (const auto item = GW::Items::GetItemById(id))
                 InventoryWindow::ShopTooltip(item, nullptr);
@@ -1037,9 +1241,13 @@ void Draw()
     const auto send = [&](Action action, const Row& row = {}, size_t tab = 0) {
         std::lock_guard lock(guard);
         if (!command)
-            command = Command{action, shop.vendor, shop.page, tab, row};
+            command = Command{action, shop.vendor, shop.page, tab, row,
+                action == Action::Select && shop.tabs[shop.active] == Mode::Learn
+                    ? GameData::SkillName(static_cast<GW::Constants::SkillID>(row.id))->string() : shop.selection, shop.cost};
     };
     const auto mode = shop.tabs[shop.active];
+    const bool skills = mode == Mode::Learn;
+    const bool exchange = mode == Mode::Exchange;
     const auto display = ImGui::GetIO().DisplaySize;
     const auto u = std::min({1.f, display.y/780.f, display.x/625.f});
     if (!(u > 0))
@@ -1058,8 +1266,8 @@ void Draw()
         VendorPaper(c,tab);
         c.Image("gw2/inventory/title_bar.png",28,39,560,46,IM_COL32_WHITE,{0,0},{.865f,.844f});
         c.Image("gw2/inventory/title_end.png",501,39,88,46,IM_COL32_WHITE,{.1f,.03f},{.875f,.86f});
-        c.Text(91,48,30,"Vendor",IM_COL32(255,235,185,255));
-        c.Text(190,54,15,shop.trader ? (mode == Mode::Buy ? "Trader - Buy" : "Trader - Sell") :
+        c.Text(91,48,30,skills ? "Skills" : exchange ? "Collector" : "Vendor",IM_COL32(255,235,185,255));
+        c.Text(exchange ? 219.f : 190.f,54,15,skills ? "Skill Trainer" : exchange ? "Exchange" : shop.trader ? (mode == Mode::Buy ? "Trader - Buy" : "Trader - Sell") :
                mode == Mode::Buy ? "Merchant" : Label(mode));
         const bool close = c.Hit("##close", 550,50,24,24);
         c.Image(ImGui::IsItemHovered() ? "gw2/inventory/close_hover.png" : "gw2/inventory/close.png",548,48,28,28);
@@ -1120,29 +1328,94 @@ void Draw()
         c.Image("gw2/inventory/vendor_ink.png",71,110,500,6,IM_COL32(255,255,255,215));
         c.Image("gw2/inventory/brush_blob.png",398,651,178,11,IM_COL32_WHITE,{1,0},{0,1});
         c.Image("gw2/inventory/vendor_ink.png",407,698,178,7);
+        float list_top = 115;
+        bool reset_scroll = false;
+        if (skills) {
+            // Same translucent wash, ink edge and type size as the Equipment search.
+            d->AddRectFilled(c.At(75,120),c.At(424,144),IM_COL32(10,7,5,120));
+            d->AddRect(c.At(75,120),c.At(424,144),IM_COL32(12,9,6,235));
+            c.Image("gw2/inventory/brush_blob.png",68,142,244,9);
+            ImGui::SetCursorScreenPos(c.At(77,121));
+            ImGui::SetNextItemWidth(345*u);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {6*u,4*u});
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0,0,0,0));
+            ImGui::PushFont(nullptr, ImGui::GetFontSize()*TextSizes::inventorySearch*u/ImGui::GetStyle().FontScaleMain);
+            reset_scroll = ImGui::InputTextWithHint("##find_skill","Search...",search,sizeof(search));
+            ImGui::PopFont();
+            ImGui::PopStyleColor();
+            ImGui::PopStyleVar(2);
+            if (c.Button(unknown_only ? "Show all skills" : "Hide known skills",432,121,133,true)) {
+                unknown_only = !unknown_only;
+                reset_scroll = true;
+            }
+            list_top = 153;
+            std::erase_if(shop.rows, [&](const Row& row) { return unknown_only && row.known; });
+            std::stable_sort(shop.rows.begin(), shop.rows.end(), [](const Row& a, const Row& b) {
+                if (a.attribute != b.attribute)
+                    return a.attribute < b.attribute;
+                return a.id < b.id;
+            });
+        }
+        else if (exchange && !shop.description.empty()) {
+            const float size = TextSizes::vendorItem*u;
+            const auto height = Fonts::Quest()->CalcTextSizeA(size,FLT_MAX,475*u,shop.description.c_str()).y/u;
+            list_top += std::min(140.f,height + 20);
+            d->PushClipRect(c.At(75,115),c.At(564,list_top-4),true);
+            d->AddText(Fonts::Quest(),size,c.At(81,123),IM_COL32(239,227,202,255),shop.description.c_str(),nullptr,475*u);
+            d->PopClipRect();
+            c.Image("gw2/inventory/vendor_ink.png",71,list_top-4,500,5);
+        }
+        const auto query = skills ? ItemSearch::Parse(search) : ItemSearch::Query{};
         const Row* selected = nullptr;
         bool junk = false;
         for (const auto& row : shop.rows) {
-            if (row.id == shop.selected)
+            if (!skills && row.id == shop.selected)
                 selected = &row;
             if (mode == Mode::Sell && ItemTools::IsJunk(GW::Items::GetItemById(row.id)))
                 junk = true;
         }
 
-        ImGui::SetCursorScreenPos(c.At(71,115));
+        ImGui::SetCursorScreenPos(c.At(71,list_top));
         ImGui::PushID(static_cast<int>(shop.page));
         ImGui::PushID(shop.runes && !shop.active ? static_cast<int>(shop.filter) : -1);
         ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 12*u);
         ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.f);
         ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, IM_COL32(145,134,99,235));
-        if (ImGui::BeginChild("##stock",{500*u,541*u},0,ImGuiWindowFlags_NoBackground)) {
+        if (ImGui::BeginChild("##stock",{500*u,(656-list_top)*u},0,ImGuiWindowFlags_NoBackground)) {
+            if (reset_scroll)
+                ImGui::SetScrollY(0);
+            unsigned last_attribute = UINT_MAX;
             const auto list = ImGui::GetWindowDrawList();
             unsigned bag = 0;
             int stripe = 0;
             for (const auto& row : shop.rows) {
-                const auto item = GW::Items::GetItemById(row.id);
-                if (!item || item->model_id != row.model)
+                const auto item = skills ? nullptr : GW::Items::GetItemById(row.id);
+                if (!skills && (!item || item->model_id != row.model))
                     continue;
+                const auto skill = static_cast<GW::Constants::SkillID>(row.id);
+                const auto& name = skills ? GameData::SkillName(skill)->string()
+                    : InventoryWindow::ShopText(item->complete_name_enc ? item->complete_name_enc : item->name_enc);
+                if (skills) {
+                    const auto attribute = BuildRules::AttributeName(row.attribute);
+                    if (!query.empty() && !ItemSearch::Matches(query, {
+                        ItemSearch::Lower(name + " " + attribute + " " + SkillTooltip::DescriptionOf(skill)), {}}))
+                        continue;
+                    if (!name.empty() && name == shop.selection)
+                        selected = &row;
+                    if (last_attribute != row.attribute) {
+                        last_attribute = row.attribute;
+                        const Canvas banner{list,ImGui::GetCursorScreenPos(),u};
+                        ImGui::Dummy({484*u,48*u});
+                        if (ImGui::IsItemVisible()) {
+                            if (*attribute)
+                                banner.Image(BuildRules::ArtOf("banner",row.attribute).c_str(),0,2,484,44,IM_COL32_WHITE,{0,.25f},{1,.75f});
+                            list->AddRectFilledMultiColor(banner.At(0,2),banner.At(484,46),0,IM_COL32(0,0,0,210),IM_COL32(0,0,0,210),0);
+                            const auto title = *attribute ? attribute : "No attribute";
+                            banner.Text(470-banner.Width(title,17),15,17,title,IM_COL32(255,235,185,255));
+                        }
+                    }
+                }
                 if (mode == Mode::Customize && row.bag && row.bag != bag) {
                     constexpr const char* names[]{"","Backpack","Belt Pouch","Bag 1","Bag 2","Equipment Pack"};
                     bag = row.bag;
@@ -1174,13 +1447,23 @@ void Draw()
                 list->AddRectFilledMultiColor(line.At(255-indent,0),line.At(484-indent,h),bg,clear,clear,bg);
                 const float iy = (h-32)/2;
                 list->AddRectFilled(line.At(4,iy),line.At(36,iy+32),IM_COL32_BLACK);
+                if (skills) {
+                    if (const auto icon = GameData::SkillIcon(skill); icon && *icon)
+                        list->AddImage(*icon,line.At(4,iy),line.At(36,iy+32),{0,0},{1,1},row.known ? IM_COL32(175,175,175,255) : IM_COL32_WHITE);
+                    line.ItemName(name,409,row.known ? IM_COL32(188,188,183,255) : IM_COL32_WHITE);
+                    if (row.known)
+                        line.Text(423,12,14,"Known",IM_COL32(177,196,158,255));
+                    if (over)
+                        SkillTooltip::ShowOnBar(skill);
+                    continue;
+                }
                 if (const auto icon = InventoryWindow::ShopIcon(item))
                     list->AddImage(icon,line.At(4,iy),line.At(36,iy+32));
                 if (row.quantity > 1) {
                     const auto qty = std::to_string(row.quantity);
                     line.Text(35-line.Width(qty.c_str(),13),iy,13,qty.c_str(),IM_COL32(255,235,185,255));
                 }
-                const auto& name = InventoryWindow::ShopText(item->complete_name_enc ? item->complete_name_enc : item->name_enc);
+
                 float price_left = 469-indent;
                 if (shop.trader && !row.price) {
                     if (selected == &row) {
@@ -1189,31 +1472,49 @@ void Draw()
                         line.Text(price_left,12,13,hint,IM_COL32(234,216,169,255));
                     }
                 }
-                else
+                else if (!exchange)
                     price_left = line.PriceLine(row,price_left);
                 line.ItemName(name,price_left,ItemTools::RarityColor(item));
                 if (over) {
                     const auto materials = Requirements(row);
-                    const auto cost = shop.trader
+                    const auto cost = exchange ? shop.cost : shop.trader
                         ? (row.price ? std::format("{} {} for {} gold", Label(mode), shop.lot, *row.price) : "Double-click to request a trader quote.")
                         : row.price ? std::format("{}: {} gold", row.estimated ? "Estimated purchase price" : Label(mode), *row.price) : "Open the original window to check this price.";
                     const auto note = materials.empty() ? cost : cost + "\n" + materials;
                     InventoryWindow::ShopTooltip(item, note.c_str());
                 }
             }
-            if (shop.rows.empty())
-                ImGui::TextDisabled("No eligible items.");
+            if (!stripe)
+                ImGui::TextDisabled("%s",skills ? "No skills match your search." : "No eligible items.");
         }
         ImGui::EndChild();
         ImGui::PopStyleColor();
         ImGui::PopStyleVar(2);
         ImGui::PopID();
         ImGui::PopID();
-        c.Text(74,676,TextSizes::bagFooter,"Your funds:");
-        c.Money(241,676,shop.funds);
+        if (skills || exchange) {
+            d->PushClipRect(c.At(74,657),c.At(474,704),true);
+            if (skills && selected)
+                c.Text(74,661,14,shop.selection.c_str(),IM_COL32(255,235,185,255));
+            c.Text(74,skills ? 680.f : 676.f,TextSizes::bagFooter,shop.selection_failed ? "Selection not verified" : shop.cost.c_str(),IM_COL32(245,227,191,255));
+            d->PopClipRect();
+            if (skills) {
+                if (shop.skill_points) {
+                    const auto points = std::to_string(*shop.skill_points);
+                    c.Image("gw2/skill_point.png",100,86,20,20);
+                    c.Text(124,88,17,points.c_str(),*shop.skill_points ? IM_COL32_WHITE : IM_COL32(255,132,104,255));
+                    c.Text(130+c.Width(points.c_str(),17),89,15,"Skill points available",IM_COL32(235,225,199,255));
+                }
+                c.Money(564,89,shop.funds);
+            }
+        }
+        else {
+            c.Text(74,676,TextSizes::bagFooter,"Your funds:");
+            c.Money(241,676,shop.funds);
+        }
         if (shop.runes && !shop.active && !shop.profession_ready)
             c.Text(252,676,13,"Quotes unavailable",IM_COL32(255,182,117,255));
-        else if (shop.selection_failed)
+        else if (!skills && !exchange && shop.selection_failed)
             c.Text(252,676,13,"Selection not verified",IM_COL32(255,182,117,255));
         const float w = std::max(56.f,c.Width(Label(mode),14)+20.f);
         if (shop.trader) {
@@ -1226,7 +1527,9 @@ void Draw()
         }
         else if (mode == Mode::Sell && shop.tabs.front() == Mode::Buy && c.Button("Sell Junk", 489-w,670,77,junk && !shop.busy))
             send(Action::Junk);
-        if (c.Button(Label(mode),568-w,670,w,selected && selected->price && shop.can_submit))
+        const bool can_trade = selected && shop.can_submit &&
+            (skills ? !selected->known && !shop.cost.empty() : exchange || selected->price.has_value());
+        if (c.Button(Label(mode),568-w,670,w,can_trade))
             send(Action::Submit,*selected);
         ImGui::EndDisabled();
         if (shop.question) {

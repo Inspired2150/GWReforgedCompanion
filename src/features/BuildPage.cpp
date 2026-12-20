@@ -50,15 +50,7 @@ namespace {
 
     const char* ProfessionName(const uint32_t profession) { return profession < 11 ? PROFESSIONS[profession] : "?"; }
 
-    const char* AttributeName(const uint32_t attribute)
-    {
-        static constexpr const char* names[BuildRules::ATTRIBUTES] = {
-            "Fast Casting", "Illusion Magic", "Domination Magic", "Inspiration Magic", "Blood Magic", "Death Magic", "Soul Reaping", "Curses", "Air Magic", "Earth Magic", "Fire Magic", "Water Magic",
-            "Energy Storage", "Healing Prayers", "Smiting Prayers", "Protection Prayers", "Divine Favor", "Strength", "Axe Mastery", "Hammer Mastery", "Swordsmanship", "Tactics", "Beast Mastery",
-            "Expertise", "Wilderness Survival", "Marksmanship", "", "", "", "Dagger Mastery", "Deadly Arts", "Shadow Arts", "Communing", "Restoration Magic", "Channeling Magic", "Critical Strikes",
-            "Spawning Power", "Spear Mastery", "Command", "Motivation", "Leadership", "Scythe Mastery", "Wind Prayers", "Earth Prayers", "Mysticism"};
-        return attribute < BuildRules::ATTRIBUTES ? names[attribute] : "";
-    }
+    using BuildRules::AttributeName;
 
     // ---- the art: Guild Wars 2's Build page and the attribute banners ----
 

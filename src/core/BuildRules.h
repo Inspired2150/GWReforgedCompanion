@@ -10,6 +10,8 @@
 // eight. Numbers are the game's own (profession, attribute and skill ids); nothing here asks the game, so that it can
 // be tried on its own.
 namespace BuildRules {
+    const char* AttributeName(uint32_t attribute);
+
     constexpr size_t SLOTS = 8;
     constexpr size_t ATTRIBUTES = 45;   // the attribute ids run from 0 to 44
     constexpr uint8_t HIGHEST = 12;     // the highest rank that points can buy
