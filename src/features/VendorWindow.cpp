@@ -11,6 +11,7 @@
 
 #include "../core/Fonts.h"
 #include "../core/GameTooltip.h"
+#include "../core/GameDat.h"
 #include "../core/Text.h"
 #include "../core/Textures.h"
 #include "../ui/GwUi.h"
@@ -27,10 +28,18 @@ namespace {
     using GW::UI::GetChildFrame;
     enum class Mode { Buy, Craft, Customize, Sell };
     enum class Action { Select, Submit, Quick, Switch, Close, Native, Junk, Confirm, Cancel };
+    using Material = GW::Constants::MaterialSlot;
+    struct Ingredient {
+        Material slot;
+        uint32_t amount;
+        uint32_t file;
+        bool missing;
+    };
     struct Row {
         uint32_t id, model, frame, quantity, bag;
         std::optional<unsigned> price;
         bool estimated = false;
+        std::vector<Ingredient> ingredients{};
     };
     struct Shop {
         uint32_t vendor = 0, page = 0, selected = 0, funds = 0;
@@ -244,9 +253,37 @@ namespace {
         return Hash(detail) == 2704211171u ? detail : GetChildFrame(page, 4);
     }
 
+    // Model files from the material traders. Stream one is the same icon
+    // the inventory uses, including materials the character doesn't own.
+    constexpr std::array<uint32_t, static_cast<size_t>(Material::Count)> material_files = {
+        19658, 19672, 123468, 23701, 23704, 19661, 19669, 0, 19675, 86521,
+        86526, 86525, 144552, 144545, 152691, 144548, 86522, 144558, 152698, 86519,
+        86523, 86524, 86529, 86530, 86527, 86528, 86518, 152697, 0, 196999,
+        144555, 152695, 152696, 86533, 152702, 152705, 175553, 175554
+    };
+
     void CollectRows(Frame* page, Shop& shop)
     {
         const auto mode = shop.tabs[shop.active];
+        auto files = material_files;
+        std::array<uint32_t, material_files.size()> carried{};
+        if (mode == Mode::Craft) {
+            for (unsigned index = 1; index <= 4; ++index) {
+                const auto bag = GW::Items::GetBag(static_cast<GW::Constants::Bag>(index));
+                if (!bag || !bag->items.valid())
+                    continue;
+                for (const auto item : bag->items) {
+                    if (!item || item->type != GW::Constants::ItemType::Materials_Zcoins)
+                        continue;
+                    const auto slot = static_cast<size_t>(GW::Items::GetMaterialSlot(item));
+                    if (slot < carried.size()) {
+                        carried[slot] += item->quantity;
+                        if (item->model_file_id)
+                            files[slot] = item->model_file_id;
+                    }
+                }
+            }
+        }
         const bool bags = mode == Mode::Sell || mode == Mode::Customize;
         const auto panel = bags ? GetChildFrame(page, 3) : page;
         if (!Valid(panel))
@@ -270,7 +307,18 @@ namespace {
                 offer.price = 2u * item->value;
                 offer.estimated = true;
             }
-            shop.rows.push_back(offer);
+            if (mode == Mode::Craft) {
+                const auto recipe = GW::Items::GetItemFormula(item);
+                if (recipe && recipe->material_cost_buffer && recipe->material_cost_count <= 32) {
+                    for (uint32_t i = 0; i < recipe->material_cost_count; ++i) {
+                        const auto& cost = recipe->material_cost_buffer[i];
+                        const auto slot = static_cast<size_t>(cost.material);
+                        if (cost.amount && slot < files.size())
+                            offer.ingredients.push_back({cost.material, cost.amount, files[slot], carried[slot] < cost.amount});
+                    }
+                }
+            }
+            shop.rows.push_back(std::move(offer));
         };
         if (bags) {
             for (unsigned index = 1; index <= 5; ++index) {
@@ -616,19 +664,13 @@ namespace {
         return "";
     }
 
-    std::string Requirements(const GW::Item* item)
+    std::string Requirements(const Row& row)
     {
-        const auto formula = GW::Items::GetItemFormula(item);
-        if (!formula || !formula->material_cost_buffer || formula->material_cost_count > 32)
-            return {};
         std::string result;
-        for (uint32_t i = 0; i < formula->material_cost_count; ++i) {
-            const auto& cost = formula->material_cost_buffer[i];
-            if (!cost.amount)
-                continue;
-            const auto& name = InventoryWindow::ShopText(ItemTools::MaterialLabel(cost.material));
+        for (const auto& cost : row.ingredients) {
+            const auto& name = InventoryWindow::ShopText(ItemTools::MaterialLabel(cost.slot));
             if (!result.empty())
-                result += "   ";
+                result += " + ";
             result += std::format("{} {}", cost.amount, name.empty() ? "..." : name);
         }
         return result;
@@ -653,7 +695,7 @@ namespace {
         {
             return Fonts::Quest()->CalcTextSizeA(size*u, FLT_MAX, 0, text).x/u;
         }
-        void Money(float right, float y, unsigned value) const
+        float Money(float right, float y, unsigned value) const
         {
             const auto part = [&](unsigned amount, const char* coin, ImU32 tint) {
                 const auto digits = std::to_string(amount);
@@ -666,6 +708,69 @@ namespace {
             part(value % 1000, "gw2/inventory/coin_gold.png", IM_COL32(239, 191, 99, 255));
             if (value >= 1000)
                 part(value / 1000, "gw2/inventory/coin_platinum.png", IM_COL32(213, 221, 225, 255));
+            return right;
+        }
+        // Pack the price from the right so longer names yield to the cost.
+        float PriceLine(const Row& row, float right) const
+        {
+            const float size = TextSizes::bagFooter;
+            const float y = (38-size)/2;
+            if (row.price && (*row.price || row.ingredients.empty())) {
+                right = Money(right,y,*row.price);
+                if (row.estimated) {
+                    right -= Width("~",size);
+                    Text(right,y,size,"~");
+                }
+            }
+            else if (!row.price) {
+                right -= Width("See original",13);
+                Text(right,12,13,"See original");
+            }
+            bool plus = !row.price || *row.price != 0;
+            for (auto it = row.ingredients.rbegin(); it != row.ingredients.rend(); ++it) {
+                const auto digits = std::to_string(it->amount);
+                const float width = Width(digits.c_str(),size);
+                if (right - width - 18 - (plus ? 15 : 0) < 112) {
+                    Text(right-20,10,15,"...");
+                    return right-24;
+                }
+                if (plus) {
+                    right -= 15;
+                    Text(right+3,12,13,"+");
+                }
+                plus = true;
+                right -= 16;
+                auto icon = GameDat::Texture(it->file,1);
+                if (!icon || !*icon)
+                    icon = GameDat::Texture(it->file,0);
+                if (icon && *icon)
+                    dl->AddImage(*icon,At(right,11),At(right+16,27));
+                else {
+                    const auto& label = InventoryWindow::ShopText(ItemTools::MaterialLabel(it->slot));
+                    if (!label.empty()) {
+                        const char* end = nullptr;
+                        Fonts::Quest()->CalcTextSizeA(13*u,16*u,0,label.c_str(),nullptr,&end);
+                        Text(right,12,13,std::string(label.c_str(),end).c_str());
+                    }
+                }
+                right -= width+2;
+                Text(right,y,size,digits.c_str(),it->missing ? IM_COL32(255,45,32,255) : IM_COL32_WHITE);
+            }
+            return right;
+        }
+        void ItemName(const std::string& name, float right, ImU32 color) const
+        {
+            const float size = TextSizes::vendorItem;
+            const float y = (38-size)/2;
+            const float room = right-54;
+            if (Width(name.c_str(),size) <= room) {
+                Text(46,y,size,name.c_str(),color);
+                return;
+            }
+            const char* end = nullptr;
+            Fonts::Quest()->CalcTextSizeA(size*u,(room-Width("...",size))*u,0,name.c_str(),nullptr,&end);
+            const auto short_name = std::string(name.c_str(),end) + "...";
+            Text(46,y,size,short_name.c_str(),color);
         }
         bool Hit(const char* id, float x, float y, float w, float h) const
         {
@@ -683,34 +788,6 @@ namespace {
         }
     };
 
-    // Ivory drawstring purse, repeated in miniature on the purchase tab.
-    void Purse(const Canvas& c, float x, float y, float scale)
-    {
-        const auto p = [&](float dx, float dy){ return c.At(x+dx*scale, y+dy*scale); };
-        const auto ink = IM_COL32(19,15,12,245);
-        const auto canvas = IM_COL32(244,235,207,255);
-        auto d = c.dl;
-        d->PathLineTo(p(31,30));
-        d->PathBezierCubicCurveTo(p(25,43),p(1,42),p(3,77));
-        d->PathBezierCubicCurveTo(p(4,105),p(65,102),p(63,77));
-        d->PathBezierCubicCurveTo(p(62,48),p(45,43),p(41,29));
-        d->PathLineTo(p(50,3));
-        d->PathLineTo(p(25,14));
-        d->PathLineTo(p(31,30));
-        d->PathStroke(ink, ImDrawFlags_Closed, 3*c.u);
-        d->AddTriangleFilled(p(25,14),p(50,3),p(37,34),canvas);
-        d->AddTriangleFilled(p(7,60),p(36,24),p(61,62),canvas);
-        d->AddEllipseFilled(p(33,69), {30*scale*c.u,27*scale*c.u}, IM_COL32(173,158,134,255));
-        d->AddEllipseFilled(p(33,65), {29*scale*c.u,25*scale*c.u}, canvas);
-        d->AddLine(p(22,34),p(45,28),ink, std::max(1.f,4*scale*c.u));
-        d->AddLine(p(30,32),p(15,46),ink, std::max(1.f,3*scale*c.u));
-        if (scale > .5f) {
-            c.Image("gw2/inventory/cloud_wash.png", x+9,y+44,46,41,IM_COL32(97,76,51,100));
-            d->AddTriangleFilled(p(42,43),p(51,66),p(53,50),IM_COL32(139,112,81,90));
-            d->AddTriangleFilled(p(35,20),p(47,6),p(38,28),IM_COL32(139,112,81,120));
-        }
-    }
-
     void TabArt(const Canvas& c, Mode mode, float y, bool active)
     {
         const auto tint = active ? IM_COL32(255,252,205,255) : IM_COL32(212,208,169,255);
@@ -722,9 +799,9 @@ namespace {
             }
         }
         else if (mode == Mode::Buy)
-            Purse(c, 30, y+9, .26f);
+            c.Image("gw2/inventory/vendor_buy.png",22,y+6,32,32,tint);
         else
-            c.Image(mode == Mode::Craft ? "gw2/inventory/rail_skills.png" : "gw2/inventory/rail_hero.png", 22,y+6,32,32,tint);
+            c.Image(mode == Mode::Craft ? "gw2/inventory/vendor_craft.png" : "gw2/inventory/vendor_customize.png", 22,y+6,32,32,tint);
     }
 } // namespace
 
@@ -762,13 +839,13 @@ void Draw()
         const Canvas c{ImGui::GetWindowDrawList(), ImGui::GetWindowPos(), u};
         const auto d = c.dl;
         ImGui::BeginDisabled(shop.question != 0);
-        c.Image("gw2/inventory/window.png", 57,69,540,680, IM_COL32(136,161,164,241));
-        d->AddRectFilledMultiColor(c.At(58,78), c.At(585,711), IM_COL32(1,9,10,208), IM_COL32(7,14,17,150), IM_COL32(10,9,8,105), IM_COL32(7,10,11,190));
-        c.Image("gw2/inventory/cloud_wash.png",57,80,529,615,IM_COL32(103,120,128,100));
+        c.Image("gw2/inventory/window.png", 57,69,540,680, IM_COL32(179,197,204,182));
+        d->AddRectFilledMultiColor(c.At(58,78), c.At(585,711), IM_COL32(0,7,9,166), IM_COL32(2,9,10,79), IM_COL32(4,4,4,38), IM_COL32(6,10,11,138));
+        c.Image("gw2/inventory/cloud_wash.png",57,80,529,260,IM_COL32(103,120,128,75));
         c.Image("gw2/inventory/title_bar.png",28,39,560,46,IM_COL32_WHITE,{0,0},{.865f,.844f});
         c.Image("gw2/inventory/title_end.png",501,39,88,46,IM_COL32_WHITE,{.1f,.03f},{.875f,.86f});
-        c.Text(91,48,27,"Vendor",IM_COL32(255,235,185,255));
-        c.Text(190,54,14,mode == Mode::Buy ? "Merchant" : Label(mode));
+        c.Text(91,48,30,"Vendor",IM_COL32(255,235,185,255));
+        c.Text(190,54,15,mode == Mode::Buy ? "Merchant" : Label(mode));
         const bool close = c.Hit("##close", 550,50,24,24);
         c.Image(ImGui::IsItemHovered() ? "gw2/inventory/close_hover.png" : "gw2/inventory/close.png",548,48,28,28);
         if (close || (!shop.question && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape,false)))
@@ -781,11 +858,14 @@ void Draw()
             ImGui::SetTooltip("Use the original window for this visit");
         const float tab = 112 + 44.f*static_cast<float>(shop.active);
         d->AddRectFilled(c.At(17,77),c.At(58,tab),IM_COL32(0,0,0,235));
-        d->AddRectFilled(c.At(17,tab+44),c.At(58,694),IM_COL32(0,0,0,235));
-        d->AddLine(c.At(57,tab+44),c.At(57,690),IM_COL32(209,201,187,136));
+        d->AddRectFilledMultiColor(c.At(17,tab+44),c.At(58,706),IM_COL32_BLACK,IM_COL32_BLACK,
+            IM_COL32(0,0,0,70),IM_COL32(0,0,0,15));
+        d->AddRectFilledMultiColor(c.At(57,tab+44),c.At(58,706),IM_COL32_WHITE,IM_COL32_WHITE,0,0);
+        if (shop.active)
+            d->AddLine(c.At(57,82),c.At(57,tab),IM_COL32(209,201,187,180));
         d->AddRectFilledMultiColor(c.At(0,tab),c.At(64,tab+44),0,IM_COL32(32,40,43,221),IM_COL32(32,40,43,221),0);
         for (const auto y : {tab,tab+44})
-            d->AddLine(c.At(5,y),c.At(58,y),IM_COL32(243,239,217,185));
+            d->AddRectFilledMultiColor(c.At(0,y),c.At(58,y+1),0,IM_COL32_WHITE,IM_COL32_WHITE,0);
         for (size_t i = 0; i < shop.tabs.size(); ++i) {
             ImGui::PushID(static_cast<int>(i));
             const float y = 112 + 44.f*static_cast<float>(i);
@@ -796,10 +876,11 @@ void Draw()
             TabArt(c,shop.tabs[i],y,i == shop.active || ImGui::IsItemHovered());
             ImGui::PopID();
         }
-        c.Image("gw2/inventory/splat1.png",16,33,78,93,IM_COL32(133,107,82,205));
-        Purse(c,3,1,1);
-        d->AddLine(c.At(71,114),c.At(571,114),IM_COL32_BLACK);
-        d->AddLine(c.At(71,657),c.At(571,657),IM_COL32_BLACK);
+        c.Image("gw2/inventory/header_vendor.png",0,0,105,127,IM_COL32_WHITE,{.21f,0},{1,1});
+
+        c.Image("gw2/inventory/vendor_ink.png",71,110,500,6,IM_COL32(255,255,255,215));
+        c.Image("gw2/inventory/brush_blob.png",398,651,178,11,IM_COL32_WHITE,{1,0},{0,1});
+        c.Image("gw2/inventory/vendor_ink.png",407,698,178,7);
         const Row* selected = nullptr;
         bool junk = false;
         for (const auto& row : shop.rows) {
@@ -832,7 +913,7 @@ void Draw()
                 const float indent = bag ? 16.f : 0.f;
                 const auto pos = ImGui::GetCursorScreenPos();
                 const Canvas line{list,{pos.x+indent*u,pos.y},u};
-                const float h = mode == Mode::Craft ? 49.f : 38.f;
+                constexpr float h = 38.f;
                 ImGui::PushID(static_cast<int>(row.id));
                 const bool clicked = ImGui::InvisibleButton("##item",{484*u,h*u});
                 const bool over = ImGui::IsItemHovered();
@@ -846,8 +927,8 @@ void Draw()
                     send(Action::Quick, row);
                 else if (clicked && !shop.busy)
                     send(Action::Select, row);
-                const auto bg = selected == &row ? IM_COL32(162,122,56,151) : over ? IM_COL32(207,200,171,54)
-                    : stripe%2 ? IM_COL32(0,0,0,130) : IM_COL32(0,0,0,45);
+                const auto bg = selected == &row ? IM_COL32(183,167,122,85) : over ? IM_COL32(207,200,171,54)
+                    : stripe%2 ? IM_COL32(0,0,0,108) : IM_COL32(0,0,0,16);
                 list->AddRectFilled(line.At(0,0),line.At(484-indent,h-1),bg);
                 const float iy = (h-32)/2;
                 list->AddRectFilled(line.At(4,iy),line.At(36,iy+32),IM_COL32_BLACK);
@@ -858,19 +939,10 @@ void Draw()
                     line.Text(35-line.Width(qty.c_str(),13),iy,13,qty.c_str(),IM_COL32(255,235,185,255));
                 }
                 const auto& name = InventoryWindow::ShopText(item->complete_name_enc ? item->complete_name_enc : item->name_enc);
-                const auto materials = mode == Mode::Craft ? Requirements(item) : std::string{};
-                list->PushClipRect(line.At(44,0),line.At(372-indent,h),true);
-                line.Text(46,materials.empty()?11.f:6.f,TextSizes::vendorItem,name.c_str(),ItemTools::RarityColor(item));
-                if (!materials.empty())
-                    line.Text(46,26,13,materials.c_str(),IM_COL32(224,203,159,255));
-                list->PopClipRect();
-                if (row.estimated)
-                    line.Text(383-indent,(h-15)/2,14,"~");
-                if (row.price)
-                    line.Money(469-indent,(h-15)/2,*row.price);
-                else
-                    line.Text(391-indent,(h-15)/2,13,"See original");
+                const float price_left = line.PriceLine(row,469-indent);
+                line.ItemName(name,price_left,ItemTools::RarityColor(item));
                 if (over) {
+                    const auto materials = Requirements(row);
                     const auto cost = row.price ? std::format("{}: {} gold", row.estimated ? "Estimated purchase price" : Label(mode), *row.price) : "Open the original window to check this price.";
                     const auto note = materials.empty() ? cost : cost + "\n" + materials;
                     InventoryWindow::ShopTooltip(item, note.c_str());
