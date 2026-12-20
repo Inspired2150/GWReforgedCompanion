@@ -56,6 +56,7 @@ namespace {
         bool trader = false, can_quote = false, quoting = false;
         unsigned lot = 1;
         bool runes = false;
+        bool profession_ready = false;
         unsigned filter = 0;
     };
     struct Command {
@@ -88,11 +89,10 @@ namespace {
         uint32_t vendor = 0, page = 0, item = 0;
         ULONGLONG until = 0;
         std::optional<unsigned> price{};
-        bool direct = false;
     } quote;
     uint32_t trader_selection = 0;
     unsigned rune_filter = 0;
-    bool requesting_rune = false;
+    bool sync_profession = false;
 
     bool Valid(Frame* frame)
     {
@@ -119,6 +119,7 @@ namespace {
     {
         std::lock_guard lock(guard);
         if (!shop.vendor) {
+            sync_profession = false;
             quote = {};
             trader_selection = 0;
             command.reset();
@@ -144,15 +145,10 @@ namespace {
         if (status->blocked)
             return;
         refresh = 0;
-        // TransactItems consumes the game's latest quote. Another caller's
-        // request or trade invalidates any price we were about to accept.
-        if (message == Msg::kSendMerchantRequestQuote || message == Msg::kSendMerchantTransactItem) {
-            if (!requesting_rune && quote.direct)
-                quote = {};
-            return;
-        }
         if (message == Msg::kVendorQuote) {
             const auto response = static_cast<GW::UI::UIPacket::kVendorQuote*>(param);
+            if (response && quote.item)
+                Log::Log("vendor: quote for %u, expected %u, price %u", response->item_id, quote.item, response->price);
             if (response && quote.item && response->item_id == quote.item && !quote.price && GetTickCount64() < quote.until) {
                 if (response->price && response->price <= 100000) {
                     quote.price = response->price;
@@ -161,8 +157,6 @@ namespace {
                 else
                     quote = {};
             }
-            else if (quote.direct)
-                quote = {};
             return;
         }
         pending_item = 0;
@@ -400,10 +394,12 @@ namespace {
             const auto row = GetChildFrame(group, item->item_id);
             if (!Valid(row) || Hash(GetChildFrame(row, 0)) != 1820256588u)
                 return;
-            // Rune Buy reads the catalog only. Never pass these rows to
-            // CtlFrameList, which asserts if its native filter hides them.
+            // Catalog rows can be hidden by the native profession filter.
+            // Selection and quote dispatch recheck visibility independently.
             if (RuneBuy(shop) ? (item->bag || RuneFilter(item) != shop.filter) : row->IsHidden())
                 return;
+            if (RuneBuy(shop) && row->IsVisible())
+                shop.profession_ready = true;
             Row offer{item->item_id, item->model_id, row->frame_id, item->quantity, bag,
                       shop.trader ? std::nullopt : Price(row, mode, item)};
             if (shop.trader) {
@@ -640,6 +636,7 @@ namespace {
             quote = {};
             trader_selection = 0;
             rune_filter = static_cast<unsigned>(cmd.tab);
+            sync_profession = true;
             if (shop.active)
                 static_cast<GW::TabsFrame*>(tabs)->ChooseTab(0u);
             return;
@@ -657,32 +654,8 @@ namespace {
             !InPage(row, page) ||
             row->child_offset_id != wanted.id || IconId(row) != wanted.id)
             return;
-        if (RuneBuy(shop)) {
-            if (wanted.bag || item->bag || RuneFilter(item) != shop.filter || vendor->IsDisabled())
-                return;
-            if (cmd.action == Action::Select) {
-                trader_selection = wanted.id;
-                quote = {};
-            }
-            else if (wanted.id == shop.selected && cmd.action == Action::Quote && shop.can_quote) {
-                quote = {shop.vendor, shop.page, wanted.id, GetTickCount64() + 4000, {}, true};
-                requesting_rune = true;
-                const bool sent = GW::Merchant::RequestQuote(Trade::TraderBuy, wanted.id);
-                requesting_rune = false;
-                if (!sent)
-                    quote = {};
-                Log::Log("vendor: rune quote requested for %u, sent %d", wanted.id, sent);
-            }
-            else if (wanted.id == shop.selected && cmd.action == Action::Submit && shop.can_submit &&
-                     quote.direct && quote.item == wanted.id && wanted.price && quote.price == wanted.price &&
-                     *wanted.price <= shop.funds && GetTickCount64() < quote.until) {
-                quote = {};
-                cooldown = GetTickCount64() + 500;
-                const bool sent = GW::Merchant::TransactItems();
-                Log::Log("vendor: rune purchase for %u, sent %d", wanted.id, sent);
-            }
+        if (RuneBuy(shop) && (wanted.bag || item->bag || RuneFilter(item) != shop.filter || vendor->IsDisabled()))
             return;
-        }
         if (row->IsDisabled() || row->IsHidden())
             return;
         if (cmd.action == Action::Select) {
@@ -699,7 +672,10 @@ namespace {
                 return;
             if (cmd.action == Action::Quote && shop.can_quote) {
                 quote = {shop.vendor, shop.page, wanted.id, GetTickCount64() + 4000};
-                GW::UI::ButtonClick(QuoteButton(page));
+                const bool sent = GW::UI::ButtonClick(QuoteButton(page));
+                if (!sent)
+                    quote = {};
+                Log::Log("vendor: native quote for %u, sent %d", wanted.id, sent);
             }
             else if (cmd.action == Action::Submit && shop.can_submit && wanted.price && quote.price == wanted.price) {
                 quote = {};
@@ -719,7 +695,7 @@ bool Owns(uint32_t frame_id) { return hidden && hidden == frame_id; }
 void Init()
 {
     for (const auto message : {Msg::kVendorWindow, Msg::kMapChange, Msg::kVendorItems, Msg::kVendorQuote, Msg::kVendorTransComplete,
-                               Msg::kVendorError, Msg::kSendMerchantRequestQuote, Msg::kSendMerchantTransactItem})
+                               Msg::kVendorError})
         GW::UI::RegisterUIMessageCallback(&entry, message, OnVendor);
 }
 
@@ -803,6 +779,17 @@ void Update(bool enabled)
         }
         shop.filter = rune_filter;
     }
+    if (RuneBuy(shop) && sync_profession) {
+        sync_profession = false;
+        // ButtonClick sends down/up. The profession selector needs the
+        // distinct click notification addressed to its parent Buy page.
+        const auto selector = GetChildFrame(page, 3 + shop.filter);
+        const bool sent = Valid(selector) && selector->IsVisible() && !selector->IsDisabled() &&
+            static_cast<GW::ButtonFrame*>(selector)->MouseAction(GW::UI::UIPacket::ActionState::MouseClick);
+        Log::Log("vendor: profession %u click sent %d", shop.filter, sent);
+        refresh = 0;
+        return; // the list can be rebuilt during dispatch
+    }
     if (RuneBuy(shop))
         shop.selected = trader_selection;
     if (SaleQuestion(vendor, page, shop, request))
@@ -825,10 +812,6 @@ void Update(bool enabled)
         shop.can_quote = shop.selected && !shop.busy && !shop.quoting && button && button->IsVisible() && !button->IsDisabled();
         shop.can_submit = shop.can_submit && quote.price.has_value();
     }
-    if (RuneBuy(shop)) {
-        shop.can_quote = shop.selected && !shop.busy && !shop.quoting;
-        shop.can_submit = !shop.busy && quote.direct && quote.price && *quote.price <= shop.funds;
-    }
     if (request) {
         if (double_click && pending_item == request->row.id && request->page == shop.page && request->vendor == shop.vendor)
             return;
@@ -840,10 +823,11 @@ void Update(bool enabled)
     CollectRows(page, shop);
     if (shop.runes && !shop.active) {
         static unsigned logged_filter = rune_filters;
-        if (!Owns(shop.vendor) || logged_filter != shop.filter) {
+        static bool ready = false;
+        if (!Owns(shop.vendor) || logged_filter != shop.filter || ready != shop.profession_ready) {
             logged_filter = shop.filter;
-            Log::Log("vendor: rune filter %u, %zu offers, first model %u", shop.filter, shop.rows.size(),
-                     shop.rows.empty() ? 0u : shop.rows.front().model);
+            ready = shop.profession_ready;
+            Log::Log("vendor: rune filter %u, %zu offers, native stock visible %d", shop.filter, shop.rows.size(), ready);
         }
     }
     if (shop.rows.empty() && (!hidden || (!shop.active && !RuneBuy(shop)))) {
@@ -1227,7 +1211,9 @@ void Draw()
         ImGui::PopID();
         c.Text(74,676,TextSizes::bagFooter,"Your funds:");
         c.Money(241,676,shop.funds);
-        if (shop.selection_failed)
+        if (shop.runes && !shop.active && !shop.profession_ready)
+            c.Text(252,676,13,"Quotes unavailable",IM_COL32(255,182,117,255));
+        else if (shop.selection_failed)
             c.Text(252,676,13,"Selection not verified",IM_COL32(255,182,117,255));
         const float w = std::max(56.f,c.Width(Label(mode),14)+20.f);
         if (shop.trader) {
