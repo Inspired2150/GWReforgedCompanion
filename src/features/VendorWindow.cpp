@@ -91,6 +91,7 @@ namespace {
     } quote;
     uint32_t trader_selection = 0;
     unsigned rune_filter = 0;
+    std::optional<Command> pending_filter;
 
     bool Valid(Frame* frame)
     {
@@ -119,6 +120,7 @@ namespace {
         if (!shop.vendor) {
             quote = {};
             trader_selection = 0;
+            pending_filter.reset();
             command.reset();
             double_click.reset();
             rare_sale.reset();
@@ -354,7 +356,8 @@ namespace {
             const auto row = GetChildFrame(group, item->item_id);
             if (!Valid(row) || Hash(GetChildFrame(row, 0)) != 1820256588u)
                 return;
-            if (shop.trader && !bags && row->IsHidden())
+            // Trader Sell creates hidden rows even for equipment the trader refuses.
+            if (shop.trader && row->IsHidden())
                 return;
             Row offer{item->item_id, item->model_id, row->frame_id, item->quantity, bag,
                       shop.trader ? std::nullopt : Price(row, mode, item)};
@@ -551,6 +554,18 @@ namespace {
         return false;
     }
 
+    // Both stock rows and the rune profession icons handle a local left press.
+    // The icons do not handle the standard button action.
+    bool PressControl(Frame* control, float offset)
+    {
+        struct Press {
+            uint32_t button = 0, double_click = 0;
+            float x, y;
+            uint32_t flags[4] = {1, 1, 0, 0};
+        } press{0, 0, offset, offset};
+        return GW::UI::SendFrameUIMessage(control, Msg::kMouseClick, &press);
+    }
+
     void Execute(const Command& cmd, Frame* vendor, Frame* tabs, Frame* page, const Shop& shop)
     {
         if (cmd.vendor != vendor->frame_id || hidden != cmd.vendor || cmd.page != page->frame_id)
@@ -575,13 +590,23 @@ namespace {
         }
         if (shop.busy)
             return;
-        if (cmd.action == Action::Filter && shop.runes && !shop.active && cmd.tab < rune_filters) {
+        if (cmd.action == Action::Filter && shop.runes && cmd.tab < rune_filters) {
+            if (shop.active) {
+                const auto buy = GetChildFrame(tabs, 0);
+                if (!Valid(buy))
+                    return;
+                quote = {};
+                trader_selection = 0;
+                pending_filter = Command{Action::Filter, shop.vendor, buy->frame_id, cmd.tab, {}};
+                static_cast<GW::TabsFrame*>(tabs)->ChooseTab(0u);
+                return;
+            }
             const auto filter = GetChildFrame(page, 3 + static_cast<unsigned>(cmd.tab));
             if (Valid(filter) && filter->IsVisible() && !filter->IsDisabled()) {
                 quote = {};
                 trader_selection = 0;
-                rune_filter = static_cast<unsigned>(cmd.tab);
-                GW::UI::ButtonClick(filter);
+                if (PressControl(filter, 15.f))
+                    rune_filter = static_cast<unsigned>(cmd.tab);
             }
             return;
         }
@@ -595,7 +620,8 @@ namespace {
         const auto row = GW::UI::GetFrameById(wanted.frame);
         if (!item || item->model_id != wanted.model || item->quantity != wanted.quantity ||
             (wanted.bag && (!item->bag || static_cast<unsigned>(item->bag->bag_id()) != wanted.bag)) ||
-            !InPage(row, page) || row->IsDisabled() || row->child_offset_id != wanted.id || IconId(row) != wanted.id)
+            !InPage(row, page) || row->IsDisabled() || (shop.trader && row->IsHidden()) ||
+            row->child_offset_id != wanted.id || IconId(row) != wanted.id)
             return;
         if (cmd.action == Action::Select) {
             quote = {};
@@ -605,12 +631,7 @@ namespace {
                 pending_item = wanted.id;
                 selection_time = GetTickCount64();
             }
-            struct Press {
-                uint32_t button = 0, double_click = 0;
-                float x = 4, y = 4;
-                uint32_t flags[4] = {1, 1, 0, 0};
-            } press;
-            GW::UI::SendFrameUIMessage(row, Msg::kMouseClick, &press);
+            PressControl(row, 4.f);
         }
         else if (shop.trader) {
             if (wanted.id != shop.selected || (mode == Mode::Sell) != (wanted.bag != 0))
@@ -691,7 +712,7 @@ void Update(bool enabled)
         if (native_hover.exchange(hovered) != hovered && hovered)
             GameTooltip::Hide();
     }
-    if (!request && now < refresh)
+    if (!request && !pending_filter && now < refresh)
         return;
     refresh = now + 120;
     Shop shop;
@@ -719,6 +740,11 @@ void Update(bool enabled)
             rune_filter = profession && profession <= 10 ? profession - 1 : 10;
         }
         shop.filter = rune_filter;
+    }
+    if (pending_filter) {
+        if (!request && shop.runes && !shop.active && pending_filter->vendor == shop.vendor && pending_filter->page == shop.page)
+            request = pending_filter;
+        pending_filter.reset();
     }
     if (SaleQuestion(vendor, page, shop, request))
         return;
@@ -991,7 +1017,7 @@ void Draw()
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Use the original window for this visit");
         d->AddRectFilled(c.At(17,77),c.At(58,tab),IM_COL32(0,0,0,235));
-        const float fade = shop.runes && !shop.active ? 607.f : 410.f;
+        const float fade = shop.runes ? 607.f : 410.f;
         d->AddRectFilled(c.At(17,tab+44),c.At(58,fade),IM_COL32_BLACK);
         d->AddRectFilledMultiColor(c.At(17,fade),c.At(58,706),IM_COL32_BLACK,IM_COL32_BLACK,0,0);
         d->AddRectFilledMultiColor(c.At(57,tab+44),c.At(58,706),IM_COL32_WHITE,IM_COL32_WHITE,0,0);
@@ -1009,7 +1035,7 @@ void Draw()
             TabArt(c,shop.tabs[i],y,i == shop.active || ImGui::IsItemHovered());
             ImGui::PopID();
         }
-        if (shop.runes && !shop.active) {
+        if (shop.runes) {
             // Same order as the game's profession buttons, followed by universal upgrades.
             constexpr const char* names[]{"Warrior","Ranger","Monk","Necromancer","Mesmer","Elementalist",
                                           "Assassin","Ritualist","Paragon","Dervish","Universal"};
@@ -1021,11 +1047,12 @@ void Draw()
                 const bool hover = ImGui::IsItemHovered();
                 if (hover)
                     ImGui::SetTooltip("%s",names[i]);
-                if (i == shop.filter || hover)
+                const bool active = !shop.active && i == shop.filter;
+                if (active || hover)
                     d->AddRectFilledMultiColor(c.At(17,y),c.At(58,y+36),0,IM_COL32(213,183,116,112),IM_COL32(213,183,116,112),0);
-                if (i == shop.filter)
+                if (active)
                     d->AddRectFilled(c.At(55,y+3),c.At(57,y+33),IM_COL32(250,223,155,255));
-                const auto tint = hover || i == shop.filter ? IM_COL32_WHITE : IM_COL32(255,255,255,181);
+                const auto tint = hover || active ? IM_COL32_WHITE : IM_COL32(255,255,255,181);
                 if (i == 10)
                     c.Image("gw2/inventory/vendor_customize.png",23,y+4,28,28,tint);
                 else if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(i+1)); icon && *icon)
@@ -1049,6 +1076,7 @@ void Draw()
 
         ImGui::SetCursorScreenPos(c.At(71,115));
         ImGui::PushID(static_cast<int>(shop.page));
+        ImGui::PushID(shop.runes && !shop.active ? static_cast<int>(shop.filter) : -1);
         ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 12*u);
         ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.f);
         ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, IM_COL32(145,134,99,235));
@@ -1082,7 +1110,7 @@ void Draw()
                     continue;
                 if (quick)
                     send(Action::Quick, row);
-                else if (clicked && !shop.busy)
+                else if (!shop.busy && (shop.trader ? ImGui::IsItemClicked() && selected != &row : clicked))
                     send(Action::Select, row);
                 const auto bg = selected == &row ? IM_COL32(194,181,146,69) : over ? IM_COL32(207,200,171,48)
                     : stripe%2 ? IM_COL32(0,0,0,128) : IM_COL32(0,0,0,12);
@@ -1124,6 +1152,7 @@ void Draw()
         ImGui::EndChild();
         ImGui::PopStyleColor();
         ImGui::PopStyleVar(2);
+        ImGui::PopID();
         ImGui::PopID();
         c.Text(74,676,TextSizes::bagFooter,"Your funds:");
         c.Money(241,676,shop.funds);
