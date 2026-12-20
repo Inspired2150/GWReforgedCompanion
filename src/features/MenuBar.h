@@ -2,9 +2,8 @@
 
 #include "../core/Feature.h"
 
-// Guild Wars 2's row of small icons at the top left, where the game has its "Menu" button. Each icon presses the game's
-// own key for its window. The first one, the gear, lies over the game's button and lets the mouse through to it, so the
-// game's menu opens exactly as it did; the word is covered with ink.
+// The icon row stays at the top left. The live Menu button sits under the
+// gear to handle clicks and anchor the game's own drop-down.
 class MenuBar : public Feature {
 public:
     static MenuBar& Instance()
@@ -24,6 +23,7 @@ public:
 
     void Init() override;
     void Update(float delta) override;
+    void Shutdown() override;
     void Draw(IDirect3DDevice9* device) override;
 
     // The native drop-down also opens when the Companion menu bar is disabled.

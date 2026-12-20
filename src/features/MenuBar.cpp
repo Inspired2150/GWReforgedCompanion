@@ -38,11 +38,38 @@ namespace {
         {"World Map [M]", "gw2/menu/map.png", "gw2/menu/map_hover.png", GW::UI::ControlAction_OpenWorldMap},
     };
 
-    // ---- where the game's button is, as its thread last saw it ----
-
     std::mutex mutex;
-    ImVec2 button_min{}, button_max{}; // empty while the button is not on the screen
-    ImVec2 menu_min{}, menu_max{};     // empty while the game's menu is not open
+    ImVec2 menu_min{}, menu_max{};
+    bool button_visible = false;
+
+    // Move only the live frame. WindowID_Menu belongs to the player's saved layout.
+    struct Placement {
+        uint32_t id = 0;
+        float rect[4]{};
+    } original;
+
+    bool ValidButton(const GW::UI::Frame* bar)
+    {
+        return bar && bar->IsCreated() && !bar->IsBeingDestroyed();
+    }
+
+    void Place(GW::UI::Frame* bar, float (&rect)[4])
+    {
+        GW::UI::SetFramePosition(bar, GW::UI::FrameLayoutMode_AnchorLeft | GW::UI::FrameLayoutMode_AnchorTop, rect);
+    }
+
+    void RestoreButton()
+    {
+        if (!original.id)
+            return;
+        const auto bar = GW::UI::GetFrameByLabel(L"StartMenuBar");
+        if (ValidButton(bar) && bar->frame_id == original.id) {
+            const auto corner = bar->position.GetTopLeftOnScreen(bar);
+            if (std::abs(corner.x) <= 1.f && std::abs(corner.y) <= 1.f)
+                Place(bar, original.rect);
+        }
+        original = {};
+    }
 
     bool Within(const GW::UI::Frame* frame, const GW::UI::Frame* root)
     {
@@ -55,28 +82,38 @@ namespace {
         return false;
     }
 
-    // game thread. The start menu's bar is itself the Menu button (98 by 24 at its usual size). The menu that drops from
-    // it is made of its children, so only its own box is looked at, and a box too big to be the button is not taken.
-    void FindButton()
+    // Keep the native hit target and its drop-down under the fixed gear.
+    // The layout coordinates are bottom-up and can differ from screen pixels.
+    bool AnchorButton()
     {
-        static ImVec2 seen_min{}, seen_max{};
         const auto bar = GW::UI::GetFrameByLabel(L"StartMenuBar");
-        const bool there = bar && bar->IsCreated() && !bar->IsBeingDestroyed() && bar->IsVisible();
-        if (there) {
-            const auto a = bar->position.GetTopLeftOnScreen(bar);
-            const auto b = bar->position.GetBottomRightOnScreen(bar);
-            const float wide = b.x - a.x, tall = b.y - a.y;
-            if (wide >= 8.f && tall >= 8.f && wide <= 300.f && tall <= 60.f) {
-                if (seen_max.x <= seen_min.x) {
-                    Log::Log("menu bar: the Menu button is at %.0f,%.0f-%.0f,%.0f", a.x, a.y, b.x, b.y);
-                }
-                seen_min = {a.x, a.y};
-                seen_max = {b.x, b.y};
-            }
+        if (!ValidButton(bar) || !bar->IsVisible())
+            return false;
+        const auto& p = bar->position;
+        const auto a = p.GetTopLeftOnScreen(bar);
+        const auto b = p.GetBottomRightOnScreen(bar);
+        const float wide = b.x - a.x, tall = b.y - a.y;
+        if (!(wide >= 8 && wide <= 300 && tall >= 8 && tall <= 60))
+            return false;
+        if (std::abs(a.x) <= 1.f && std::abs(a.y) <= 1.f)
+            return true;
+        const float w = p.right - p.left, h = p.top - p.bottom;
+        if (!(w > 0 && h > 0 && std::isfinite(w) && std::isfinite(h)))
+            return false;
+        const float left = p.left - a.x * w / wide;
+        const float top = p.top + a.y * h / tall;
+        if (!std::isfinite(left) || !std::isfinite(top))
+            return false;
+        original = {bar->frame_id, {p.left, p.bottom, p.right, p.top}};
+        float rect[]{left, top - h, left + w, top};
+        Place(bar, rect);
+        const auto corner = bar->position.GetTopLeftOnScreen(bar);
+        static bool logged = false;
+        if (!logged) {
+            Log::Log("menu bar: anchored native button from %.0f,%.0f to %.0f,%.0f", a.x, a.y, corner.x, corner.y);
+            logged = true;
         }
-        std::scoped_lock lock(mutex);
-        button_min = there ? seen_min : ImVec2{};
-        button_max = there ? seen_max : ImVec2{};
+        return true;
     }
 
     // game thread, every frame: the box round the game's menu while it is open. It drops from the button and is made of
@@ -135,18 +172,24 @@ void MenuBar::Update(float)
 {
     if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
         std::scoped_lock lock(mutex);
-        button_min = button_max = menu_min = menu_max = {};
+        menu_min = menu_max = {};
+        button_visible = false;
         return;
     }
-    FindMenu();
     if (!options.enabled) {
+        RestoreButton();
+        FindMenu();
         return;
     }
-    static ULONGLONG look_at = 0;
-    if (const auto now = GetTickCount64(); now >= look_at) {
-        look_at = now + 200;
-        FindButton();
-    }
+    const bool visible = AnchorButton();
+    FindMenu();
+    std::scoped_lock lock(mutex);
+    button_visible = visible;
+}
+
+void MenuBar::Shutdown()
+{
+    RestoreButton();
 }
 
 bool MenuBar::PopupRect(ImVec2& min, ImVec2& max)
@@ -165,27 +208,23 @@ bool MenuBar::PopupContains(const ImVec2& point)
 
 void MenuBar::Draw(IDirect3DDevice9*)
 {
-    ImVec2 min, max, open_min, open_max;
+    if (!options.enabled || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading)
+        return;
+    ImVec2 open_min, open_max;
     {
         std::scoped_lock lock(mutex);
-        min = button_min;
-        max = button_max;
+        if (!button_visible)
+            return;
         open_min = menu_min;
         open_max = menu_max;
     }
-    if (!options.enabled || max.x <= min.x || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
-        return;
-    }
     const auto display = ImGui::GetIO().DisplaySize;
     const float s = HudLayout::Scale(display.y) * std::clamp(options.size, 0.6f, 2.f);
-    const float side = std::round(30.f * s), step = std::round(30.f * s);
+    const float side = std::round(30.f * s), step = side;
     const float row = step * static_cast<float>(std::size(entries));
-    // as in Guild Wars 2, the gear is at the corner and the rest follow it closely, over the button's own width where it
-    // is wider than the gear; to the left instead where the button has been dragged to the right of the screen
-    const float middle_y = std::round(min.y + side / 2.f);
-    const bool leftward = min.x + step + row > display.x;
-    const ImVec2 gear{leftward ? max.x - std::round(step / 2.f) : min.x + std::round(step / 2.f), middle_y};
-    const float first = leftward ? max.x - step - row : min.x + step;
+    const float middle_y = std::round(side / 2.f);
+    const ImVec2 gear{middle_y, middle_y};
+    const float first = step;
     const auto mouse = ImGui::GetMousePos();
     const bool menu_open = open_max.x > open_min.x;
     const bool in_menu = menu_open && mouse.x >= open_min.x && mouse.x < open_max.x && mouse.y >= open_min.y && mouse.y < open_max.y;
@@ -199,12 +238,7 @@ void MenuBar::Draw(IDirect3DDevice9*)
     if (const auto ink = Art("gw2/menu/corner.png")) {
         const float wide = row + step + 96.f * s, tall = 92.f * s;
         const float out_x = wide * 10.f / 236.f, out_y = tall * 10.f / 93.f;
-        if (leftward) {
-            draw_list->AddImage(ink, {max.x - wide, min.y - out_y}, {max.x + out_x, min.y + tall}, {1.f, 0.f}, {0.f, 1.f});
-        }
-        else {
-            draw_list->AddImage(ink, {min.x - out_x, min.y - out_y}, {min.x + wide, min.y + tall});
-        }
+        draw_list->AddImage(ink, {-out_x, -out_y}, {wide, tall});
     }
 
     const auto picture = [&](const ImVec2& centre, const float across, const char* art, const bool over, const bool own_hover) {
@@ -217,8 +251,7 @@ void MenuBar::Draw(IDirect3DDevice9*)
 
     // the gear: the game's own button is under it, and takes the click (wherever no other icon lies over the button)
     {
-        const bool under_row = mouse.x >= first && mouse.x < first + row && std::abs(mouse.y - middle_y) <= side / 2.f + 2.f;
-        const bool over = free && !under_row && mouse.x >= min.x && mouse.x < max.x && mouse.y >= min.y && mouse.y < max.y;
+        const bool over = free && mouse.x >= 0 && mouse.x < first && mouse.y >= 0 && mouse.y < side;
         picture(gear, side, over ? "gw2/menu/menu_hover.png" : "gw2/menu/menu.png", over, true);
         if (over && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             GwTooltip::Tip("Menu");
@@ -251,7 +284,7 @@ void MenuBar::DrawSettings()
     using namespace GwUi;
     BeginCard("Menu bar", ICON_FA_BARS);
     Toggle("Show Guild Wars 2's menu icons in place of the Menu button", &options.enabled,
-           "The gear opens the game's own menu; the others open their windows as their keys do. It sits where the game's button is, so move that to move these.");
+           "The gear opens the game's own menu; the others open their windows as their keys do. The icons stay at the top left regardless of your saved Menu button position.");
     SliderFloat("Size", &options.size, 0.6f, 2.f);
     EndCard();
 }
