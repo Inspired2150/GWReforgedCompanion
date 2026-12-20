@@ -3,6 +3,8 @@
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/GameEntities/Frame.h>
+#include <GWCA/GameEntities/Agent.h>
+#include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/GameEntities/Item.h>
 #include <GWCA/Managers/ItemMgr.h>
 #include <GWCA/Managers/MapMgr.h>
@@ -12,6 +14,7 @@
 #include "../core/Fonts.h"
 #include "../core/GameTooltip.h"
 #include "../core/GameDat.h"
+#include "../core/GameData.h"
 #include "../core/Text.h"
 #include "../core/Textures.h"
 #include "../ui/GwUi.h"
@@ -27,7 +30,8 @@ namespace {
     using Msg = GW::UI::UIMessage;
     using GW::UI::GetChildFrame;
     enum class Mode { Buy, Craft, Customize, Sell };
-    enum class Action { Select, Submit, Quick, Switch, Close, Native, Junk, Confirm, Cancel };
+    enum class Action { Select, Submit, Quick, Switch, Close, Native, Junk, Confirm, Cancel, Quote, Filter };
+    constexpr unsigned rune_filters = 11;
     using Material = GW::Constants::MaterialSlot;
     struct Ingredient {
         Material slot;
@@ -49,6 +53,10 @@ namespace {
         bool can_submit = false, busy = false, selection_failed = false;
         uint32_t question = 0;
         Row sale{};
+        bool trader = false, can_quote = false, quoting = false;
+        unsigned lot = 1;
+        bool runes = false;
+        unsigned filter = 0;
     };
     struct Command {
         Action action;
@@ -75,6 +83,14 @@ namespace {
     ULONGLONG selection_time = 0;
     ULONGLONG refresh = 0, cooldown = 0;
     std::atomic<uint32_t> native_hover = 0;
+    // A trader's server price applies to just one selection and one lot.
+    struct Quote {
+        uint32_t vendor = 0, page = 0, item = 0;
+        ULONGLONG until = 0;
+        std::optional<unsigned> price{};
+    } quote;
+    uint32_t trader_selection = 0;
+    unsigned rune_filter = 0;
 
     bool Valid(Frame* frame)
     {
@@ -101,6 +117,8 @@ namespace {
     {
         std::lock_guard lock(guard);
         if (!shop.vendor) {
+            quote = {};
+            trader_selection = 0;
             command.reset();
             double_click.reset();
             rare_sale.reset();
@@ -119,14 +137,29 @@ namespace {
         Publish({});
     }
 
-    void OnVendor(GW::HookStatus* status, Msg message, void*, void*)
+    void OnVendor(GW::HookStatus* status, Msg message, void* param, void*)
     {
         if (status->blocked)
             return;
         refresh = 0;
+        if (message == Msg::kVendorQuote) {
+            const auto response = static_cast<GW::UI::UIPacket::kVendorQuote*>(param);
+            if (response && quote.item && response->item_id == quote.item && !quote.price && GetTickCount64() < quote.until) {
+                if (response->price && response->price <= 100000) {
+                    quote.price = response->price;
+                    quote.until = GetTickCount64() + 10000;
+                }
+                else
+                    quote = {};
+            }
+            return;
+        }
         pending_item = 0;
-        if (message == Msg::kVendorTransComplete || message == Msg::kVendorError || message == Msg::kMapChange || message == Msg::kVendorWindow)
+        if (message == Msg::kVendorTransComplete || message == Msg::kVendorError || message == Msg::kMapChange || message == Msg::kVendorWindow) {
+            quote = {};
+            trader_selection = 0;
             confirming = prompt = 0;
+        }
         if (message == Msg::kMapChange) {
             hidden = bypass = 0;
             native_hover = 0;
@@ -203,10 +236,24 @@ namespace {
         return DisplayedPrice(row);
     }
 
+    Frame* QuoteButton(Frame* page)
+    {
+        const auto button = GetChildFrame(page, 14);
+        if (Hash(button) == 1926171428u)
+            return button;
+        const auto sell = GetChildFrame(page, 2);
+        return Hash(sell) == 1926171428u ? sell : nullptr;
+    }
+
     Frame* Button(Frame* page, bool close)
     {
         if (!Valid(page))
             return nullptr;
+        if (QuoteButton(page)) {
+            const bool buy = Hash(GetChildFrame(page, 1)) == 1532320307u;
+            const auto button = GetChildFrame(page, buy ? (close ? 2 : 1) : (close ? 1 : 3));
+            return Hash(button) == (close ? 3738633661u : buy ? 1532320307u : 3461553848u) ? button : nullptr;
+        }
         for (unsigned i = 0; i < 2; ++i) {
             const auto button = GetChildFrame(page, i);
             // Inactive tabs can have template type zero until first displayed.
@@ -225,6 +272,10 @@ namespace {
             const auto page = GetChildFrame(tabs, i);
             if (!Valid(page))
                 break;
+            const bool trader = QuoteButton(page) != nullptr;
+            if (i && shop.trader != trader)
+                return false;
+            shop.trader = trader;
             const auto action = Hash(Button(page, false));
             Mode mode;
             if (action == 1517397806u)
@@ -249,6 +300,8 @@ namespace {
 
     Frame* Detail(Frame* page)
     {
+        if (QuoteButton(page))
+            return GetChildFrame(page, Hash(GetChildFrame(page, 1)) == 1532320307u ? 17 : 5);
         const auto detail = GetChildFrame(page, 2);
         return Hash(detail) == 2704211171u ? detail : GetChildFrame(page, 4);
     }
@@ -285,10 +338,10 @@ namespace {
             }
         }
         const bool bags = mode == Mode::Sell || mode == Mode::Customize;
-        const auto panel = bags ? GetChildFrame(page, 3) : page;
+        const auto panel = bags ? GetChildFrame(page, shop.trader ? 6 : 3) : page;
         if (!Valid(panel))
             return;
-        const auto scroll = GetChildFrame(panel, 2);
+        const auto scroll = GetChildFrame(panel, shop.trader && !bags ? 18 : 2);
         if (!Valid(scroll))
             return;
         const auto inner = GetChildFrame(scroll, 0);
@@ -301,8 +354,17 @@ namespace {
             const auto row = GetChildFrame(group, item->item_id);
             if (!Valid(row) || Hash(GetChildFrame(row, 0)) != 1820256588u)
                 return;
-            Row offer{item->item_id, item->model_id, row->frame_id, item->quantity, bag, Price(row, mode, item)};
-            if (mode == Mode::Buy && !offer.price && item->value) {
+            if (shop.trader && !bags && row->IsHidden())
+                return;
+            Row offer{item->item_id, item->model_id, row->frame_id, item->quantity, bag,
+                      shop.trader ? std::nullopt : Price(row, mode, item)};
+            if (shop.trader) {
+                offer.price = item->item_id == shop.selected ? quote.price : std::nullopt;
+                if (item->item_id == shop.selected && item->type == GW::Constants::ItemType::Materials_Zcoins &&
+                    static_cast<unsigned>(GW::Items::GetMaterialSlot(item)) <= 11)
+                    shop.lot = 10;
+            }
+            else if (mode == Mode::Buy && !offer.price && item->value) {
                 // Ordinary merchants normally charge twice resale. Discounts can vary.
                 offer.price = 2u * item->value;
                 offer.estimated = true;
@@ -331,7 +393,7 @@ namespace {
             }
         }
         else {
-            const auto type = mode == Mode::Craft ? Trade::CrafterBuy : Trade::MerchantBuy;
+            const auto type = shop.trader ? Trade::TraderBuy : mode == Mode::Craft ? Trade::CrafterBuy : Trade::MerchantBuy;
             const auto count = GW::Merchant::GetMerchantItems(type);
             if (count > 2048)
                 return;
@@ -506,21 +568,29 @@ namespace {
         if (cmd.action == Action::Switch && cmd.tab < shop.tabs.size()) {
             // A background junk sale can be waiting for Sell to become visible.
             pending_item = 0;
+            quote = {};
+            trader_selection = 0;
             static_cast<GW::TabsFrame*>(tabs)->ChooseTab(static_cast<uint32_t>(cmd.tab));
             return;
         }
         if (shop.busy)
             return;
+        if (cmd.action == Action::Filter && shop.runes && !shop.active && cmd.tab < rune_filters) {
+            const auto filter = GetChildFrame(page, 3 + static_cast<unsigned>(cmd.tab));
+            if (Valid(filter) && filter->IsVisible() && !filter->IsDisabled()) {
+                quote = {};
+                trader_selection = 0;
+                rune_filter = static_cast<unsigned>(cmd.tab);
+                GW::UI::ButtonClick(filter);
+            }
+            return;
+        }
         const auto mode = shop.tabs[shop.active];
-        if (cmd.action == Action::Junk && mode == Mode::Sell && shop.tabs.front() == Mode::Buy) {
+        if (cmd.action == Action::Junk && !shop.trader && mode == Mode::Sell && shop.tabs.front() == Mode::Buy) {
             ItemTools::SellMarked(cmd.vendor);
             return;
         }
         const auto& wanted = cmd.row;
-        if (cmd.action == Action::Select) {
-            pending_item = wanted.id;
-            selection_time = GetTickCount64();
-        }
         const auto item = GW::Items::GetItemById(wanted.id);
         const auto row = GW::UI::GetFrameById(wanted.frame);
         if (!item || item->model_id != wanted.model || item->quantity != wanted.quantity ||
@@ -528,12 +598,31 @@ namespace {
             !InPage(row, page) || row->IsDisabled() || row->child_offset_id != wanted.id || IconId(row) != wanted.id)
             return;
         if (cmd.action == Action::Select) {
+            quote = {};
+            if (shop.trader)
+                trader_selection = wanted.id;
+            else {
+                pending_item = wanted.id;
+                selection_time = GetTickCount64();
+            }
             struct Press {
                 uint32_t button = 0, double_click = 0;
                 float x = 4, y = 4;
                 uint32_t flags[4] = {1, 1, 0, 0};
             } press;
             GW::UI::SendFrameUIMessage(row, Msg::kMouseClick, &press);
+        }
+        else if (shop.trader) {
+            if (wanted.id != shop.selected || (mode == Mode::Sell) != (wanted.bag != 0))
+                return;
+            if (cmd.action == Action::Quote && shop.can_quote) {
+                quote = {shop.vendor, shop.page, wanted.id, GetTickCount64() + 4000};
+                GW::UI::ButtonClick(QuoteButton(page));
+            }
+            else if (cmd.action == Action::Submit && shop.can_submit && wanted.price && quote.price == wanted.price) {
+                quote = {};
+                Submit(vendor, Button(page, false), nullptr);
+            }
         }
         else if (cmd.action == Action::Submit && shop.can_submit && wanted.id == shop.selected && wanted.price) {
             const auto price = Price(row, mode, item);
@@ -547,7 +636,7 @@ bool Owns(uint32_t frame_id) { return hidden && hidden == frame_id; }
 
 void Init()
 {
-    for (const auto message : {Msg::kVendorWindow, Msg::kMapChange, Msg::kVendorItems, Msg::kVendorTransComplete, Msg::kVendorError})
+    for (const auto message : {Msg::kVendorWindow, Msg::kMapChange, Msg::kVendorItems, Msg::kVendorQuote, Msg::kVendorTransComplete, Msg::kVendorError})
         GW::UI::RegisterUIMessageCallback(&entry, message, OnVendor);
 }
 
@@ -589,7 +678,7 @@ void Update(bool enabled)
         else if (double_click)
             request = double_click;
         if (request && request->action == Action::Quick) {
-            request->action = Action::Submit;
+            request->action = snapshot.trader ? Action::Quote : Action::Submit;
             double_click = request;
             double_click_until = now + 450;
         }
@@ -615,7 +704,22 @@ void Update(bool enabled)
     }
     const auto page = GetChildFrame(tabs, static_cast<unsigned>(shop.active));
     const auto action = Button(page, false);
-    shop.selected = IconId(Detail(page));
+    const auto detail = Detail(page);
+    shop.selected = IconId(detail);
+    if (shop.trader) {
+        // Before a quote the game hides the detail icon behind instructions.
+        // A click can request a quote, but only a matching server reply can enable a trade.
+        if (!shop.selected || !detail->IsVisible())
+            shop.selected = trader_selection;
+        const auto buy = GetChildFrame(tabs, 0);
+        shop.runes = Hash(GetChildFrame(buy, 3)) == 3536429428u && Hash(GetChildFrame(buy, 4)) == 2917988747u;
+        if (shop.runes && !Owns(shop.vendor)) {
+            const auto player = GW::Agents::GetControlledCharacter();
+            const unsigned profession = player ? static_cast<unsigned>(player->primary) : 0;
+            rune_filter = profession && profession <= 10 ? profession - 1 : 10;
+        }
+        shop.filter = rune_filter;
+    }
     if (SaleQuestion(vendor, page, shop, request))
         return;
     if (pending_item == shop.selected)
@@ -627,6 +731,15 @@ void Update(bool enabled)
     shop.funds = GW::Items::GetGoldAmountOnCharacter();
     shop.busy = ItemTools::SellingJunk() || now < cooldown;
     shop.can_submit = Valid(action) && action->IsVisible() && !action->IsDisabled() && !shop.busy;
+    if (!shop.trader || quote.vendor != shop.vendor || quote.page != shop.page ||
+        quote.item != shop.selected || now >= quote.until)
+        quote = {};
+    if (shop.trader) {
+        const auto button = QuoteButton(page);
+        shop.quoting = quote.item && !quote.price;
+        shop.can_quote = shop.selected && !shop.busy && !shop.quoting && button && button->IsVisible() && !button->IsDisabled();
+        shop.can_submit = shop.can_submit && quote.price.has_value();
+    }
     if (request) {
         if (double_click && pending_item == request->row.id && request->page == shop.page && request->vendor == shop.vendor)
             return;
@@ -865,7 +978,8 @@ void Draw()
         c.Image("gw2/inventory/title_bar.png",28,39,560,46,IM_COL32_WHITE,{0,0},{.865f,.844f});
         c.Image("gw2/inventory/title_end.png",501,39,88,46,IM_COL32_WHITE,{.1f,.03f},{.875f,.86f});
         c.Text(91,48,30,"Vendor",IM_COL32(255,235,185,255));
-        c.Text(190,54,15,mode == Mode::Buy ? "Merchant" : Label(mode));
+        c.Text(190,54,15,shop.trader ? (mode == Mode::Buy ? "Trader - Buy" : "Trader - Sell") :
+               mode == Mode::Buy ? "Merchant" : Label(mode));
         const bool close = c.Hit("##close", 550,50,24,24);
         c.Image(ImGui::IsItemHovered() ? "gw2/inventory/close_hover.png" : "gw2/inventory/close.png",548,48,28,28);
         if (close || (!shop.question && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape,false)))
@@ -877,8 +991,9 @@ void Draw()
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Use the original window for this visit");
         d->AddRectFilled(c.At(17,77),c.At(58,tab),IM_COL32(0,0,0,235));
-        d->AddRectFilled(c.At(17,tab+44),c.At(58,410),IM_COL32_BLACK);
-        d->AddRectFilledMultiColor(c.At(17,410),c.At(58,706),IM_COL32_BLACK,IM_COL32_BLACK,0,0);
+        const float fade = shop.runes && !shop.active ? 607.f : 410.f;
+        d->AddRectFilled(c.At(17,tab+44),c.At(58,fade),IM_COL32_BLACK);
+        d->AddRectFilledMultiColor(c.At(17,fade),c.At(58,706),IM_COL32_BLACK,IM_COL32_BLACK,0,0);
         d->AddRectFilledMultiColor(c.At(57,tab+44),c.At(58,706),IM_COL32_WHITE,IM_COL32_WHITE,0,0);
         if (shop.active)
             d->AddLine(c.At(57,82),c.At(57,tab),IM_COL32(209,201,187,180));
@@ -893,6 +1008,30 @@ void Draw()
                 ImGui::SetTooltip("%s", Label(shop.tabs[i]));
             TabArt(c,shop.tabs[i],y,i == shop.active || ImGui::IsItemHovered());
             ImGui::PopID();
+        }
+        if (shop.runes && !shop.active) {
+            // Same order as the game's profession buttons, followed by universal upgrades.
+            constexpr const char* names[]{"Warrior","Ranger","Monk","Necromancer","Mesmer","Elementalist",
+                                          "Assassin","Ritualist","Paragon","Dervish","Universal"};
+            for (unsigned i = 0; i < rune_filters; ++i) {
+                ImGui::PushID(names[i]);
+                const float y = 206 + 36.f*i;
+                if (c.Hit("##profession",17,y,41,36))
+                    send(Action::Filter,{},i);
+                const bool hover = ImGui::IsItemHovered();
+                if (hover)
+                    ImGui::SetTooltip("%s",names[i]);
+                if (i == shop.filter || hover)
+                    d->AddRectFilledMultiColor(c.At(17,y),c.At(58,y+36),0,IM_COL32(213,183,116,112),IM_COL32(213,183,116,112),0);
+                if (i == shop.filter)
+                    d->AddRectFilled(c.At(55,y+3),c.At(57,y+33),IM_COL32(250,223,155,255));
+                const auto tint = hover || i == shop.filter ? IM_COL32_WHITE : IM_COL32(255,255,255,181);
+                if (i == 10)
+                    c.Image("gw2/inventory/vendor_customize.png",23,y+4,28,28,tint);
+                else if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(i+1)); icon && *icon)
+                    d->AddImage(*icon,c.At(24,y+5),c.At(50,y+31),{0,0},{1,1},tint);
+                ImGui::PopID();
+            }
         }
         c.Image("gw2/inventory/header_vendor.png",0,0,105,127,IM_COL32_WHITE,{.21f,0},{1,1});
 
@@ -921,7 +1060,7 @@ void Draw()
                 const auto item = GW::Items::GetItemById(row.id);
                 if (!item || item->model_id != row.model)
                     continue;
-                if (row.bag && row.bag != bag) {
+                if (mode == Mode::Customize && row.bag && row.bag != bag) {
                     constexpr const char* names[]{"","Backpack","Belt Pouch","Bag 1","Bag 2","Equipment Pack"};
                     bag = row.bag;
                     const auto at = ImGui::GetCursorScreenPos();
@@ -936,7 +1075,7 @@ void Draw()
                 const bool clicked = ImGui::InvisibleButton("##item",{484*u,h*u});
                 const bool over = ImGui::IsItemHovered();
                 const bool quick = over && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
-                    (mode == Mode::Buy || mode == Mode::Sell) && row.price && !shop.busy;
+                    (mode == Mode::Buy || mode == Mode::Sell) && (shop.trader || row.price) && !shop.busy;
                 ImGui::PopID();
                 ++stripe;
                 if (!ImGui::IsItemVisible())
@@ -959,11 +1098,22 @@ void Draw()
                     line.Text(35-line.Width(qty.c_str(),13),iy,13,qty.c_str(),IM_COL32(255,235,185,255));
                 }
                 const auto& name = InventoryWindow::ShopText(item->complete_name_enc ? item->complete_name_enc : item->name_enc);
-                const float price_left = line.PriceLine(row,469-indent);
+                float price_left = 469-indent;
+                if (shop.trader && !row.price) {
+                    if (selected == &row) {
+                        const auto hint = shop.quoting ? "Requesting..." : "Get quote";
+                        price_left -= line.Width(hint,13);
+                        line.Text(price_left,12,13,hint,IM_COL32(234,216,169,255));
+                    }
+                }
+                else
+                    price_left = line.PriceLine(row,price_left);
                 line.ItemName(name,price_left,ItemTools::RarityColor(item));
                 if (over) {
                     const auto materials = Requirements(row);
-                    const auto cost = row.price ? std::format("{}: {} gold", row.estimated ? "Estimated purchase price" : Label(mode), *row.price) : "Open the original window to check this price.";
+                    const auto cost = shop.trader
+                        ? (row.price ? std::format("{} {} for {} gold", Label(mode), shop.lot, *row.price) : "Double-click to request a trader quote.")
+                        : row.price ? std::format("{}: {} gold", row.estimated ? "Estimated purchase price" : Label(mode), *row.price) : "Open the original window to check this price.";
                     const auto note = materials.empty() ? cost : cost + "\n" + materials;
                     InventoryWindow::ShopTooltip(item, note.c_str());
                 }
@@ -980,7 +1130,15 @@ void Draw()
         if (shop.selection_failed)
             c.Text(252,676,13,"Selection not verified",IM_COL32(255,182,117,255));
         const float w = std::max(56.f,c.Width(Label(mode),14)+20.f);
-        if (mode == Mode::Sell && shop.tabs.front() == Mode::Buy && c.Button("Sell Junk", 489-w,670,77,junk && !shop.busy))
+        if (shop.trader) {
+            if (selected && shop.lot > 1)
+                c.Text(262,676,14,"Per 10",IM_COL32(255,235,185,255));
+            if (selected && selected->price)
+                c.Money(450,676,*selected->price);
+            else if (c.Button(shop.quoting ? "Requesting..." : "Get quote",403,670,100,selected && shop.can_quote))
+                send(Action::Quote,*selected);
+        }
+        else if (mode == Mode::Sell && shop.tabs.front() == Mode::Buy && c.Button("Sell Junk", 489-w,670,77,junk && !shop.busy))
             send(Action::Junk);
         if (c.Button(Label(mode),568-w,670,w,selected && selected->price && shop.can_submit))
             send(Action::Submit,*selected);
