@@ -7,6 +7,7 @@
 #include <GWCA/GameEntities/Camera.h>
 #include <GWCA/GameEntities/Hero.h>
 #include <GWCA/GameEntities/Item.h>
+#include <GWCA/GameEntities/Map.h>
 #include <GWCA/GameEntities/Party.h>
 #include <GWCA/GameEntities/Quest.h>
 #include <GWCA/GameEntities/Title.h>
@@ -779,6 +780,124 @@ namespace {
 } // namespace
 
 namespace {
+    using GW::Constants::District;
+    struct DistrictChoice {
+        District id;
+        const char* code;
+        const char* name;
+    };
+    constexpr DistrictChoice districts[] = {
+        {District::American, "AE", "America - English"},
+        {District::EuropeEnglish, "EE", "Europe - English"},
+        {District::EuropeFrench, "FR", "Europe - French"},
+        {District::EuropeGerman, "DE", "Europe - German"},
+        {District::EuropeItalian, "IT", "Europe - Italian"},
+        {District::EuropeSpanish, "ES", "Europe - Spanish"},
+        {District::EuropePolish, "PL", "Europe - Polish"},
+        {District::EuropeRussian, "RU", "Europe - Russian"},
+        {District::AsiaKorean, "KR", "Asia - Korean"},
+        {District::AsiaChinese, "TW", "Asia - Traditional Chinese"},
+        {District::AsiaJapanese, "JP", "Asia - Japanese"},
+        {District::International, "INT", "International"},
+    };
+
+    const DistrictChoice* CurrentDistrict()
+    {
+        using GW::Constants::ServerRegion;
+        if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Outpost || !GW::Map::GetIsMapLoaded() || GW::Map::GetIsObserving())
+            return nullptr;
+        const auto info = GW::Map::GetMapInfo(GW::Map::GetMapID());
+        if (!info || info->GetIsGuildHall() || info->type == GW::RegionType::GuildHall || GW::Map::GetDistrict() < 1)
+            return nullptr;
+        const auto region = GW::Map::GetRegion();
+        for (const auto& choice : districts) {
+            if (GW::Map::RegionFromDistrict(choice.id) == region &&
+                (region != ServerRegion::Europe || GW::Map::LanguageFromDistrict(choice.id) == GW::Map::GetLanguage()))
+                return &choice;
+        }
+        return nullptr;
+    }
+
+    void DistrictPicker(const DistrictChoice& current, const ImVec2& anchor, bool clicked)
+    {
+        static auto selected = &districts[0];
+        static int number = 1;
+        static auto map = GW::Constants::MapID::None;
+        constexpr auto popup = "##districts";
+        const auto here = GW::Map::GetMapID();
+        const int active = GW::Map::GetDistrict();
+        if (clicked) {
+            selected = &current;
+            number = active;
+            map = here;
+            ImGui::OpenPopup(popup);
+        }
+        if (!ImGui::IsPopupOpen(popup))
+            return;
+
+        GwUi::PushTheme();
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {12.f, 10.f});
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.f);
+        const float unit = ImGui::GetFontSize();
+        const float width = std::max(210.f, ImGui::CalcTextSize("Asia - Traditional Chinese").x + 3.f * unit);
+        const auto display = ImGui::GetIO().DisplaySize;
+        const bool above = anchor.y > 10.f * unit;
+        ImGui::SetNextWindowPos({std::clamp(anchor.x, std::min(display.x, width + 30.f), display.x),
+                                 above ? anchor.y - 3.f : anchor.y + 2.f * unit}, ImGuiCond_Always, {1.f, above ? 1.f : 0.f});
+        if (ImGui::BeginPopup(popup, ImGuiWindowFlags_NoMove)) {
+            if (here != map)
+                ImGui::CloseCurrentPopup();
+            const auto ink = ImGui::GetWindowDrawList();
+            const auto at = ImGui::GetWindowPos();
+            const auto dims = ImGui::GetWindowSize();
+            GwUi::HudFrame(ink, at, {at.x + dims.x, at.y + dims.y}, 1.f);
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(GwUi::kGold), "Change district");
+            ImGui::Separator();
+            ImGui::SetNextItemWidth(width);
+            if (ImGui::BeginCombo("##region", selected->name, ImGuiComboFlags_HeightLarge)) {
+                for (const auto& choice : districts) {
+                    if (ImGui::Selectable(choice.name, selected == &choice)) {
+                        selected = &choice;
+                        number = selected == &current ? active : 1;
+                    }
+                    if (selected == &choice)
+                        ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("District");
+            ImGui::SameLine(width * 0.43f + ImGui::GetStyle().WindowPadding.x);
+            ImGui::SetNextItemWidth(width * 0.57f);
+            ImGui::InputInt("##number", &number, 1, 10);
+            number = std::clamp(number, 1, 9999);
+            const auto count = selected == &current ? GW::Map::GetDistrictCount() : 0u;
+            const bool leader = GW::PartyMgr::GetIsLeader();
+            if (!leader)
+                ImGui::TextDisabled("Party leader only");
+            else if (count > 1 && count >= static_cast<size_t>(active))
+                ImGui::TextDisabled("Districts 1 - %u", static_cast<unsigned>(count));
+            else
+                ImGui::TextDisabled("Current  %s %d", current.code, active);
+            ImGui::SameLine(width - 4.5f * unit + ImGui::GetStyle().WindowPadding.x);
+            ImGui::BeginDisabled(!leader || here != map || (selected == &current && number == active));
+            if (GwUi::Button("Travel", 4.5f * unit)) {
+                GW::GameThread::Enqueue([here, destination = selected->id, target = number] {
+                    const auto from = CurrentDistrict();
+                    if (from && GW::Map::GetMapID() == here && GW::PartyMgr::GetIsLeader() &&
+                        (from->id != destination || GW::Map::GetDistrict() != target))
+                        GW::Map::Travel(here, destination, target);
+                });
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndDisabled();
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleVar(3);
+        GwUi::PopTheme();
+    }
+
     float ReputationHeight(float screen)
     {
         return std::max(4.f, std::round(6.f * screen));
@@ -899,8 +1018,17 @@ void Minimap::Draw(IDirect3DDevice9*)
             DrawReputation(draw_list, current, box.x, screen);
         const auto origin = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("##minimap", box, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
-        const bool hovered = ImGui::IsItemHovered();
         const ImVec2 max{origin.x + box.x, origin.y + box.y};
+        const auto district = options.show_district ? CurrentDistrict() : nullptr;
+        const float label_size = std::clamp(TextSizes::zone, 13.f, 19.f) * screen;
+        char code[24]{};
+        if (district)
+            snprintf(code, sizeof(code), "%s %d", district->code, GW::Map::GetDistrict());
+        const float label_width = ImGui::GetFont()->CalcTextSizeA(label_size, FLT_MAX, 0.f, code).x;
+        const ImVec2 label_min{max.x - label_width - 30.f * screen, max.y - label_size - 13.f * screen};
+        const bool over_district = district && ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(label_min, max);
+        const bool open_district = over_district && ImGui::IsItemClicked(ImGuiMouseButton_Left);
+        const bool hovered = ImGui::IsItemHovered() && !over_district;
 
         // the view: centered on you, turned with the camera if that is wanted
         const auto camera = GW::CameraMgr::GetCamera();
@@ -1108,6 +1236,22 @@ void Minimap::Draw(IDirect3DDevice9*)
             const auto extent = ImGui::GetFont()->CalcTextSizeA(north_size, FLT_MAX, 0.f, "N");
             draw_list->AddText(ImGui::GetFont(), north_size, {view.centre.x + north.x * t - extent.x / 2.f, view.centre.y + north.y * t - extent.y / 2.f}, GwUi::kGold, "N");
         }
+        if (district) {
+            const bool lit = over_district || ImGui::IsPopupOpen("##districts");
+            const auto ink = lit ? IM_COL32(42, 33, 18, 245) : IM_COL32(8, 10, 11, 198);
+            constexpr auto clear = IM_COL32(8, 10, 11, 0);
+            const ImVec2 edge{max.x - 3.f, max.y - 3.f};
+            draw_list->AddRectFilledMultiColor({label_min.x - 20.f * screen, label_min.y}, {label_min.x, edge.y}, clear, ink, ink, clear);
+            draw_list->AddRectFilled(label_min, edge, ink);
+            const auto color = lit ? GwUi::kGold : GwUi::kCream;
+            GwUi::ShadowText(draw_list, ImGui::GetFont(), label_size, {label_min.x + 5.f * screen, max.y - label_size - 6.f * screen}, color, code);
+            const ImVec2 arrow{max.x - 13.f * screen, label_min.y + (edge.y - label_min.y) * 0.5f};
+            draw_list->AddTriangleFilled({arrow.x - 4.f * screen, arrow.y - 2.f * screen}, {arrow.x + 4.f * screen, arrow.y - 2.f * screen},
+                                         {arrow.x, arrow.y + 2.f * screen}, lit ? IM_COL32_WHITE : GwUi::kGold);
+            if (over_district && !open_district)
+                GwTooltip::Tip("%s\nDistrict %d", district->name, GW::Map::GetDistrict());
+            DistrictPicker(*district, {max.x - 2.f, label_min.y}, open_district);
+        }
         if (options.show_zone_name) {
             // where Guild Wars 2 says whether it is day or night: the name of the place, in the bottom left
             const auto& name = GameData::MapName(GW::Map::GetMapID())->string();
@@ -1115,7 +1259,7 @@ void Minimap::Draw(IDirect3DDevice9*)
                 const auto font = ImGui::GetFont();
                 const auto text_size = TextSizes::zone * screen;
                 const ImVec2 at{origin.x + 8.f * screen, max.y - text_size - 6.f * screen};
-                draw_list->PushClipRect(origin, max, true);
+                draw_list->PushClipRect(origin, {district ? label_min.x - 3.f * screen : max.x, max.y}, true);
                 for (const auto& offset : {ImVec2(-1.f, 0.f), ImVec2(1.f, 0.f), ImVec2(0.f, -1.f), ImVec2(1.f, 1.f)}) {
                     draw_list->AddText(font, text_size, {at.x + offset.x, at.y + offset.y}, IM_COL32(0, 0, 0, 220), name.c_str());
                 }
@@ -1149,7 +1293,8 @@ void Minimap::Draw(IDirect3DDevice9*)
                 GW::GameThread::Enqueue([id] { GW::Agents::ChangeTarget(id); });
             }
         }
-        if (ImVec2 click; Input::ConsumeRightClickIn(origin, max, &click)) {
+        if (ImVec2 click; Input::ConsumeRightClickIn(origin, max, &click) &&
+            !(district && click.x >= label_min.x && click.y >= label_min.y) && !ImGui::IsPopupOpen("##districts")) {
             menu_world = view.ToWorld(click);
             ImGui::OpenPopup("##minimapmenu");
         }
@@ -1212,6 +1357,7 @@ void Minimap::DrawPage()
     SliderFloat("Height", &options.height, 120.f, 600.f, "%.0f px", "Dimensions are in screen pixels at 1080p and above.");
     SliderFloat("Zoom", &options.zoom, 600.f, 7000.f, "%.0f gw", "How much ground the map covers, in game units. The mouse wheel over the minimap changes it too.");
     Toggle("Zone name", &options.show_zone_name);
+    Toggle("District selector", &options.show_district, "In towns and outposts, click the district in the bottom right to change region or district number.");
     Toggle("Reputation bar", &options.show_reputation, "Show the last reputation or faction gained above the minimap. Hover the bar for exact progress.");
     Toggle("Bag slots beside it", &options.show_bag_slots, "A dot for every slot of your bags, lit for as many as are filled. Point at it for the numbers.");
     Toggle("Lock rotation", &options.lock_rotation, "North stays at the top. Switch off to turn the minimap with the camera.");
