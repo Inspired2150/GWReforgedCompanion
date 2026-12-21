@@ -1385,12 +1385,12 @@ void Minimap::Draw(IDirect3DDevice9*)
         if (hard) {
             constexpr uint32_t hard_mode_helm = 0x45563;
             const auto helm = GameDat::Texture(hard_mode_helm);
-            // Two square sprites share the texture. Trim the transparent margins above and below the first.
+            // The first helm is centered at U=0.25. Crop the empty sides too, or it renders at half width.
             if (helm && *helm) {
                 const float side = std::round((show_mode ? 25.f : 38.f) * screen);
                 const float height = std::round(side * 1.25f);
                 const float y = std::round(show_mode ? (mode_min.y + mode_end.y - height) * 0.5f : mode_end.y - height);
-                draw_list->AddImage(*helm, {mode_min.x, y}, {mode_min.x + side, y + height}, {0.f, 0.1875f}, {0.5f, 0.8125f});
+                draw_list->AddImage(*helm, {mode_min.x, y}, {mode_min.x + side, y + height}, {0.125f, 0.1875f}, {0.375f, 0.8125f});
             }
         }
         if (options.show_zone_name) {
