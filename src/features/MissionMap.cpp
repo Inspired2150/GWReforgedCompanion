@@ -847,7 +847,7 @@ namespace {
             if (!gadget && !friendly && !neutral) {
                 continue;
             }
-            const auto npc = friendly ? GW::Agents::GetNPCByID(living->player_number) : nullptr;
+            const auto npc = friendly || neutral ? GW::Agents::GetNPCByID(living->player_number) : nullptr;
             if (npc && (npc->IsHenchman() || npc->IsHero() || npc->IsSpirit() || npc->IsMinion())) {
                 continue;
             }
@@ -1627,11 +1627,12 @@ namespace {
             return;
         }
         const auto scale = GwUi::Scale() * ICON_SCALE;
-        // the bosses are drawn after everyone else, so that no other enemy's dot is over their skull
+        // Draw bosses last so their larger skulls remain visible.
         std::vector<ImVec2> bosses;
         for (const auto agent : *agents) {
             const auto living = agent ? agent->GetAsAgentLiving() : nullptr;
-            if (!living || !living->GetIsAlive()) {
+            if (!living || GameData::IsMinionOrSpirit(living) ||
+                (!living->GetIsAlive() && !(living->GetIsDead() && living->allegiance == GW::Constants::Allegiance::Enemy))) {
                 continue;
             }
             const auto pos = view.GameToScreen({living->pos.x, living->pos.y});
@@ -1658,12 +1659,15 @@ namespace {
             if (living->allegiance != GW::Constants::Allegiance::Enemy) {
                 continue;
             }
-            if (GameData::IsBoss(living)) {
+            if (living->GetIsAlive() && GameData::IsBoss(living)) {
                 bosses.push_back(pos);
                 continue;
             }
             const auto radius = 3.5f * scale;
-            draw_list->AddCircleFilled(pos, radius, MOB_COLOR);
+            const bool dead = living->GetIsDead();
+            if (MapIcons::Draw(draw_list, dead ? MapIcons::Icon::Corpse : MapIcons::Icon::Skull, pos, (radius * 2.f + 1.2f * scale) * 1.3f))
+                continue;
+            draw_list->AddCircleFilled(pos, radius, dead ? IM_COL32(110, 110, 110, 200) : MOB_COLOR);
             draw_list->AddCircle(pos, radius, IM_COL32(25, 5, 5, 220), 0, 1.2f * scale);
         }
         for (const auto& pos : bosses) {
@@ -1929,7 +1933,7 @@ bool MissionMap::HasServiceAt(const float x, const float y)
 
 bool MissionMap::IsDefaultNpc(const GW::AgentLiving* living)
 {
-    if (!living || !living->GetIsAlive() || living->login_number != 0) {
+    if (!living || !living->GetIsAlive() || living->login_number != 0 || GameData::IsMinionOrSpirit(living)) {
         return false;
     }
     const auto allegiance = static_cast<uint8_t>(living->allegiance);
@@ -2221,7 +2225,7 @@ bool MissionMap::WndProc(const UINT message, WPARAM, const LPARAM lparam)
                             const GW::Agent* nearest = nullptr;
                             auto best = 600.f * 600.f;
                             for (const auto agent : *agents) {
-                                if (!agent || !agent->GetIsLivingType()) {
+                                if (!agent || !agent->GetIsLivingType() || GameData::IsMinionOrSpirit(agent->GetAsAgentLiving())) {
                                     continue;
                                 }
                                 const auto dx = agent->pos.x - game.x;

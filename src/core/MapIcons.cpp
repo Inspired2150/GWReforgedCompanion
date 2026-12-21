@@ -7,7 +7,7 @@
 namespace {
     constexpr const char* names[] = {
         "exit", "dungeon", "stairs", "chest", "chest_opened", "shrine", "weapon_crafter", "weapons", "armor", "fashion", "rare_material", "material", "scroll",
-        "rune", "dye", "merchant", "trader", "skill_trainer", "guild", "priest", "npc", "quest", "marker", "flag", "door", "stairs_up", "stairs_down", "key", "lock", "boss", "dead_hero", "boss", "bank", "note", "dungeon_chest", "tameable", "friendly_npc", "custom_marker"};
+        "rune", "dye", "merchant", "trader", "skill_trainer", "guild", "priest", "npc", "quest", "marker", "flag", "door", "stairs_up", "stairs_down", "key", "lock", "boss", "dead_hero", "boss", "skull", "skull", "bank", "note", "dungeon_chest", "tameable", "friendly_npc", "custom_marker"};
     static_assert(std::size(names) == static_cast<size_t>(MapIcons::Icon::Count));
 
     IDirect3DTexture9** textures[std::size(names)] = {};
@@ -38,7 +38,9 @@ bool MapIcons::Draw(ImDrawList* draw_list, const Icon icon, const ImVec2& centre
     }
     if (!textures[index]) {
         const auto path = icon == Icon::Key ? std::string("ui/map_key.png") : icon == Icon::Lock ? std::string("ui/map_lock.png") : std::format("gw2/map/{}.png", names[index]);
-        textures[index] = Textures::FromAsset(path, icon == Icon::Champion ? Textures::Variant::Champion : Textures::Variant::Original);
+        const auto variant = icon == Icon::Champion ? Textures::Variant::Champion
+                           : icon == Icon::Corpse ? Textures::Variant::Corpse : Textures::Variant::Original;
+        textures[index] = Textures::FromAsset(path, variant);
     }
     if (!textures[index] || !*textures[index]) {
         return false;

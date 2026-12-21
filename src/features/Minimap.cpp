@@ -612,7 +612,9 @@ void Minimap::DrawParty(ImDrawList* draw_list, const std::function<ImVec2(float,
             if (!living || living->agent_id == player->agent_id || living->allegiance == GW::Constants::Allegiance::Enemy) {
                 continue;
             }
-            // your party everywhere; allies, spirits and minions only out in the field, so towns stay uncluttered
+            if (GameData::IsMinionOrSpirit(living))
+                continue;
+            // Your party everywhere, other allies only out in the field.
             if (!in_party(living) && !(explorable && living->allegiance != GW::Constants::Allegiance::Neutral)) {
                 continue;
             }
@@ -1229,6 +1231,8 @@ void Minimap::Draw(IDirect3DDevice9*)
                         continue;
                     }
                     const auto living = agent->GetIsLivingType() ? static_cast<const GW::AgentLiving*>(agent) : nullptr;
+                    if (living && GameData::IsMinionOrSpirit(living))
+                        continue;
                     const bool tameable = living && options.show_tameable && MissionMap::IsTameable(living);
                     if (!options.show_agents && !tameable) {
                         continue;
@@ -1269,7 +1273,9 @@ void Minimap::Draw(IDirect3DDevice9*)
                     }
                     else {
                         const bool fallen_hero = living->GetIsDead() && IsPartyHero(living) && MapIcons::Draw(draw_list, MapIcons::Icon::DeadHero, at, 20.f * scale);
-                        if (!has_icon && !fallen_hero) {
+                        const bool skull = living->allegiance == GW::Constants::Allegiance::Enemy &&
+                            MapIcons::Draw(draw_list, living->GetIsDead() ? MapIcons::Icon::Corpse : MapIcons::Icon::Skull, at, (radius + 1.2f) * 2.6f);
+                        if (!has_icon && !fallen_hero && !skull) {
                             if (!friendly_npc || !MapIcons::Draw(draw_list, MapIcons::Icon::FriendlyNpc, at, 18.f * scale)) {
                                 draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
                                 draw_list->AddCircleFilled(at, radius, color);

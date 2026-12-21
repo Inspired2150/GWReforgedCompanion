@@ -31,6 +31,8 @@ namespace GameData {
     // Maximum health, or 0 when the game does not tell us.
     uint32_t MaxHp(const GW::AgentLiving* agent);
 
+    bool IsMinionOrSpirit(const GW::AgentLiving* agent);
+
     // Profession aura or a known boss NPC, excluding hostile summons.
     bool IsBoss(const GW::AgentLiving* agent);
 

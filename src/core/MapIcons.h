@@ -39,6 +39,8 @@ namespace MapIcons {
         Boss,           // boss.png 102450, the horned skull
         DeadHero,       // dead_hero.png 222254, a hero who has fallen
         Champion,       // orange horned skull for explorable zones
+        Skull,          // skull.png 102453, ordinary enemies
+        Corpse,         // muted version of the ordinary skull
         Bank,           // bank.png 733323, storage
         Note,           // note.png 563464, a lost note or a dungeon map
         DungeonChest,   // dungeon_chest.png 156623, the chest at the end of a dungeon

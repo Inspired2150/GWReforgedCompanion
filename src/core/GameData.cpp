@@ -278,13 +278,24 @@ uint32_t GameData::MaxHp(const GW::AgentLiving* agent)
     return legacy != remembered.end() ? legacy->second : 0;
 }
 
+bool GameData::IsMinionOrSpirit(const GW::AgentLiving* agent)
+{
+    if (!agent || !agent->IsNPC())
+        return false;
+    if (agent->allegiance == GW::Constants::Allegiance::Minion)
+        return true;
+    // Pets share the Spirit_Pet allegiance. Hostile summons can also appear as enemies.
+    const auto npc = agent->player_number ? GW::Agents::GetNPCByID(agent->player_number) : nullptr;
+    return npc && (npc->IsSpirit() || npc->IsMinion());
+}
+
 bool GameData::IsBoss(const GW::AgentLiving* agent)
 {
     if (!agent || agent->allegiance != GW::Constants::Allegiance::Enemy || !agent->IsNPC() || !agent->player_number)
         return false;
 
     // Summons can inherit enemy allegiance. Never promote a foe on health or an elite skill alone.
-    if (const auto npc = GW::Agents::GetNPCByID(agent->player_number); npc && (npc->IsSpirit() || npc->IsMinion()))
+    if (IsMinionOrSpirit(agent))
         return false;
     if (agent->GetHasBossGlow())
         return true;

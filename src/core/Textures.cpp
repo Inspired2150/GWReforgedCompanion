@@ -103,6 +103,13 @@ IDirect3DTexture9** Textures::FromAsset(const std::string& relative_path, const 
                     pixel |= 0x00ffffffu;
                 }
             }
+            else if (variant == Variant::Corpse) {
+                // The skull's red channel carries the shading, including the dark outline.
+                for (auto& pixel : pixels) {
+                    const auto gray = ((pixel >> 16) & 255u) * 2u / 3u;
+                    pixel = (pixel & 0xff000000u) | gray * 0x010101u;
+                }
+            }
             else if (variant == Variant::Champion) {
                 // Shift red to orange while preserving the ink outline, shading and alpha.
                 for (auto& pixel : pixels) {
