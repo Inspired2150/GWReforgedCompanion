@@ -32,6 +32,7 @@ public:
         bool show_story = true;       // your primary quest, when it is not the active one
         bool story_objectives = true; // and what is left to do on it
         bool show_area_quests = true; // the other quests on this map
+        bool show_tracked = true;     // the items you track the requirements of (added from a vendor)
         int completed_objectives = 1; // 0 show, 1 dimmed, 2 hide
         bool double_click_to_travel = true;
         bool arrow_points = true;     // the pin's arrow turns towards the active quest

@@ -26,12 +26,15 @@
 #include "../core/Fonts.h"
 #include "../core/GameText.h"
 #include "../core/GameData.h"
+#include "../core/ItemTracking.h"
 #include "../core/Log.h"
 #include "../core/Settings.h"
 #include "../core/Textures.h"
 #include "../core/WorldMap.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
+#include "InventoryWindow.h"
+#include "ItemTools.h"
 #include "QuestTracker.h"
 
 namespace {
@@ -625,6 +628,7 @@ bool QuestTracker::DoubleClickTravels() { return options.double_click_to_travel;
 void QuestTracker::Init()
 {
     Settings::Register("Quest Tracker", &options);
+    ItemTracking::Init();
     constexpr auto ui_messages = std::to_array({GW::UI::UIMessage::kQuestDetailsChanged, GW::UI::UIMessage::kQuestAdded, GW::UI::UIMessage::kClientActiveQuestChanged, GW::UI::UIMessage::kObjectiveComplete,
                                                 GW::UI::UIMessage::kObjectiveAdd, GW::UI::UIMessage::kObjectiveUpdated});
     for (const auto message_id : ui_messages) {
@@ -823,7 +827,8 @@ void QuestTracker::Draw(IDirect3DDevice9*)
             objectives = ParseObjectives(active->objectives);
         }
     }
-    if (!has_quest && !on_mission && !story && nearby.empty()) {
+    const auto tracked = options.show_tracked ? ItemTracking::All() : std::vector<ItemTracking::Entry>{};
+    if (!has_quest && !on_mission && !story && nearby.empty() && tracked.empty()) {
         return;
     }
 
@@ -1085,6 +1090,81 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                 y += std::max(20.f, TITLE + 4.f);
             }
         }
+        // ---- the items you track: what each still needs, as Guild Wars 2 lists tracked achievements ----
+        if (!tracked.empty() && !options.collapsed) {
+            if (y > 0.f) {
+                paint.Separator(y);
+            }
+            y += 6.f;
+            std::optional<size_t> untrack;
+            for (size_t i = 0; i < tracked.size(); i++) {
+                const auto& entry = tracked[i];
+                const bool ready = ItemTracking::Ready(entry);
+                if (const auto picture = ItemTracking::Picture(entry.icon)) {
+                    paint.draw_list->AddRectFilled(paint.At(ICON_MIDDLE - 15.f, y + 1.f), paint.At(ICON_MIDDLE + 15.f, y + 31.f), IM_COL32(0, 0, 0, 150));
+                    paint.draw_list->AddImage(picture, paint.At(ICON_MIDDLE - 14.f, y + 2.f), paint.At(ICON_MIDDLE + 14.f, y + 30.f));
+                }
+                // the cross that stops tracking it: Guild Wars 2's close box
+                constexpr float CROSS = 18.f;
+                const auto cross_min = paint.At(right - CROSS, y + 4.f);
+                const auto cross_max = paint.At(right, y + 4.f + CROSS);
+                const bool over_cross = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(cross_min, cross_max);
+                paint.Image(over_cross ? "gw2/inventory/close_hover.png" : "gw2/inventory/close.png", right - CROSS, y + 4.f, CROSS, CROSS);
+                if (over_cross) {
+                    GwTooltip::Tip("Stop tracking %s", entry.name.c_str());
+                    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 25.f) {
+                        untrack = i;
+                    }
+                }
+                const auto title = paint.Fit(font, TITLE, entry.name, wrap - CROSS - 8.f);
+                paint.Text(font, TITLE, TEXT_LEFT, y + 6.f, ready ? STORY_COLOR : TEXT_COLOR, title);
+                bool over_title = false;
+                (void)paint.Row(y, TITLE + 10.f, nullptr, over_title);
+                if (over_title && !over_cross) {
+                    const auto where = GameData::MapName(static_cast<GW::Constants::MapID>(entry.map))->string();
+                    GwTooltip::Tip("%s%s%s", entry.vendor.c_str(), where.empty() ? "" : ", ", where.c_str());
+                }
+                y += std::max(30.f, TITLE + 12.f);
+
+                // each requirement: what you have of it in your bags, against what it takes; the vault's share after it
+                const auto need = [&](IDirect3DTexture9* picture, const uint32_t amount, const ItemTracking::Have have, const std::string& what) {
+                    const bool enough = have.carried >= amount;
+                    auto text = std::format("{}/{} {}", std::min(have.carried, 999999u), amount, what);
+                    if (!enough && have.stored) {
+                        text += std::format(" ({} in the vault)", have.stored);
+                    }
+                    float x = TEXT_LEFT;
+                    if (picture) {
+                        paint.draw_list->AddImage(picture, paint.At(x, y + 1.f), paint.At(x + 16.f, y + 17.f));
+                        x += 20.f;
+                    }
+                    paint.Text(font, LINE, x, y + 1.f, enough ? DONE_COLOR : IM_COL32(255, 132, 104, 255), paint.Fit(font, LINE, text, right - x));
+                    y += std::max(18.f, LINE + 4.f);
+                };
+                for (const auto& material : entry.materials) {
+                    const auto& what = InventoryWindow::ShopText(ItemTools::MaterialLabel(static_cast<GW::Constants::MaterialSlot>(material.slot)));
+                    need(ItemTracking::Picture(material.file), material.amount, ItemTracking::OfMaterial(material.slot), what.empty() ? std::string("materials") : what);
+                }
+                if (entry.collect_amount) {
+                    need(nullptr, entry.collect_amount, ItemTracking::OfCollectable(entry.collect), entry.collect);
+                }
+                if (entry.gold) {
+                    const auto gold = ItemTracking::OfGold();
+                    const bool enough = gold.carried >= entry.gold;
+                    auto text = std::format("{} gold", WithCommas(entry.gold));
+                    if (!enough) {
+                        text = std::format("{} of {} gold{}", WithCommas(gold.carried), WithCommas(entry.gold), gold.stored ? std::format(" ({} in the vault)", WithCommas(gold.stored)) : std::string());
+                    }
+                    paint.Image("gw2/inventory/coin_gold.png", TEXT_LEFT, y + 1.f, 16.f, 16.f);
+                    paint.Text(font, LINE, TEXT_LEFT + 20.f, y + 1.f, enough ? DONE_COLOR : IM_COL32(255, 132, 104, 255), paint.Fit(font, LINE, text, right - TEXT_LEFT - 20.f));
+                    y += std::max(18.f, LINE + 4.f);
+                }
+                y += 6.f;
+            }
+            if (untrack) {
+                ItemTracking::Remove(*untrack);
+            }
+        }
         paint.Separator(y + 7.f);
         ImGui::Dummy({COLUMN * scale, (y + 9.f) * scale});
     }
@@ -1114,6 +1194,7 @@ void QuestTracker::DrawPage()
     Toggle("Your story quest", &options.show_story, "Your primary quest, when another one is active.");
     Toggle("What is left to do on it", &options.story_objectives, "Under the story quest, as for the active quest, though nothing leads you there.");
     Toggle("Other quests on this map", &options.show_area_quests, "Nearest first. Click one to make it active.");
+    Toggle("Tracked items", &options.show_tracked, "What the items you track still need. Right-click an offer at a crafter, collector or merchant to track it, and click the cross to stop.");
     Toggle("Distances", &options.show_distance);
     Toggle("Arrow points to your quest", &options.arrow_points, "The arrowhead on the swirl turns towards the way to your active quest.");
     Toggle("Where to travel", &options.show_location, "The map the active quest leads to, when you are not on it.");

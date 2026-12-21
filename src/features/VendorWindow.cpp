@@ -9,6 +9,8 @@
 #include "../core/BuildRules.h"
 #include "../core/EncString.h"
 #include "../core/ItemSearch.h"
+#include "../core/ItemTracking.h"
+#include "../core/Log.h"
 #include "../core/SkillTooltip.h"
 #include <GWCA/GameEntities/Frame.h>
 #include <GWCA/GameEntities/Agent.h>
@@ -1225,6 +1227,10 @@ void Draw()
 {
     static char search[128]{};
     static bool unknown_only = false;
+    // Right-click Track: the row its menu is for, and a collector's offer waiting to be selected so that its cost can be read
+    static std::optional<Row> track_menu;
+    static bool open_track_menu = false;
+    static std::optional<std::pair<Row, ULONGLONG>> track_after_select;
     Shop shop;
     {
         std::lock_guard lock(guard);
@@ -1248,6 +1254,37 @@ void Draw()
     const auto mode = shop.tabs[shop.active];
     const bool skills = mode == Mode::Learn;
     const bool exchange = mode == Mode::Exchange;
+    // what tracking needs: what is offered, and what it costs in materials, collectables and gold
+    const bool can_track = !skills && !shop.trader && (mode == Mode::Craft || mode == Mode::Exchange || mode == Mode::Buy);
+    const auto track = [&](const Row& row) {
+        const auto item = GW::Items::GetItemById(row.id);
+        if (!item || item->model_id != row.model)
+            return false;
+        ItemTracking::Entry offer;
+        offer.model = item->model_id;
+        offer.icon = ItemTracking::IconFile(item);
+        offer.name = InventoryWindow::ShopText(item->complete_name_enc ? item->complete_name_enc : item->name_enc);
+        if (offer.name.empty())
+            return false;
+        offer.vendor = mode == Mode::Craft ? "Crafter" : exchange ? "Collector" : "Merchant";
+        offer.map = static_cast<uint32_t>(GW::Map::GetMapID());
+        offer.gold = row.price.value_or(0);
+        for (const auto& cost : row.ingredients)
+            offer.materials.push_back({static_cast<uint32_t>(cost.slot), cost.amount, cost.file});
+        if (exchange && !ItemTracking::ParseCollect(shop.cost, offer.collect, offer.collect_amount))
+            return false;
+        ItemTracking::Add(std::move(offer));
+        return true;
+    };
+    if (track_after_select) {
+        const auto& [row, since] = *track_after_select;
+        if (!exchange || GetTickCount64() - since > 4000) {
+            Log::Log("tracking: could not read what the collector asks for: \"%s\"", shop.cost.c_str());
+            track_after_select.reset();
+        }
+        else if (shop.selected == row.id && !shop.cost.empty() && track(row))
+            track_after_select.reset();
+    }
     const auto display = ImGui::GetIO().DisplaySize;
     const auto u = std::min({1.f, display.y/780.f, display.x/625.f});
     if (!(u > 0))
@@ -1430,6 +1467,10 @@ void Draw()
                 ImGui::PushID(static_cast<int>(row.id));
                 const bool clicked = ImGui::InvisibleButton("##item",{484*u,h*u});
                 const bool over = ImGui::IsItemHovered();
+                if (over && can_track && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                    track_menu = row;
+                    open_track_menu = true;
+                }
                 const bool quick = over && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
                     (mode == Mode::Buy || mode == Mode::Sell) && (shop.trader || row.price) && !shop.busy;
                 ImGui::PopID();
@@ -1480,7 +1521,9 @@ void Draw()
                     const auto cost = exchange ? shop.cost : shop.trader
                         ? (row.price ? std::format("{} {} for {} gold", Label(mode), shop.lot, *row.price) : "Double-click to request a trader quote.")
                         : row.price ? std::format("{}: {} gold", row.estimated ? "Estimated purchase price" : Label(mode), *row.price) : "Open the original window to check this price.";
-                    const auto note = materials.empty() ? cost : cost + "\n" + materials;
+                    auto note = materials.empty() ? cost : cost + "\n" + materials;
+                    if (can_track)
+                        note += ItemTracking::IsTracked(item->model_id, name) ? "\nTracked. Right-click to stop tracking it." : "\nRight-click to track what it needs.";
                     InventoryWindow::ShopTooltip(item, note.c_str());
                 }
             }
@@ -1492,6 +1535,33 @@ void Draw()
         ImGui::PopStyleVar(2);
         ImGui::PopID();
         ImGui::PopID();
+        if (open_track_menu) {
+            ImGui::OpenPopup("##track_menu");
+            open_track_menu = false;
+        }
+        if (ImGui::BeginPopup("##track_menu")) {
+            const auto item = track_menu ? GW::Items::GetItemById(track_menu->id) : nullptr;
+            if (item && item->model_id == track_menu->model) {
+                const auto& name = InventoryWindow::ShopText(item->complete_name_enc ? item->complete_name_enc : item->name_enc);
+                if (ItemTracking::IsTracked(item->model_id, name)) {
+                    if (ImGui::MenuItem("Stop tracking"))
+                        ItemTracking::Untrack(item->model_id, name);
+                }
+                else if (ImGui::MenuItem("Track requirements")) {
+                    // a collector says what it asks only for the offer that is selected
+                    if (exchange && (shop.selected != track_menu->id || shop.cost.empty())) {
+                        if (shop.selected != track_menu->id)
+                            send(Action::Select, *track_menu);
+                        track_after_select = {*track_menu, GetTickCount64()};
+                    }
+                    else
+                        track(*track_menu);
+                }
+            }
+            else
+                ImGui::TextDisabled("That offer is gone.");
+            ImGui::EndPopup();
+        }
         if (skills || exchange) {
             d->PushClipRect(c.At(74,657),c.At(474,704),true);
             if (skills && selected)
