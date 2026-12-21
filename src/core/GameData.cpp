@@ -4,7 +4,9 @@
 
 #include <glaze/glaze.hpp>
 
+#include <GWCA/Constants/AgentIDs.h>
 #include <GWCA/GameEntities/Agent.h>
+#include <GWCA/GameEntities/NPC.h>
 #include <GWCA/GameEntities/Map.h>
 #include <GWCA/GameEntities/Skill.h>
 #include <GWCA/Managers/AgentMgr.h>
@@ -278,27 +280,56 @@ uint32_t GameData::MaxHp(const GW::AgentLiving* agent)
 
 bool GameData::IsBoss(const GW::AgentLiving* agent)
 {
-    if (!agent || agent->allegiance != GW::Constants::Allegiance::Enemy) {
+    if (!agent || agent->allegiance != GW::Constants::Allegiance::Enemy || !agent->IsNPC() || !agent->player_number)
         return false;
-    }
-    if (agent->GetHasBossGlow()) {
+
+    // Summons can inherit enemy allegiance. Never promote a foe on health or an elite skill alone.
+    if (const auto npc = GW::Agents::GetNPCByID(agent->player_number); npc && (npc->IsSpirit() || npc->IsMinion()))
+        return false;
+    if (agent->GetHasBossGlow())
         return true;
+
+    // Boss-like foes without a profession aura. Use individual NPC identities, never a shared skin.
+    using namespace GW::Constants::ModelID;
+    using namespace GW::Constants::ModelID::EotnDungeons;
+    switch (agent->player_number) {
+        case UW::Dhuum:
+        case Deep::Kanaxai:
+        case GW::Constants::ModelID::Urgoz::Urgoz:
+        case DoA::Fury:
+        case DoA::LordJadoth:
+        case DoA::BlackBeastOfArgh:
+        case DiscOfChaos:
+        case PlagueOfDestruction:
+        case ZhimMonns:
+        case Khabuus:
+        case DuncanTheBlack:
+        case JusticiarThommis:
+        case RandStormweaver:
+        case Selvetarm:
+        case Forgewright:
+        case HavokSoulwail:
+        case RragarManeater3:
+        case RragarManeater12:
+        case Arachni:
+        case Hidesplitter:
+        case PrismaticOoze:
+        case IlsundurLordofFire:
+        case EldritchEttin:
+        case TPSRegulartorGolem:
+        case MalfunctioningEnduringGolem:
+        case CyndrTheMountainHeart:
+        case InfernalSiegeWurm:
+        case Frostmaw:
+        case RemnantOfAntiquities:
+        case MurakaiLadyOfTheNight:
+        case ZoldarkTheUnholy:
+        case FendiNin:
+        case SoulOfFendiNin:
+            return true;
+        default:
+            return false;
     }
-    const auto max_hp = MaxHp(agent);
-    if (!max_hp || !agent->level) {
-        return false;
-    }
-    constexpr float kTimesTheUsual = 2.5f;
-    const auto usual = static_cast<float>(agent->level) * 20.f + 80.f;
-    const bool boss = static_cast<float>(max_hp) >= usual * kTimesTheUsual;
-    if (boss) {
-        // written once for each such foe, to tune the 2.5 by
-        static std::set<uint32_t> told;
-        if (told.size() < 60 && told.insert(agent->agent_id).second) {
-            Log::Log("boss by health: agent %u model %u level %u has %u health, %.1f times the usual", agent->agent_id, agent->player_number, agent->level, max_hp, static_cast<float>(max_hp) / usual);
-        }
-    }
-    return boss;
 }
 
 void GameData::FormatValue(char* buffer, const size_t size, const float value)

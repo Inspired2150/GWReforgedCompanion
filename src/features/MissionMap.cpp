@@ -1663,15 +1663,11 @@ namespace {
                 continue;
             }
             const auto radius = 3.5f * scale;
-            // a skull a little bigger than the dot it replaces, so that it still reads as one
-            if (MapIcons::Draw(draw_list, MapIcons::Icon::Skull, pos, (radius * 2.f + 1.2f * scale) * 1.3f)) {
-                continue;
-            }
             draw_list->AddCircleFilled(pos, radius, MOB_COLOR);
             draw_list->AddCircle(pos, radius, IM_COL32(25, 5, 5, 220), 0, 1.2f * scale);
         }
         for (const auto& pos : bosses) {
-            if (MapIcons::Draw(draw_list, MapIcons::Icon::Boss, pos, 21.f * scale)) {
+            if (MapIcons::Draw(draw_list, MapIcons::BossFor(GW::Map::GetCurrentMapInfo()), pos, 21.f * scale)) {
                 continue;
             }
             const auto radius = 5.f * scale;
@@ -2262,7 +2258,7 @@ void MissionMap::DrawPage()
     Toggle("Elite skill bosses", &options.show_bosses);
     Toggle("Chests and shrines you've seen", &options.show_chests_and_shrines, "Remembered between visits within this session, faint until seen again.");
     Toggle("Enemies in range", &options.show_mobs);
-    Toggle("Tameable animals", &options.show_tameable, "Charmable animals get the paw icon instead of an enemy skull.");
+    Toggle("Tameable animals", &options.show_tameable, "Mark charmable animals with a paw.");
     Toggle("NPCs you've seen", &options.show_npcs, "Only NPCs that stand still are remembered.");
     Toggle("All quest markers", &options.show_all_quests, "Show a marker for every quest in your log that is on this map, not only the active one.");
     Toggle("Toolbox custom markers", &options.show_toolbox_markers, "Draw the markers, lines and polygons from your toolbox Markers.json.");

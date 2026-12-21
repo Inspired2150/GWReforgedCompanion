@@ -31,8 +31,7 @@ namespace GameData {
     // Maximum health, or 0 when the game does not tell us.
     uint32_t MaxHp(const GW::AgentLiving* agent);
 
-    // Whether a foe is a boss: the game marks some (its boss glow), and the rest are told by their health, which for a boss is several times what
-    // a foe of its level has (20 points a level, and 80 more).
+    // Profession aura or a known boss NPC, excluding hostile summons.
     bool IsBoss(const GW::AgentLiving* agent);
 
     // 1234 -> "1.23 k"

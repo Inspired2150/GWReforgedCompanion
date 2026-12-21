@@ -759,7 +759,7 @@ namespace {
                                                IM_COL32(255, 255, 255, collected ? 140 : 255), radius);
                 }
                 else {
-                    const auto icon = collected ? MapIcons::Icon::Npc : MapIcons::Icon::Boss;
+                    const auto icon = collected ? MapIcons::Icon::Npc : MapIcons::BossFor(info);
                     if (!MapIcons::Draw(draw_list, icon, at, size, IM_COL32(255, 255, 255, collected ? 140 : 255))) {
                         draw_list->AddCircleFilled(at, size * 0.35f, color);
                     }

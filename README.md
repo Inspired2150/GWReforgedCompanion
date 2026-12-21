@@ -136,8 +136,8 @@ press **Add enemy**. Pick a color to apply it to every enemy with that name.
 - Exits and dungeon entrances are marked, and pointing at one tells you where it leads and how far away it is. The way
   out of a dungeon is learned from where you appear the first time you walk in. Shrines, chests, merchants, friendly
   NPCs, collectors, storage, rune vendors, lost notes, dungeon maps and the like get their own icons, animals you can
-  charm get a paw, enemies show up as skulls (a horned one for bosses, told by the game's boss mark or by their
-  health), the chest at the end of a dungeon has its own icon, and fallen heroes are marked so you can find them.
+  charm get a paw, and ordinary enemies appear as dots. Bosses with a boss aura or a known boss ID get a horned
+  skull, orange in explorable zones and red in dungeons. Dungeon chests and fallen heroes have their own icons.
 - Left-click a dot on the minimap to target it, or hold Ctrl and click to ping a spot for your party.
 - Navigation: set a marker, or follow your active quest, and a line leads you there on the minimap, the mission map,
   the world map and on the ground in front of you. It goes through other zones when it has to, and to the boat if the

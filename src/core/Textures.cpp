@@ -103,6 +103,15 @@ IDirect3DTexture9** Textures::FromAsset(const std::string& relative_path, const 
                     pixel |= 0x00ffffffu;
                 }
             }
+            else if (variant == Variant::Champion) {
+                // Shift red to orange while preserving the ink outline, shading and alpha.
+                for (auto& pixel : pixels) {
+                    const auto red = (pixel >> 16) & 255u;
+                    const auto green = (pixel >> 8) & 255u;
+                    if (red > green)
+                        pixel += ((red - green) * 55u / 100u) << 8;
+                }
+            }
             QueueArgb(slot, std::move(pixels), width, height);
         }
     }).detach();

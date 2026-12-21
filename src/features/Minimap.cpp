@@ -1269,9 +1269,7 @@ void Minimap::Draw(IDirect3DDevice9*)
                     }
                     else {
                         const bool fallen_hero = living->GetIsDead() && IsPartyHero(living) && MapIcons::Draw(draw_list, MapIcons::Icon::DeadHero, at, 20.f * scale);
-                        // an enemy is a skull about as big as the dot it replaces
-                        const bool skull = living->allegiance == GW::Constants::Allegiance::Enemy && living->GetIsAlive() && MapIcons::Draw(draw_list, MapIcons::Icon::Skull, at, (radius + 1.2f) * 2.6f);
-                        if (!has_icon && !fallen_hero && !skull) {
+                        if (!has_icon && !fallen_hero) {
                             if (!friendly_npc || !MapIcons::Draw(draw_list, MapIcons::Icon::FriendlyNpc, at, 18.f * scale)) {
                                 draw_list->AddCircleFilled(at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
                                 draw_list->AddCircleFilled(at, radius, color);
@@ -1293,7 +1291,7 @@ void Minimap::Draw(IDirect3DDevice9*)
         }
 
         for (const auto& boss : deferred_bosses) {
-            const bool drawn_boss = MapIcons::Draw(draw_list, MapIcons::Icon::Boss, boss.at, 22.f * scale);
+            const bool drawn_boss = MapIcons::Draw(draw_list, MapIcons::BossFor(GW::Map::GetCurrentMapInfo()), boss.at, 22.f * scale);
             if (!drawn_boss) {
                 const auto radius = options.agent_size * (boss.targeted ? 1.35f : 1.f);
                 draw_list->AddCircleFilled(boss.at, radius + 1.2f, IM_COL32(0, 0, 0, 200));
@@ -1515,7 +1513,7 @@ void Minimap::DrawPage()
         SliderFloat("Outside: brightness", &options.outside_brightness, 0.1f, 1.f, "%.2f");
     }
     Toggle("Everyone around you", &options.show_agents);
-    Toggle("Tameable animals", &options.show_tameable, "Charmable animals get the paw icon instead of an enemy skull.");
+    Toggle("Tameable animals", &options.show_tameable, "Mark charmable animals with a paw.");
     Toggle("Exits and dungeon entrances", &options.show_exits, "Point at one to see where it leads.");
     Toggle("Chests and shrines you've seen", &options.show_chests_and_shrines);
     Toggle("Merchants and other services", &options.show_townspeople, "An icon in place of their dot.");

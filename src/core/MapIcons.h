@@ -1,5 +1,7 @@
 #pragma once
 
+namespace GW { struct AreaInfo; }
+
 // Guild Wars 2's map icons, for the minimap and mission map: PNGs in assets/gw2/map/ (the number after each name below
 // is the texture it comes from). The art is ArenaNet's, not this project's (see NOTICE.md). Without a file, the caller
 // draws its own plain marker.
@@ -36,7 +38,7 @@ namespace MapIcons {
         Lock,           // ui/map_lock.png, the same
         Boss,           // boss.png 102450, the horned skull
         DeadHero,       // dead_hero.png 222254, a hero who has fallen
-        Skull,          // skull.png 102453, the plain red skull: an ordinary enemy
+        Champion,       // orange horned skull for explorable zones
         Bank,           // bank.png 733323, storage
         Note,           // note.png 563464, a lost note or a dungeon map
         DungeonChest,   // dungeon_chest.png 156623, the chest at the end of a dungeon
@@ -45,6 +47,8 @@ namespace MapIcons {
         CustomMarker,   // custom_marker.png 102427, a navigation marker placed by hand
         Count
     };
+
+    Icon BossFor(const GW::AreaInfo* area);
 
     // Whether a name is that of the chest at the end of a dungeon (Chest of Kathandrax, Fendi's Chest...)
     bool IsDungeonChest(const std::string& name);
