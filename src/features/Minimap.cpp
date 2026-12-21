@@ -954,6 +954,26 @@ namespace {
         ImGui::PopStyleVar(3);
     }
 
+    bool CanChangeMode()
+    {
+        if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Outpost ||
+            !GW::Map::GetIsMapLoaded() || GW::Map::GetIsObserving())
+            return false;
+        const auto area = GW::Map::GetMapInfo(GW::Map::GetMapID());
+        const auto player = GW::Agents::GetControlledCharacter();
+        return area && !area->GetIsPvP() && !area->GetIsGuildHall() && area->type != GW::RegionType::GuildHall &&
+               player && player->level == 20 && GW::PartyMgr::GetIsHardModeUnlocked() &&
+               GW::PartyMgr::GetIsPartyLoaded() && GW::PartyMgr::GetIsLeader();
+    }
+
+    void ChangeMode(bool hard)
+    {
+        GW::GameThread::Enqueue([map = GW::Map::GetMapID(), hard] {
+            if (CanChangeMode() && GW::Map::GetMapID() == map && GW::PartyMgr::GetIsPartyInHardMode() != hard)
+                GW::PartyMgr::SetHardMode(hard);
+        });
+    }
+
     float ReputationHeight(float screen)
     {
         return std::max(4.f, std::round(6.f * screen));
@@ -1084,7 +1104,15 @@ void Minimap::Draw(IDirect3DDevice9*)
         const ImVec2 label_min{max.x - label_width - 30.f * screen, max.y - label_size - 13.f * screen};
         const bool over_district = district && ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(label_min, max);
         const bool open_district = over_district && ImGui::IsItemClicked(ImGuiMouseButton_Left);
-        const bool hovered = ImGui::IsItemHovered() && !over_district;
+        const bool show_mode = options.show_mode && CanChangeMode();
+        const bool hard = show_mode && GW::PartyMgr::GetIsPartyInHardMode();
+        const float mode_width = show_mode ? ImGui::GetFont()->CalcTextSizeA(label_size, FLT_MAX, 0.f, "Normal").x + 31.f * screen : 0.f;
+        const ImVec2 mode_end{district ? label_min.x : max.x - 3.f, max.y - 3.f};
+        const ImVec2 mode_min{mode_end.x - mode_width, label_min.y};
+        const bool over_mode = show_mode && ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(mode_min, mode_end);
+        if (over_mode && ImGui::IsItemClicked(ImGuiMouseButton_Left))
+            ChangeMode(!hard);
+        const bool hovered = ImGui::IsItemHovered() && !over_district && !over_mode;
 
         // the view: centered on you, turned with the camera if that is wanted
         const auto camera = GW::CameraMgr::GetCamera();
@@ -1297,7 +1325,8 @@ void Minimap::Draw(IDirect3DDevice9*)
             const auto ink = lit ? IM_COL32(42, 33, 18, 245) : IM_COL32(8, 10, 11, 198);
             constexpr auto clear = IM_COL32(8, 10, 11, 0);
             const ImVec2 edge{max.x - 3.f, max.y - 3.f};
-            draw_list->AddRectFilledMultiColor({label_min.x - 20.f * screen, label_min.y}, {label_min.x, edge.y}, clear, ink, ink, clear);
+            if (!show_mode)
+                draw_list->AddRectFilledMultiColor({label_min.x - 20.f * screen, label_min.y}, {label_min.x, edge.y}, clear, ink, ink, clear);
             draw_list->AddRectFilled(label_min, edge, ink);
             const auto color = lit ? GwUi::kGold : GwUi::kCream;
             GwUi::ShadowText(draw_list, ImGui::GetFont(), label_size, {label_min.x + 5.f * screen, max.y - label_size - 6.f * screen}, color, code);
@@ -1308,6 +1337,21 @@ void Minimap::Draw(IDirect3DDevice9*)
                 GwTooltip::Tip("%s\nDistrict %d", district->name, GW::Map::GetDistrict());
             DistrictPicker(*district, {max.x - 2.f, label_min.y}, open_district);
         }
+        if (show_mode) {
+            const auto ink = over_mode ? IM_COL32(42, 33, 18, 245) : IM_COL32(8, 10, 11, 198);
+            constexpr auto clear = IM_COL32(8, 10, 11, 0);
+            draw_list->AddRectFilledMultiColor({mode_min.x - 20.f * screen, mode_min.y}, {mode_min.x, mode_end.y}, clear, ink, ink, clear);
+            draw_list->AddRectFilled(mode_min, mode_end, ink);
+            if (district)
+                draw_list->AddLine({mode_end.x, mode_min.y + 5.f * screen}, {mode_end.x, mode_end.y - 5.f * screen}, IM_COL32(222, 205, 157, 105));
+            const float y = max.y - label_size - 6.f * screen;
+            if (const auto icon = Textures::FromAsset(hard ? "gw2/map/skull.png" : "gw2/completion/challenge.png"); icon && *icon)
+                draw_list->AddImage(*icon, {mode_min.x + 2.f * screen, y - screen}, {mode_min.x + 20.f * screen, y + label_size + screen});
+            const auto tint = over_mode ? IM_COL32_WHITE : hard ? IM_COL32(255, 119, 90, 255) : GwUi::kCream;
+            GwUi::ShadowText(draw_list, ImGui::GetFont(), label_size, {mode_min.x + 23.f * screen, y}, tint, hard ? "Hard" : "Normal");
+            if (over_mode)
+                GwTooltip::Tip("%s Mode\nClick to switch to %s Mode", hard ? "Hard" : "Normal", hard ? "Normal" : "Hard");
+        }
         if (options.show_zone_name) {
             // where Guild Wars 2 says whether it is day or night: the name of the place, in the bottom left
             const auto& name = GameData::MapName(GW::Map::GetMapID())->string();
@@ -1315,7 +1359,7 @@ void Minimap::Draw(IDirect3DDevice9*)
                 const auto font = ImGui::GetFont();
                 const auto text_size = TextSizes::zone * screen;
                 const ImVec2 at{origin.x + 8.f * screen, max.y - text_size - 6.f * screen};
-                draw_list->PushClipRect(origin, {district ? label_min.x - 3.f * screen : max.x, max.y}, true);
+                draw_list->PushClipRect(origin, {district || show_mode ? mode_min.x - 3.f * screen : max.x, max.y}, true);
                 for (const auto& offset : {ImVec2(-1.f, 0.f), ImVec2(1.f, 0.f), ImVec2(0.f, -1.f), ImVec2(1.f, 1.f)}) {
                     draw_list->AddText(font, text_size, {at.x + offset.x, at.y + offset.y}, IM_COL32(0, 0, 0, 220), name.c_str());
                 }
@@ -1350,7 +1394,7 @@ void Minimap::Draw(IDirect3DDevice9*)
             }
         }
         if (ImVec2 click; Input::ConsumeRightClickIn(origin, max, &click) &&
-            !(district && click.x >= label_min.x && click.y >= label_min.y) && !ImGui::IsPopupOpen("##districts")) {
+            !((district || show_mode) && click.x >= mode_min.x && click.y >= label_min.y) && !ImGui::IsPopupOpen("##districts")) {
             menu_world = view.ToWorld(click);
             ImGui::OpenPopup("##minimapmenu");
         }
@@ -1414,6 +1458,7 @@ void Minimap::DrawPage()
     SliderFloat("Zoom", &options.zoom, 600.f, 7000.f, "%.0f gw", "How much ground the map covers, in game units. The mouse wheel over the minimap changes it too.");
     Toggle("Zone name", &options.show_zone_name);
     Toggle("District selector", &options.show_district, "In towns and outposts, click the district in the bottom right to change region or district number.");
+    Toggle("Difficulty switch", &options.show_mode, "When Hard Mode is available, click Normal or Hard on the minimap to switch modes.");
     Toggle("Reputation bar", &options.show_reputation, "Show the last reputation or faction gained above the minimap. Hover the bar for exact progress.");
     Toggle("Bag slots beside it", &options.show_bag_slots, "A dot for every slot of your bags, lit for as many as are filled. Point at it for the numbers.");
     Toggle("Lock rotation", &options.lock_rotation, "North stays at the top. Switch off to turn the minimap with the camera.");
