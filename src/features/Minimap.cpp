@@ -27,6 +27,7 @@
 
 #include "../core/EncString.h"
 #include "../core/Fonts.h"
+#include "../core/GameDat.h"
 #include "../core/GameData.h"
 #include "../core/GameMapIcons.h"
 #include "../core/GroundPicture.h"
@@ -1132,8 +1133,9 @@ void Minimap::Draw(IDirect3DDevice9*)
         const bool over_district = district && ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(label_min, max);
         const bool open_district = over_district && ImGui::IsItemClicked(ImGuiMouseButton_Left);
         const bool show_mode = options.show_mode && CanChangeMode();
-        const bool hard = show_mode && GW::PartyMgr::GetIsPartyInHardMode();
-        const float mode_width = show_mode ? ImGui::GetFont()->CalcTextSizeA(label_size, FLT_MAX, 0.f, "Normal").x + 31.f * screen : 0.f;
+        const bool hard = options.show_mode && GW::Map::GetIsMapLoaded() && !GW::Map::GetIsObserving() && GW::PartyMgr::GetIsPartyInHardMode();
+        const float mode_width = show_mode ? ImGui::GetFont()->CalcTextSizeA(label_size, FLT_MAX, 0.f, "Normal").x + 31.f * screen
+                                           : hard ? 26.f * screen : 0.f;
         const ImVec2 mode_end{district ? label_min.x : max.x - 3.f, max.y - 3.f};
         const ImVec2 mode_min{mode_end.x - mode_width, label_min.y};
         const bool over_mode = show_mode && ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(mode_min, mode_end);
@@ -1372,12 +1374,21 @@ void Minimap::Draw(IDirect3DDevice9*)
             if (district)
                 draw_list->AddLine({mode_end.x, mode_min.y + 5.f * screen}, {mode_end.x, mode_end.y - 5.f * screen}, IM_COL32(222, 205, 157, 105));
             const float y = max.y - label_size - 6.f * screen;
-            if (const auto icon = Textures::FromAsset(hard ? "gw2/map/skull.png" : "gw2/completion/challenge.png"); icon && *icon)
+            if (const auto icon = Textures::FromAsset("gw2/completion/challenge.png"); !hard && icon && *icon)
                 draw_list->AddImage(*icon, {mode_min.x + 2.f * screen, y - screen}, {mode_min.x + 20.f * screen, y + label_size + screen});
             const auto tint = over_mode ? IM_COL32_WHITE : hard ? IM_COL32(255, 119, 90, 255) : GwUi::kCream;
             GwUi::ShadowText(draw_list, ImGui::GetFont(), label_size, {mode_min.x + 23.f * screen, y}, tint, hard ? "Hard" : "Normal");
             if (over_mode)
                 GwTooltip::Tip("%s Mode\nClick to switch to %s Mode", hard ? "Hard" : "Normal", hard ? "Normal" : "Hard");
+        }
+        // Use the game's red mission helm. Outside town it is a passive marker, with no button or backdrop.
+        if (hard) {
+            constexpr uint32_t hard_mode_helm = 0x45563;
+            const auto helm = GameDat::Texture(hard_mode_helm);
+            const float size = 22.f * screen;
+            const float y = std::round((mode_min.y + mode_end.y - size) * 0.5f);
+            if (helm && *helm)
+                draw_list->AddImage(*helm, {mode_min.x, y}, {mode_min.x + size, y + size});
         }
         if (options.show_zone_name) {
             // where Guild Wars 2 says whether it is day or night: the name of the place, in the bottom left
@@ -1386,7 +1397,7 @@ void Minimap::Draw(IDirect3DDevice9*)
                 const auto font = ImGui::GetFont();
                 const auto text_size = TextSizes::zone * screen;
                 const ImVec2 at{origin.x + 8.f * screen, max.y - text_size - 6.f * screen};
-                draw_list->PushClipRect(origin, {district || show_mode ? mode_min.x - 3.f * screen : max.x, max.y}, true);
+                draw_list->PushClipRect(origin, {district || show_mode || hard ? mode_min.x - 3.f * screen : max.x, max.y}, true);
                 for (const auto& offset : {ImVec2(-1.f, 0.f), ImVec2(1.f, 0.f), ImVec2(0.f, -1.f), ImVec2(1.f, 1.f)}) {
                     draw_list->AddText(font, text_size, {at.x + offset.x, at.y + offset.y}, IM_COL32(0, 0, 0, 220), name.c_str());
                 }
@@ -1485,7 +1496,7 @@ void Minimap::DrawPage()
     SliderFloat("Zoom", &options.zoom, 600.f, 7000.f, "%.0f gw", "How much ground the map covers, in game units. The mouse wheel over the minimap changes it too.");
     Toggle("Zone name", &options.show_zone_name);
     Toggle("District selector", &options.show_district, "Replace the game's district dropdown in towns and outposts. Click the district in the bottom right to travel.");
-    Toggle("Difficulty switch", &options.show_mode, "When Hard Mode is available, click Normal or Hard on the minimap to switch modes.");
+    Toggle("Difficulty switch", &options.show_mode, "Click Normal or Hard in town to switch modes. A red helmet marks Hard Mode in the field.");
     Toggle("Reputation bar", &options.show_reputation, "Show the last reputation or faction gained above the minimap. Hover the bar for exact progress.");
     Toggle("Bag slots beside it", &options.show_bag_slots, "A dot for every slot of your bags, lit for as many as are filled. Point at it for the numbers.");
     Toggle("Lock rotation", &options.lock_rotation, "North stays at the top. Switch off to turn the minimap with the camera.");
