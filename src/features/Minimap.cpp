@@ -1135,7 +1135,7 @@ void Minimap::Draw(IDirect3DDevice9*)
         const bool show_mode = options.show_mode && CanChangeMode();
         const bool hard = options.show_mode && GW::Map::GetIsMapLoaded() && !GW::Map::GetIsObserving() && GW::PartyMgr::GetIsPartyInHardMode();
         const float mode_width = show_mode ? ImGui::GetFont()->CalcTextSizeA(label_size, FLT_MAX, 0.f, "Normal").x + 31.f * screen
-                                           : hard ? 26.f * screen : 0.f;
+                                           : hard ? 42.f * screen : 0.f;
         const ImVec2 mode_end{district ? label_min.x : max.x - 3.f, max.y - 3.f};
         const ImVec2 mode_min{mode_end.x - mode_width, label_min.y};
         const bool over_mode = show_mode && ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(mode_min, mode_end);
@@ -1377,7 +1377,7 @@ void Minimap::Draw(IDirect3DDevice9*)
             if (const auto icon = Textures::FromAsset("gw2/completion/challenge.png"); !hard && icon && *icon)
                 draw_list->AddImage(*icon, {mode_min.x + 2.f * screen, y - screen}, {mode_min.x + 20.f * screen, y + label_size + screen});
             const auto tint = over_mode ? IM_COL32_WHITE : hard ? IM_COL32(255, 119, 90, 255) : GwUi::kCream;
-            GwUi::ShadowText(draw_list, ImGui::GetFont(), label_size, {mode_min.x + 23.f * screen, y}, tint, hard ? "Hard" : "Normal");
+            GwUi::ShadowText(draw_list, ImGui::GetFont(), label_size, {mode_min.x + (hard ? 27.f : 23.f) * screen, y}, tint, hard ? "Hard" : "Normal");
             if (over_mode)
                 GwTooltip::Tip("%s Mode\nClick to switch to %s Mode", hard ? "Hard" : "Normal", hard ? "Normal" : "Hard");
         }
@@ -1385,10 +1385,13 @@ void Minimap::Draw(IDirect3DDevice9*)
         if (hard) {
             constexpr uint32_t hard_mode_helm = 0x45563;
             const auto helm = GameDat::Texture(hard_mode_helm);
-            const float size = 22.f * screen;
-            const float y = std::round((mode_min.y + mode_end.y - size) * 0.5f);
-            if (helm && *helm)
-                draw_list->AddImage(*helm, {mode_min.x, y}, {mode_min.x + size, y + size});
+            // Two square sprites share the texture. Trim the transparent margins above and below the first.
+            if (helm && *helm) {
+                const float side = std::round((show_mode ? 25.f : 38.f) * screen);
+                const float height = std::round(side * 1.25f);
+                const float y = std::round(show_mode ? (mode_min.y + mode_end.y - height) * 0.5f : mode_end.y - height);
+                draw_list->AddImage(*helm, {mode_min.x, y}, {mode_min.x + side, y + height}, {0.f, 0.1875f}, {0.5f, 0.8125f});
+            }
         }
         if (options.show_zone_name) {
             // where Guild Wars 2 says whether it is day or night: the name of the place, in the bottom left
