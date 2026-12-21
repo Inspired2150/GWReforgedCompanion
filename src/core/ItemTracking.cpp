@@ -47,6 +47,9 @@ namespace {
         std::map<uint32_t, ItemTracking::Have> materials;
         std::map<std::string, ItemTracking::Have> named;
         ItemTracking::Have gold;
+        // an item of each, for its tooltip: one in the bags if there is one (the id, and whether it is carried)
+        std::map<uint32_t, std::pair<uint32_t, bool>> material_sample;
+        std::map<std::string, std::pair<uint32_t, bool>> named_sample;
     };
     Counts counts;
 
@@ -58,11 +61,9 @@ namespace {
         }
         counts = {};
         counts.when = now;
-        const auto inventory = GW::Items::GetInventory();
-        if (!inventory) {
-            return counts;
-        }
-        for (const auto bag : inventory->bags) {
+        // by the game's own bag ids: the inventory's first place is not a bag (it held 1, and reading it crashed the game)
+        for (auto id = static_cast<uint32_t>(GW::Constants::Bag::Backpack); id <= static_cast<uint32_t>(GW::Constants::Bag::Storage_14); id++) {
+            const auto bag = GW::Items::GetBag(static_cast<GW::Constants::Bag>(id));
             if (!bag || !bag->items.valid()) {
                 continue;
             }
@@ -75,14 +76,21 @@ namespace {
                     continue;
                 }
                 const auto add = [&](ItemTracking::Have& have) { (carried ? have.carried : have.stored) += item->quantity; };
+                const auto sample = [&](std::pair<uint32_t, bool>& kept) {
+                    if (!kept.first || (carried && !kept.second)) {
+                        kept = {item->item_id, carried};
+                    }
+                };
                 if (item->type == GW::Constants::ItemType::Materials_Zcoins) {
                     const auto slot = static_cast<uint32_t>(GW::Items::GetMaterialSlot(item));
                     if (slot < static_cast<uint32_t>(GW::Constants::MaterialSlot::Count)) {
                         add(counts.materials[slot]);
+                        sample(counts.material_sample[slot]);
                     }
                 }
                 if (const auto& name = InventoryWindow::ShopText(item->name_enc); !name.empty()) {
                     add(counts.named[Lower(name)]);
+                    sample(counts.named_sample[Lower(name)]);
                 }
             }
         }
@@ -242,6 +250,24 @@ ItemTracking::Have ItemTracking::OfCollectable(const std::string& name)
         }
     }
     return have;
+}
+
+uint32_t ItemTracking::SampleOfMaterial(const uint32_t slot)
+{
+    const auto& now = Count();
+    const auto found = now.material_sample.find(slot);
+    return found != now.material_sample.end() ? found->second.first : 0;
+}
+
+uint32_t ItemTracking::SampleOfCollectable(const std::string& name)
+{
+    const auto wanted = Lower(name);
+    for (const auto& [item, kept] : Count().named_sample) {
+        if (Names(item, wanted)) {
+            return kept.first;
+        }
+    }
+    return 0;
 }
 
 ItemTracking::Have ItemTracking::OfGold()

@@ -49,6 +49,9 @@ namespace ItemTracking {
     [[nodiscard]] Have OfMaterial(uint32_t slot);
     [[nodiscard]] Have OfCollectable(const std::string& name);
     [[nodiscard]] Have OfGold();
+    // One of that material or collectable that you have (in the bags if you carry any), for its tooltip; 0 when you have none.
+    [[nodiscard]] uint32_t SampleOfMaterial(uint32_t slot);
+    [[nodiscard]] uint32_t SampleOfCollectable(const std::string& name);
     // Whether everything is in your bags and purse.
     [[nodiscard]] bool Ready(const Entry& entry);
 } // namespace ItemTracking
