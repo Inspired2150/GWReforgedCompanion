@@ -17,6 +17,7 @@ namespace {
     HallOfMonuments::Stats stats;
     std::string requested_name;
     bool fetching = false;
+    bool refresh = false;
 
     std::string UcWords(std::string text)
     {
@@ -132,123 +133,36 @@ namespace {
             return value;
         };
 
-        // Resilience: 20 armour entries
-        uint32_t tally = 0;
-        std::array<bool, 20> armour{};
-        for (auto& entry : armour) {
-            entry = read(1) != 0;
-            tally += entry ? 1 : 0;
-        }
-        auto resilience = 0u;
-        resilience += tally >= 1 ? 1 : 0;
-        resilience += tally >= 3 ? 1 : 0;
-        resilience += tally >= 5 ? 2 : 0;
-        resilience += tally >= 7 ? 1 : 0;
-        resilience += armour[2] || armour[3] ? 1 : 0;
-        resilience += armour[7] ? 1 : 0;
-        resilience += armour[13] ? 1 : 0;
-        at = 32;
-
-        // Fellowship: 31 companions, animal companions at 24-27
-        tally = 0;
-        bool hero = false, pet = false, rare_pet = false;
-        for (int i = 0; i < 31; i++) {
-            if (!read(1)) {
-                continue;
-            }
-            tally++;
-            if (i >= 24 && i <= 27) {
-                pet = true;
-                rare_pet = rare_pet || i >= 25;
-            }
-            else {
-                hero = true;
-            }
-        }
-        auto fellowship = 0u;
-        fellowship += hero ? 1 : 0;
-        fellowship += pet ? 1 : 0;
-        fellowship += rare_pet ? 1 : 0;
-        fellowship += tally >= 5 ? 2 : 0;
-        fellowship += tally >= 10 ? 1 : 0;
-        fellowship += tally >= 20 ? 1 : 0;
-        fellowship += tally >= 30 ? 1 : 0;
-        at = 64;
-
-        // Honor: 54 title statues
-        tally = 0;
-        bool pvp = false;
-        for (int i = 0; i < 54; i++) {
-            if (!read(1)) {
-                continue;
-            }
-            tally++;
-            pvp = pvp || i == 0 || i == 1 || i == 3 || i == 4 || i == 52 || i == 53;
-        }
-        auto honor = 3u; // accounts linked
-        honor += tally >= 1 ? 2 : 0;
-        honor += tally >= 5 ? 3 : 0;
-        honor += tally >= 10 ? 1 : 0;
-        honor += tally >= 15 ? 1 : 0;
-        honor += tally >= 20 ? 1 : 0;
-        honor += tally >= 25 ? 1 : 0;
-        honor += tally >= 30 ? 1 : 0;
-        honor += tally >= 35 ? 1 : 0;
-        honor += tally >= 40 ? 1 : 0;
-        honor += pvp ? 3 : 0;
-        at = 128;
-
-        // Valor: 32 weapons
-        tally = 0;
-        bool destroyer = false, tormented = false, oppressor = false;
-        for (int i = 0; i < 32; i++) {
-            if (!read(1)) {
-                continue;
-            }
-            tally++;
-            destroyer = destroyer || i <= 10;
-            tormented = tormented || (i >= 11 && i <= 21);
-            oppressor = oppressor || i >= 22;
-        }
-        auto valor = 0u;
-        valor += tally >= 1 ? 1 : 0;
-        valor += tally >= 5 ? 1 : 0;
-        valor += tally >= 11 ? 2 : 0;
-        valor += tally >= 15 ? 1 : 0;
-        valor += destroyer ? 1 : 0;
-        valor += tormented ? 1 : 0;
-        valor += oppressor ? 1 : 0;
+        if (bits.size() < 220)
+            return false;
+        const auto flags = [&](size_t offset, auto& entries) {
+            at = offset;
+            for (auto& entry : entries)
+                entry = read(1) != 0;
+        };
+        flags(0, out.armor);
+        flags(32, out.companions);
+        flags(64, out.titles);
+        flags(128, out.weapons);
         at = 192;
+        for (auto& rarity : out.minis)
+            rarity = read(7);
 
-        // Devotion: four rarities, seven bits each
-        const auto common = read(7);
-        const auto uncommon = read(7);
-        const auto rare = read(7);
-        const auto unique = read(7);
-        const auto miniatures = common + uncommon + rare + unique;
-        auto devotion = 0u;
-        devotion += miniatures >= 1 ? 1 : 0;
-        devotion += rare > 0 ? 1 : 0;
-        devotion += unique > 0 ? 1 : 0;
-        devotion += miniatures >= 20 ? 2 : 0;
-        devotion += miniatures >= 30 ? 1 : 0;
-        devotion += miniatures >= 40 ? 1 : 0;
-        devotion += miniatures >= 50 ? 1 : 0;
-
-        out.points = {honor, devotion, fellowship, valor, resilience};
-        out.total = honor + devotion + fellowship + valor + resilience;
+        out.points = {};
+        out.total = 0;
+        for (int i = 0; i < HallOfMonuments::Count; ++i) {
+            for (const auto& goal : HallOfMonuments::Goals(out, static_cast<HallOfMonuments::Monument>(i))) {
+                if (goal.Complete())
+                    out.points[i] += goal.points;
+            }
+            out.total += out.points[i];
+        }
         return true;
     }
 
     void Fetch(const std::string name)
     {
         HallOfMonuments::Stats result;
-        result.loading = true;
-        {
-            std::scoped_lock lock(mutex);
-            stats = result;
-        }
-
         std::string body;
         const auto path = std::wstring(L"/character/") + Text::Wide(EscapeUrl(UcWords(name)));
         if (!Download(L"hom.guildwars2.com", path, body)) {
@@ -278,7 +192,16 @@ namespace {
         result.loading = false;
         {
             std::scoped_lock lock(mutex);
-            stats = result;
+            if (requested_name == name) {
+                if (result.failed && stats.ready) {
+                    stats.loading = false;
+                    stats.failed = true;
+                    stats.error = result.error;
+                }
+                else {
+                    stats = result;
+                }
+            }
             fetching = false;
         }
         if (result.failed) {
@@ -292,27 +215,33 @@ namespace {
 
 void HallOfMonuments::Update(const bool enabled)
 {
-    if (!enabled) {
-        return;
-    }
     std::string name;
-    if (const auto raw = GW::PlayerMgr::GetPlayerName(); raw && *raw) {
-        name = Text::Utf8(raw);
-    }
-    if (name.empty()) {
-        return;
+    if (enabled) {
+        if (const auto raw = GW::PlayerMgr::GetPlayerName(); raw && *raw)
+            name = Text::Utf8(raw);
     }
     {
         std::scoped_lock lock(mutex);
-        if (fetching || (!requested_name.empty() && requested_name == name && (stats.ready || stats.failed))) {
+        if (name != requested_name) {
+            requested_name = name;
+            stats = {};
+            refresh = false;
+        }
+        if (name.empty() || fetching || (!refresh && (stats.ready || stats.failed))) {
             return;
         }
         fetching = true;
-        requested_name = name;
-        stats = {};
+        refresh = false;
         stats.loading = true;
     }
     Worker::Enqueue([name] { Fetch(name); });
+}
+
+void HallOfMonuments::Refresh()
+{
+    std::scoped_lock lock(mutex);
+    if (!fetching)
+        refresh = true;
 }
 
 HallOfMonuments::Stats HallOfMonuments::Get()

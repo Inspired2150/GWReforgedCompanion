@@ -50,7 +50,7 @@ namespace {
         {"rail_skills.png", ICON_FA_USER, "Hero: factions and titles"},
         {"rail_quests.png", ICON_FA_STAR, "Quest Log"},
         {"rail_options.png", ICON_FA_COG, "Options"},
-        {"rail_guild.png", ICON_FA_USERS, "Guild"},
+        {"rail_guild.png", ICON_FA_TROPHY, "Achievements"}, // Guild Wars 2's achievement icon, which this place had before
         {"rail_map.png", ICON_FA_GLOBE, "World Map"},
     };
 
@@ -120,7 +120,7 @@ void HeroFrame::DrawRail(const Place& place, const int chosen, const int hovered
             draw_list->AddRectFilledMultiColor(place.At(88.f, y - 23.f), place.At(148.f, y + 22.f), IM_COL32(120, 92, 56, 0), IM_COL32(120, 92, 56, 235), IM_COL32(96, 72, 44, 235), IM_COL32(96, 72, 44, 0));
         }
         const auto colour = i == chosen || i == hovered ? IM_COL32(255, 255, 255, 255) : IM_COL32(232, 226, 210, 255);
-        if (const auto picture = Art(entries[i].picture)) {
+        if (const auto picture = entries[i].picture ? Art(entries[i].picture) : nullptr) {
             draw_list->AddImage(picture, place.At(110.f, y - 16.f), place.At(142.f, y + 16.f), {0.f, 0.f}, {1.f, 1.f}, colour);
         }
         else {

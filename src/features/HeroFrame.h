@@ -11,7 +11,7 @@ namespace HeroFrame {
     constexpr float WIDE = 1017.f;
     constexpr float TALL = 767.f;
 
-    enum Rail { Equipment, Bags, Build, Training, Quests, Options, Guild, Map, RailCount };
+    enum Rail { Equipment, Bags, Build, Training, Quests, Options, Achievements, Map, RailCount };
 
     struct Place {
         ImDrawList* draw_list = nullptr;

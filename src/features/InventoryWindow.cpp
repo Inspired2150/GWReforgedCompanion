@@ -42,6 +42,7 @@
 #include "QuestPage.h"
 #include "TrainingPage.h"
 #include "HeroFrame.h"
+#include "AchievementsPage.h"
 #include "InventoryWindow.h"
 #include "VendorWindow.h"
 #include "UnitFrames.h"
@@ -61,7 +62,7 @@ namespace {
     std::atomic<uint32_t> inventory_agent = 0;
 
     // the Hero window's page. Each is drawn in the place of the game's inventory window, which stays open under them.
-    enum class HeroPage { Equipment, Build, Quests, Training };
+    enum class HeroPage { Equipment, Build, Quests, Training, Achievements };
     std::atomic<HeroPage> hero_page = HeroPage::Equipment;
     GW::HookEntry key_entry;
     bool pressing = false; // game thread: a key being pressed is one of ours, not the player's
@@ -4652,6 +4653,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     const bool build_page = page == HeroPage::Build;
     const bool quest_page = page == HeroPage::Quests;
     const bool training_page = page == HeroPage::Training;
+    const bool achievements = page == HeroPage::Achievements;
     if (page != shown_page) {
         if (build_page) {
             BuildPage::Instance().Opened();
@@ -4781,7 +4783,8 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         ImVec2 close_min, close_max;
         HeroFrame::CloseBox(place, close_min, close_max);
         const bool close_hover = Over(close_min, close_max);
-        HeroFrame::Paint(place, training_page ? "Training" : quest_page ? "Quest Log" : build_page ? "Build" : "Equipment", training_page ? "[H]" : quest_page ? "[J]" : build_page ? "[K]" : "[I]", close_hover);
+        HeroFrame::Paint(place, achievements ? "Achievements" : training_page ? "Training" : quest_page ? "Quest Log" : build_page ? "Build" : "Equipment",
+                         achievements ? "" : training_page ? "[H]" : quest_page ? "[J]" : build_page ? "[K]" : "[I]", close_hover);
         if (close_hover && clicked()) {
             press(GW::UI::ControlAction_ToggleInventoryWindow);
         }
@@ -4807,7 +4810,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     {
         constexpr GW::UI::ControlAction actions[HeroFrame::RailCount] = {GW::UI::ControlAction_None,       GW::UI::ControlAction_ToggleAllBags, GW::UI::ControlAction_OpenSkillsAndAttributes,
                                                                          GW::UI::ControlAction_OpenHero,   GW::UI::ControlAction_OpenQuestLog,  GW::UI::ControlAction_OpenOptions,
-                                                                         GW::UI::ControlAction_OpenGuild, GW::UI::ControlAction_OpenWorldMap};
+                                                                         GW::UI::ControlAction_None, GW::UI::ControlAction_OpenWorldMap};
         int hovered = -1;
         for (int i = 0; i < HeroFrame::RailCount; i++) {
             ImVec2 entry_min, entry_max;
@@ -4816,7 +4819,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 hovered = i;
             }
         }
-        const int here = training_page ? HeroFrame::Training : quest_page ? HeroFrame::Quests : build_page ? HeroFrame::Build : HeroFrame::Equipment;
+        const int here = achievements ? HeroFrame::Achievements : training_page ? HeroFrame::Training : quest_page ? HeroFrame::Quests : build_page ? HeroFrame::Build : HeroFrame::Equipment;
         HeroFrame::DrawRail(place, here, hovered);
         if (hovered >= 0 && !drag.active) {
             Tooltip([hovered] { ImGui::TextUnformatted(HeroFrame::RailName(hovered)); });
@@ -4833,6 +4836,9 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 }
                 else if (hovered == HeroFrame::Training && TrainingPage::Instance().Enabled()) {
                     hero_page.store(HeroPage::Training);
+                }
+                else if (hovered == HeroFrame::Achievements) {
+                    hero_page.store(HeroPage::Achievements);
                 }
                 else {
                     press(actions[hovered]);
@@ -4853,10 +4859,13 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     }
 
     // quests, factions and titles are yours alone: no party tabs over them
-    if (quest_page || training_page) {
+    if (quest_page || training_page || achievements) {
         picking = false;
         over_covered = {};
-        if (quest_page) {
+        if (achievements) {
+            AchievementsPage::DrawContent(place);
+        }
+        else if (quest_page) {
             QuestPage::Instance().DrawContent(place);
         }
         else {

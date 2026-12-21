@@ -898,9 +898,14 @@ void WorldCompletion::Init()
     CompanionWindow::RegisterPage("World Completion", ICON_FA_GLOBE, "Your progress, on the world map", [this] { DrawPage(); }, 16.f);
 }
 
+bool WorldCompletion::HallEnabled()
+{
+    return options.visible && options.show_hall_of_monuments;
+}
+
 void WorldCompletion::Update(float)
 {
-    HallOfMonuments::Update(options.visible && options.show_hall_of_monuments);
+    HallOfMonuments::Update(HallEnabled());
 }
 
 void WorldCompletion::Draw(IDirect3DDevice9*)
@@ -959,7 +964,7 @@ void WorldCompletion::DrawPage()
     using namespace GwUi;
     BeginCard("World completion", ICON_FA_GLOBE);
     Toggle("Show it on the world map", &options.visible, "A panel in the top left corner of the world map, as Guild Wars 2 has: how far along you are.");
-    Toggle("Hall of Monuments", &options.show_hall_of_monuments, "Account-wide Hall of Monuments points, fetched from hom.guildwars2.com by character name. Only the character name is sent.");
+    Toggle("Hall of Monuments", &options.show_hall_of_monuments, "Account progress for the world map and Achievements. Only your character name is sent to hom.guildwars2.com.");
     Toggle("Dungeons", &options.show_dungeons, "Every dungeon marked clearly on the world map, with the minimap's icon.");
     Toggle("Elite skill locations", &options.show_elite_skills, "Elite skill bosses on the world map, with profession and collected filters in the bottom-left panel.");
     Toggle("Panel for the continent on show", &options.show_continent, "Under the first, for Tyria, Cantha, Elona or the Battle Isles, whichever the map is showing.");

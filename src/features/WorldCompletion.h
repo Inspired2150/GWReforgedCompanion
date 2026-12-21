@@ -34,6 +34,7 @@ public:
     };
 
     void Init() override;
+    static bool HallEnabled();
     void Update(float delta) override;
     void Draw(IDirect3DDevice9*) override;
 

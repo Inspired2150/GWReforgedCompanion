@@ -47,6 +47,7 @@ namespace TextSizes {
         {"Inventory Window", "Hero title (all pages)", "heroTitle", heroTitle, 12.f, 36.f},
         {"Inventory Window", "Hero page and shortcut", "heroLabel", heroLabel, 10.f, 21.f},
         {"Inventory Window", "Hero buttons (all pages)", "heroButton", heroButton, 10.f, 19.f},
+        {"Inventory Window", "Achievements", "achievementText", achievementText, 14.f, 21.f},
         {"Inventory Window", "Bags title", "inventoryTitle", inventoryTitle, 12.f, 33.f},
         {"Inventory Window", "Bags shortcut", "inventoryKey", inventoryKey, 8.f, 19.f},
         {"Inventory Window", "Bag names and capacity", "bagLabel", bagLabel, 10.f, 20.f},

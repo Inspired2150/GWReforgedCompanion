@@ -75,6 +75,7 @@ namespace TextSizes {
     inline float trainingLabel = 14.f;
     inline float trainingNumber = 12.f;
     inline float trainingDetail = 1.f;
+    inline float achievementText = 17.f;
 
     // Friends Window
     inline float friendsTitle = 30.f;
