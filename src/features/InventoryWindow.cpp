@@ -873,6 +873,24 @@ namespace {
     using Party::Members;
     using Party::PortraitOf;
 
+    // Center the face in the narrow tab and square picker without moving the party portrait.
+    constexpr ImVec2 PortraitOffset(GW::Constants::HeroID hero)
+    {
+        using enum GW::Constants::HeroID;
+        switch (hero) {
+            case Koss: return {0.f, 0.06f};
+            case Melonni: return {-0.08f, -0.02f};
+            case ZhedShadowhoof:
+            case MOX: return {0.f, -0.06f};
+            case Zenmai: return {0.f, 0.10f};
+            case Razah: return {0.f, 0.07f};
+            case PyreFierceshot: return {0.03f, 0.18f};
+            case Anton: return {0.10f, 0.f};
+            case Vekk: return {0.f, 0.19f};
+            default: return {0.f, 0.f};
+        }
+    }
+
     // The heroes you have that are not with you
     std::vector<const GW::HeroInfo*> HeroesAtHome(const std::vector<Member>& members)
     {
@@ -4882,7 +4900,8 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                     draw_list->AddRect(cell_min, cell_max, over ? IM_COL32(236, 208, 140, 255) : IM_COL32(70, 60, 44, 255));
                 }
                 if (const auto portrait = PortraitOf(as_member); portrait && *portrait) {
-                    draw_list->AddImage(*portrait, P(x + 2.f, y + 2.f), P(x + 42.f, y + 42.f), {0.18f, 0.08f}, {0.82f, 0.66f});
+                    const auto uv = PortraitOffset(as_member.hero_id);
+                    draw_list->AddImage(*portrait, P(x + 2.f, y + 2.f), P(x + 42.f, y + 42.f), {0.18f + uv.x, 0.08f + uv.y}, {0.82f + uv.x, 0.66f + uv.y});
                 }
                 else if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(hero.primary)); icon && *icon) {
                     draw_list->AddImage(*icon, P(x + 8.f, y + 8.f), P(x + 36.f, y + 36.f));
@@ -4973,8 +4992,8 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                 draw_list->AddImage(calling, P(x + 1.f, 107.f), P(x + 64.f, 136.f), {0.42f, 0.f}, {1.f, 1.f}, chosen ? IM_COL32_WHITE : IM_COL32(184, 184, 184, 255));
             }
             if (const auto portrait = PortraitOf(member); portrait && *portrait) {
-                // the face: the middle of the picture's upper part
-                draw_list->AddImage(*portrait, P(x + 2.f, 107.f), P(x + 63.f, 136.f), {0.18f, 0.16f}, {0.82f, 0.43f}, chosen ? IM_COL32_WHITE : IM_COL32(168, 168, 168, 255));
+                const auto uv = PortraitOffset(member.hero_id);
+                draw_list->AddImage(*portrait, P(x + 2.f, 107.f), P(x + 63.f, 136.f), {0.18f + uv.x, 0.16f + uv.y}, {0.82f + uv.x, 0.43f + uv.y}, chosen ? IM_COL32_WHITE : IM_COL32(168, 168, 168, 255));
             }
             else if (member.profession) {
                 if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(member.profession)); icon && *icon) {
