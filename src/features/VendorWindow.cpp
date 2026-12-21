@@ -109,6 +109,27 @@ namespace {
         std::optional<unsigned> price{};
     } quote;
     uint32_t trader_selection = 0;
+    // Keep only the material identity across a sale. The native list can rebuild
+    // its controls and the server requires a new quote for every lot.
+    struct MaterialSale {
+        uint32_t vendor = 0, page = 0, id = 0, model = 0, quantity = 0, lot = 0;
+        ULONGLONG until = 0;
+        bool complete = false;
+    } material_sale;
+
+    const Row* NextMaterialStack(const Shop& shop, const MaterialSale& sale)
+    {
+        const Row* other = nullptr;
+        for (const auto& row : shop.rows) {
+            if (!row.bag || row.model != sale.model || row.quantity < sale.lot)
+                continue;
+            if (row.id == sale.id)
+                return row.quantity < sale.quantity ? &row : nullptr; // still waiting for the bag update
+            if (!other)
+                other = &row;
+        }
+        return other;
+    }
     unsigned rune_filter = 0;
     bool sync_profession = false;
 
@@ -137,6 +158,7 @@ namespace {
     {
         std::lock_guard lock(guard);
         if (!shop.vendor) {
+            material_sale = {};
             sync_profession = false;
             quote = {};
             trader_selection = 0;
@@ -180,6 +202,12 @@ namespace {
         }
         pending_item = 0;
         if (message == Msg::kVendorTransComplete || message == Msg::kVendorError || message == Msg::kMapChange || message == Msg::kVendorWindow) {
+            if (message == Msg::kVendorTransComplete && material_sale.id && GetTickCount64() < material_sale.until) {
+                material_sale.complete = true;
+                material_sale.until = GetTickCount64() + 2000;
+            }
+            else
+                material_sale = {};
             quote = {};
             trader_selection = 0;
             confirming = prompt = 0;
@@ -764,6 +792,7 @@ namespace {
     {
         if (cmd.vendor != vendor->frame_id || hidden != cmd.vendor || cmd.page != page->frame_id)
             return;
+        material_sale = {};
         if (cmd.action == Action::Native) {
             bypass = cmd.vendor;
             Restore(vendor);
@@ -845,6 +874,8 @@ namespace {
             }
             else if (cmd.action == Action::Submit && shop.can_submit && wanted.price && quote.price == wanted.price) {
                 quote = {};
+                if (mode == Mode::Sell && item->GetIsMaterial() && GW::Items::GetMaterialSlot(item) != Material::Count)
+                    material_sale = {shop.vendor, shop.page, wanted.id, wanted.model, wanted.quantity, shop.lot, GetTickCount64() + 10000};
                 Submit(vendor, Button(page, false), nullptr);
             }
         }
@@ -1020,6 +1051,20 @@ void Update(bool enabled)
         CollectSkills(page, shop);
     else
         CollectRows(page, shop);
+    if (material_sale.id) {
+        if (!shop.trader || mode != Mode::Sell || material_sale.vendor != shop.vendor ||
+            material_sale.page != shop.page || now >= material_sale.until)
+            material_sale = {};
+        else if (material_sale.complete && !shop.busy) {
+            if (const auto row = NextMaterialStack(shop, material_sale)) {
+                // Use the ordinary selection path so the native Get quote button
+                // targets the highlighted stack. Never request or accept a price here.
+                Execute({Action::Select, shop.vendor, shop.page, shop.active, *row}, vendor, tabs, page, shop);
+                refresh = 0;
+                return;
+            }
+        }
+    }
     if (shop.runes && !shop.active) {
         static unsigned logged_filter = rune_filters;
         static bool ready = false;
