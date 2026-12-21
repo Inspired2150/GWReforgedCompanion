@@ -189,7 +189,8 @@ press **Add enemy**. Pick a color to apply it to every enemy with that name.
 - Right-click a trophy for **Deposit all trophies**, or right-click the deposit button on the Bags window.
 - A small grid of dots beside the minimap shows how full your bags are.
 - The vault is one resizable window for all your storage panes. You can search it, drag items between it and your bags,
-  deposit and withdraw gold, drag materials out, and sort everything by kind.
+  deposit and withdraw gold, and drag materials out. Sort fills Material Storage from your vault panes first,
+  then sorts the remaining items by kind. Any excess stays in the vault.
 - Searching your bags, vault or hero's item list finds more than names: kind (`trophy`, `sword`, `armor`), rarity or its colour
   (`gold`, `purple`), anything the item's text says, what it salvages into (`iron`), and `q9` for "Requires 9". Every word has to match;
   `-word` leaves items out and `"quoted words"` are matched as one piece. The kind and rarity words are English.

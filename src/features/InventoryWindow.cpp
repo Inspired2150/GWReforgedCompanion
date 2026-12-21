@@ -2696,6 +2696,12 @@ namespace {
 
     struct SortJob {
         bool active = false;
+        bool vault = false;
+        bool compact_materials = false;
+        struct Deposit {
+            size_t source;
+            uint32_t slot, model, remaining, total;
+        } deposit{};
         std::vector<SortPlace> places;
         std::unordered_map<uint32_t, std::string> keys; // item id -> what it is ordered by
         size_t cursor = 0;
@@ -2777,7 +2783,7 @@ namespace {
     }
 
     // Starts putting the given places in order, or stops the sort that is going
-    void ToggleSort(std::vector<SortPlace> places)
+    void ToggleSort(std::vector<SortPlace> places, bool vault = false)
     {
         std::scoped_lock lock(sort_mutex);
         if (sort_job.active) {
@@ -2785,10 +2791,63 @@ namespace {
             return;
         }
         SortJob job;
+        job.vault = job.compact_materials = vault;
         job.places = std::move(places);
         job.started = GetTickCount64();
         job.active = true;
         sort_job = std::move(job);
+    }
+
+    // A merge can destroy the source ID, and a split can create a new one. Wait for both
+    // quantities before choosing another stack or counting the places left to sort.
+    bool CompactVault(SortJob& job, const std::vector<const GW::Item*>& current, ULONGLONG now)
+    {
+        using namespace GW::Constants;
+        const auto pane = GW::Items::GetBag(Bag::Material_Storage);
+        const bool available = pane && pane->items.valid();
+        auto& pending = job.deposit;
+        if (pending.total) {
+            const auto from = current[pending.source];
+            const auto to = available && pending.slot < pane->items.size() ? pane->items[pending.slot] : nullptr;
+            const bool reduced = pending.remaining ? from && from->model_id == pending.model && from->quantity == pending.remaining : !from;
+            if (reduced && to && to->model_id == pending.model && to->quantity == pending.total) {
+                pending = {};
+                job.next = now + 120;
+            }
+            else if (now - job.waiting_since > 2500) {
+                job.active = false;
+                Toast("Sorting stopped. Couldn't confirm the material deposit.");
+            }
+            return true;
+        }
+        if (!available)
+            return false;
+        const auto limit = GW::Items::GetMaterialStorageStackSize();
+        // Empty smaller stacks first when several compete for the last space.
+        for (size_t i = 0; i < current.size(); ++i) {
+            const auto item = current[i];
+            if (!item || !item->quantity || (pending.total && item->quantity >= current[pending.source]->quantity) || !item->GetIsMaterial())
+                continue;
+            const auto material = GW::Items::GetMaterialSlot(item);
+            const auto slot = static_cast<uint32_t>(material);
+            if (material == MaterialSlot::Count || slot >= pane->items.size())
+                continue;
+            const auto stored = pane->items[slot];
+            const uint32_t count = stored ? stored->quantity : 0;
+            if (count >= limit || (stored && stored->model_id != item->model_id))
+                continue;
+            const auto amount = std::min<uint32_t>(item->quantity, limit - count);
+            pending = {i, slot, item->model_id, item->quantity - amount, count + amount};
+        }
+        if (!pending.total)
+            return false;
+        const auto item = current[pending.source];
+        job.waiting_since = now;
+        if (!GW::Items::MoveItem(item, Bag::Material_Storage, pending.slot, item->quantity - pending.remaining)) {
+            job.active = false;
+            Toast("Sorting stopped. Couldn't deposit materials.");
+        }
+        return true;
     }
 
     // One step a tick, on the game's thread: find the item that belongs at the first place that is not right, move it there, and wait until
@@ -2801,6 +2860,11 @@ namespace {
         }
         auto& job = sort_job;
         const auto now = GetTickCount64();
+        if (job.vault && !GW::Items::CanAccessXunlaiChest()) {
+            job.active = false;
+            Toast("Sorting stopped. The vault is out of reach.");
+            return;
+        }
         if (job.waiting_item) {
             const auto moved = GW::Items::GetItemById(job.waiting_item);
             if (!moved || !moved->bag || moved->bag->bag_id() != job.waiting_place.bag || moved->slot != job.waiting_place.slot) {
@@ -2822,6 +2886,12 @@ namespace {
             if (bag && bag->items.valid() && job.places[i].slot < bag->items.size()) {
                 current[i] = bag->items[job.places[i].slot];
             }
+        }
+        if (job.compact_materials) {
+            if (CompactVault(job, current, now))
+                return;
+            job.compact_materials = false;
+            job.started = now;
         }
         if (!job.prepared) {
             // the names have to be known first, or the order would change as they arrive; then every kind of item has one name, the
@@ -3177,7 +3247,7 @@ namespace {
                     places.push_back({bag->bag_id(), slot});
                 }
             }
-            ToggleSort(std::move(places));
+            ToggleSort(std::move(places), true);
         }
 
         // what is to be shown: every pane as it is, or only what matches
