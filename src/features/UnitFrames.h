@@ -53,12 +53,12 @@ public:
         // Guild Wars 2 style portrait tile
         bool tint_by_profession = true;
         Colors::SettingColor tile_color = IM_COL32(70, 100, 120, 255);
-        float tile_brightness = 0.f;
-        float tile_opacity = 0.f;
+        float tile_brightness = 0.53f;
+        float tile_opacity = 0.84f;
         int cloud_pattern = 1;
-        float cloud_opacity = 0.33f;
+        float cloud_opacity = 0.055f;
         float cloud_brightness = 1.1f;
-        float cloud_zoom = 1.f;
+        float cloud_zoom = 2.f;
         float cloud_offset_x = 0.f;
         float cloud_offset_y = 0.f;
         bool cloud_alternate = true;
@@ -75,6 +75,7 @@ public:
             IM_COL32(0x77, 0x77, 0xCC, 0xFF), // Dervish
         };
         bool imported_toolbox_settings = false;
+        bool portrait_background_updated = false;
     };
 
     void Init() override;

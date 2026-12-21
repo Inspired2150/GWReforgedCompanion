@@ -1,5 +1,6 @@
 #include "Common.h"
 
+#include <map>
 #include <wincodec.h>
 #include <wrl/client.h>
 
@@ -18,10 +19,10 @@ namespace {
 
     std::mutex mutex;
     std::vector<Upload> pending;
-    std::unordered_map<std::string, IDirect3DTexture9**> assets;
+    std::map<Textures::Variant, std::unordered_map<std::string, IDirect3DTexture9**>> assets;
     std::vector<IDirect3DTexture9**> slots;
 
-    bool DecodePng(const std::filesystem::path& path, std::vector<uint32_t>& pixels, int& width, int& height)
+    bool DecodePng(const std::filesystem::path& path, std::vector<uint32_t>& pixels, int& width, int& height, UINT max_height)
     {
         const auto init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         const bool uninit = SUCCEEDED(init);
@@ -33,10 +34,21 @@ namespace {
                 ComPtr<IWICBitmapFrameDecode> frame;
                 ComPtr<IWICFormatConverter> converter;
                 UINT w = 0, h = 0;
-                if (SUCCEEDED(decoder->GetFrame(0, &frame)) && SUCCEEDED(frame->GetSize(&w, &h)) && w && h && SUCCEEDED(factory->CreateFormatConverter(&converter)) &&
-                    SUCCEEDED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+                if (SUCCEEDED(decoder->GetFrame(0, &frame)) && SUCCEEDED(frame->GetSize(&w, &h)) && w && h && SUCCEEDED(factory->CreateFormatConverter(&converter))) {
+                    // The HUD samples one texture level. Prefilter small portraits once at load time.
+                    IWICBitmapSource* source = frame.Get();
+                    ComPtr<IWICBitmapScaler> scaler;
+                    if (max_height && h > max_height && SUCCEEDED(factory->CreateBitmapScaler(&scaler))) {
+                        const UINT scaled_width = std::max(1u, (w * max_height + h / 2) / h);
+                        if (SUCCEEDED(scaler->Initialize(source, scaled_width, max_height, WICBitmapInterpolationModeFant))) {
+                            source = scaler.Get();
+                            w = scaled_width;
+                            h = max_height;
+                        }
+                    }
                     pixels.resize(static_cast<size_t>(w) * h);
-                    ok = SUCCEEDED(converter->CopyPixels(nullptr, w * 4, static_cast<UINT>(pixels.size() * 4), reinterpret_cast<BYTE*>(pixels.data())));
+                    ok = SUCCEEDED(converter->Initialize(source, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom)) &&
+                         SUCCEEDED(converter->CopyPixels(nullptr, w * 4, static_cast<UINT>(pixels.size() * 4), reinterpret_cast<BYTE*>(pixels.data())));
                     width = static_cast<int>(w);
                     height = static_cast<int>(h);
                 }
@@ -63,18 +75,17 @@ void Textures::QueueArgb(IDirect3DTexture9** target, std::vector<uint32_t> pixel
     pending.push_back({target, std::move(pixels), width, height});
 }
 
-IDirect3DTexture9** Textures::FromAsset(const std::string& relative_path)
+IDirect3DTexture9** Textures::FromAsset(const std::string& relative_path, const Variant variant)
 {
+    IDirect3DTexture9** slot;
     {
         std::scoped_lock lock(mutex);
-        if (const auto found = assets.find(relative_path); found != assets.end()) {
-            return found->second;
+        auto& cached = assets[variant][relative_path];
+        if (cached) {
+            return cached;
         }
-    }
-    const auto slot = NewSlot();
-    {
-        std::scoped_lock lock(mutex);
-        assets[relative_path] = slot;
+        slot = cached = new IDirect3DTexture9*(nullptr);
+        slots.push_back(slot);
     }
     const auto path = Paths::Assets() / std::filesystem::path(relative_path);
     std::error_code ec;
@@ -82,10 +93,16 @@ IDirect3DTexture9** Textures::FromAsset(const std::string& relative_path)
         return slot;
     }
     // Decoding is done off the render thread; the upload happens in Update
-    std::thread([slot, path] {
+    std::thread([slot, path, variant] {
         std::vector<uint32_t> pixels;
         int width = 0, height = 0;
-        if (DecodePng(path, pixels, width, height)) {
+        const UINT max_height = variant == Variant::Portrait96 ? 96u : variant == Variant::Portrait192 ? 192u : 0u;
+        if (DecodePng(path, pixels, width, height, max_height)) {
+            if (variant == Variant::WhiteMask) {
+                for (auto& pixel : pixels) {
+                    pixel |= 0x00ffffffu;
+                }
+            }
             QueueArgb(slot, std::move(pixels), width, height);
         }
     }).detach();

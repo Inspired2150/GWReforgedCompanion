@@ -8,7 +8,8 @@ namespace Textures {
     void Shutdown();
 
     // A PNG from the assets folder, e.g. "gw1/hero_portraits/04.png". Stays empty if the file is not there.
-    IDirect3DTexture9** FromAsset(const std::string& relative_path);
+    enum class Variant { Original, WhiteMask, Portrait96, Portrait192 };
+    IDirect3DTexture9** FromAsset(const std::string& relative_path, Variant variant = Variant::Original);
 
     // Pixels in 0xAARRGGBB order, queued for upload on the render thread.
     void QueueArgb(IDirect3DTexture9** target, std::vector<uint32_t> pixels, int width, int height);

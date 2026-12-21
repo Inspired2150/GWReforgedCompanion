@@ -203,7 +203,7 @@ namespace {
     constexpr float DRAG_THRESHOLD = 4.f;
     constexpr const char* health_text_names[] = {"None", "Percent", "Current", "Current | Percent"};
 
-    constexpr ImU32 LEVEL_GOLD = IM_COL32(232, 196, 96, 255);
+    constexpr ImU32 LEVEL_GOLD = IM_COL32(222, 193, 128, 255);
     constexpr const char* style_names[] = {"Classic", "Guild Wars 2"};
 
     std::map<std::wstring, std::unique_ptr<EncString>> names;
@@ -508,27 +508,20 @@ namespace {
         return std::min(MAX_PER_ROW, std::max({auras.temporary.size(), auras.lasting.size(), auras.harms.size()}));
     }
 
-    float AuraWidth(const Auras& auras, const float gap, const float scale)
-    {
-        return static_cast<float>(AuraColumns(auras)) * (settings.aura_size * scale + gap);
-    }
-
-    float AuraHeight(const Auras& auras, const float gap, const float scale)
+    float AuraHeight(const Auras& auras, const float cell)
     {
         const int rows = !auras.harms.empty() ? 3 : !auras.lasting.empty() ? 2 : !auras.temporary.empty() ? 1 : 0;
-        return static_cast<float>(rows) * (settings.aura_size * scale + gap);
+        return static_cast<float>(rows) * cell;
     }
 
-    void DrawAuraRows(ImDrawList* draw_list, const ImVec2& origin, const Auras& auras, const float gap, const float scale)
+    void DrawAuraRows(ImDrawList* draw_list, const ImVec2& origin, const Auras& auras, const float cell)
     {
-        const auto size = settings.aura_size * scale;
         const auto mouse = ImGui::GetMousePos();
         const std::vector<Aura>* rows[3] = {&auras.temporary, &auras.lasting, &auras.harms};
         for (size_t row = 0; row < 3; row++) {
             for (size_t column = 0; column < rows[row]->size() && column < MAX_PER_ROW; column++) {
                 const auto& aura = (*rows[row])[column];
                 // square cells that touch, as Guild Wars 2's
-                const float cell = size + gap;
                 const ImVec2 min{origin.x + static_cast<float>(column) * cell, origin.y + static_cast<float>(row) * cell};
                 DrawAuraIcon(draw_list, min, cell, aura, row == 1);
                 if (mouse.x >= min.x && mouse.x < min.x + cell && mouse.y >= min.y && mouse.y < min.y + cell) {
@@ -581,7 +574,7 @@ namespace {
     // Guild Wars 2 health colors: green while healthy, a warm orange around the middle, red when low
     ImU32 HealthByAmount(const float health)
     {
-        constexpr ImU32 healthy = IM_COL32(82, 168, 62, 255);
+        constexpr ImU32 healthy = IM_COL32(61, 139, 55, 255);
         constexpr ImU32 hurt = IM_COL32(226, 150, 44, 255);
         constexpr ImU32 critical = IM_COL32(204, 52, 42, 255);
         const auto fraction = std::clamp(health, 0.f, 1.f);
@@ -734,7 +727,7 @@ namespace {
             draw_list->AddText(ImGui::GetFont(), glyph_size, {min.x + (size - extent.x) / 2.f, min.y + (size - extent.y) / 2.f}, tint, ICON_FA_PAW);
             return;
         }
-        const auto texture = GameData::ProfessionIcon(profession);
+        const auto texture = Textures::FromAsset(std::format("gw1/professions/{:02}.png", static_cast<uint32_t>(profession)), Textures::Variant::WhiteMask);
         if (texture && *texture) {
             const auto uv1 = GwUi::UvCrop(*texture, {size, size});
             draw_list->AddImage(*texture, min, {min.x + size, min.y + size}, {0.f, 0.f}, uv1, tint);
@@ -815,21 +808,22 @@ namespace {
         return best_resource;
     }
 
-    IDirect3DTexture9** PortraitTexture(const Member& member, const GW::Constants::Profession primary, const std::string& pet_name)
+    IDirect3DTexture9** PortraitTexture(const Member& member, const GW::Constants::Profession primary, const std::string& pet_name, const float height)
     {
+        const auto variant = height <= 106.f ? Textures::Variant::Portrait96 : height <= 210.f ? Textures::Variant::Portrait192 : Textures::Variant::Original;
         if (member.is_pet) {
             const auto resource = PetPortraitResource(pet_name);
             static std::set<std::string> reported;
             if (reported.insert(pet_name).second) {
                 Log::Log("[frames] pet agent name '%s' -> portrait %u", pet_name.c_str(), resource);
             }
-            return resource ? Textures::FromAsset(std::format("gw1/pet_portraits/{:02}.png", resource - 300)) : nullptr;
+            return resource ? Textures::FromAsset(std::format("gw1/pet_portraits/{:02}.png", resource - 300), variant) : nullptr;
         }
         if (HasHeroPortrait(member.hero_id)) {
-            return Textures::FromAsset(std::format("gw1/hero_portraits/{:02}.png", member.hero_id));
+            return Textures::FromAsset(std::format("gw1/hero_portraits/{:02}.png", member.hero_id), variant);
         }
         const auto profession = static_cast<uint32_t>(primary);
-        return profession >= 1 && profession <= 10 ? Textures::FromAsset(std::format("gw1/profession_portraits/{:02}.png", profession)) : nullptr;
+        return profession >= 1 && profession <= 10 ? Textures::FromAsset(std::format("gw1/profession_portraits/{:02}.png", profession), variant) : nullptr;
     }
 
     IDirect3DTexture9** CloudTexture()
@@ -970,15 +964,55 @@ namespace {
         ImGui::Unindent(inset);
     }
 
+    // A soft light behind the face. One shared alpha mask, tinted for each profession.
+    IDirect3DTexture9* PortraitLight()
+    {
+        static const auto light = [] {
+            constexpr int side = 64;
+            std::vector<uint32_t> pixels(side * side);
+            for (int y = 0; y < side; ++y) {
+                for (int x = 0; x < side; ++x) {
+                    const float dx = (static_cast<float>(x) - 31.5f) / 42.f;
+                    const float dy = (static_cast<float>(y) - 21.f) / 35.f;
+                    const float falloff = std::max(0.f, 1.f - dx * dx - dy * dy);
+                    pixels[y * side + x] = 0x00ffffffu | (static_cast<uint32_t>(falloff * falloff * 255.f) << 24);
+                }
+            }
+            const auto slot = Textures::NewSlot();
+            Textures::QueueArgb(slot, std::move(pixels), side, side);
+            return slot;
+        }();
+        return *light;
+    }
+
+    float PortraitZoom(const uint32_t hero)
+    {
+        using enum GW::Constants::HeroID;
+        switch (hero) {
+            case Livia:
+            case Zenmai:
+            case MasterOfWhispers: return 1.16f;
+            case Melonni:
+            case Tahlkora:
+            case Koss:
+            case PyreFierceshot:
+            case GeneralMorgahn: return 1.09f;
+            case Vekk: return 0.88f;
+            case MOX:
+            case Ogden: return 0.95f;
+            default: return 1.f;
+        }
+    }
+
     void DrawGuildWars2Frame(const Member& member, const int index, const float scale)
     {
         const auto agent = static_cast<GW::AgentLiving*>(GW::Agents::GetAgentByID(member.agent_id));
         if (!agent || !agent->GetIsLivingType()) {
             return;
         }
-        const auto height = settings.portrait_size * scale;
+        const auto height = std::round(settings.portrait_size * scale);
         const auto portrait_width = std::round(height * 0.9f);
-        const auto column_width = 16.f * scale;
+        const auto column_width = std::round(16.f * scale);
         const auto origin = ImGui::GetCursorScreenPos();
         const ImVec2 portrait_min{origin.x + column_width, origin.y};
         const ImVec2 portrait_max{portrait_min.x + portrait_width, origin.y + height};
@@ -989,10 +1023,12 @@ namespace {
         ImGui::InvisibleButton("##frame", {can_expand ? portrait_width : column_width + portrait_width, height});
         const bool hovered = ImGui::IsItemHovered();
         HandleInteraction(member.agent_id);
-        ImGui::SameLine(0.f, 6.f * scale);
+        const float aura_margin = std::round(2.f * scale);
+        const float cell = std::round((settings.aura_size + ICON_GAP) * scale);
+        ImGui::SameLine(0.f, aura_margin);
         const auto auras = settings.show_debuffs ? CollectAuras(member.agent_id) : Auras{};
-        const auto row_height = expanded ? std::max(height, AuraHeight(auras, 3.f * scale, scale) + 2.f * scale) : height;
-        ImGui::Dummy({AuraWidth(auras, 3.f * scale, scale), row_height});
+        const auto row_height = std::max(height, AuraHeight(auras, cell));
+        ImGui::Dummy({static_cast<float>(AuraColumns(auras)) * cell, row_height});
 
         auto& shown = displayed_health.try_emplace(member.agent_id, agent->hp).first->second;
         const bool dead = agent->GetIsDead() || agent->hp <= 0.f;
@@ -1005,12 +1041,15 @@ namespace {
         const auto draw_list = view.draw_list;
 
         const auto backdrop = ProfessionColor(primary);
-        // Semi-transparent, cloudy tile like the Guild Wars 2 party frames: a see-through tinted base with clouds on top
         const auto with_alpha = [](const ImU32 color, const float alpha) { return (color & 0x00FFFFFF) | (static_cast<ImU32>(std::clamp(alpha, 0.f, 1.f) * 255.f) << 24); };
-        const ImU32 tile = settings.tint_by_profession ? backdrop : static_cast<ImU32>(settings.tile_color.value);
+        const ImU32 tile = settings.tint_by_profession ? GwUi::Lerp(backdrop, IM_COL32(97, 104, 110, 255), 0.42f) : static_cast<ImU32>(settings.tile_color.value);
         const auto top_color = with_alpha(Scale(tile, settings.tile_brightness), settings.tile_opacity);
-        const auto bottom_color = with_alpha(Scale(tile, settings.tile_brightness * 0.45f), settings.tile_opacity + 0.12f);
+        const auto bottom_color = with_alpha(Scale(tile, settings.tile_brightness * 0.38f), settings.tile_opacity);
         draw_list->AddRectFilledMultiColor(portrait_min, portrait_max, top_color, top_color, bottom_color, bottom_color);
+        if (const auto light = PortraitLight()) {
+            const auto glow = Scale(GwUi::Lerp(tile, IM_COL32_WHITE, 0.24f), settings.tile_brightness * 1.9f);
+            draw_list->AddImage(light, portrait_min, portrait_max, {0.f, 0.f}, {1.f, 1.f}, with_alpha(glow, settings.tile_opacity * 0.75f));
+        }
         if (const auto cloud = CloudTexture(); cloud && *cloud) {
             const auto span = 1.f / std::max(settings.cloud_zoom, 1.f);
             ImVec2 uv0{settings.cloud_offset_x * (1.f - span), settings.cloud_offset_y * (1.f - span)};
@@ -1020,12 +1059,19 @@ namespace {
             }
             draw_list->AddImage(*cloud, portrait_min, portrait_max, uv0, uv1, with_alpha(Scale(tile, settings.cloud_brightness), settings.cloud_opacity));
         }
-        const auto portrait = PortraitTexture(member, primary, member.is_pet ? NameOf(agent) : std::string());
+        const auto portrait = PortraitTexture(member, primary, member.is_pet ? NameOf(agent) : std::string(), height);
         if (portrait && *portrait) {
             ImVec2 uv0;
             ImVec2 uv1;
             PortraitUv(*portrait, portrait_width / height, uv0, uv1);
-            draw_list->AddImage(*portrait, portrait_min, portrait_max, uv0, uv1, dead ? IM_COL32(150, 150, 150, 255) : IM_COL32_WHITE);
+            const float zoom = PortraitZoom(member.hero_id);
+            const float inset = std::round(portrait_width * (1.f - zoom) * 0.5f);
+            const float top = std::round(height * (1.f - zoom) * (zoom > 1.f ? 0.36f : 0.48f));
+            const ImVec2 start{portrait_min.x + inset, portrait_min.y + top};
+            const ImVec2 end{portrait_max.x - inset, start.y + std::round(height * zoom)};
+            draw_list->PushClipRect(portrait_min, portrait_max, true);
+            draw_list->AddImage(*portrait, start, end, uv0, uv1, dead ? IM_COL32(150, 150, 150, 255) : IM_COL32_WHITE);
+            draw_list->PopClipRect();
         }
         else {
             const auto emblem_size = std::min(portrait_width, height) * 0.74f;
@@ -1046,11 +1092,14 @@ namespace {
 
         const auto bar_height = std::round(12.f * scale);
         const ImVec2 bar_min{portrait_min.x, portrait_max.y - bar_height};
-        draw_list->AddRectFilled(bar_min, portrait_max, IM_COL32(0, 0, 0, 178));
+        draw_list->AddRectFilled(bar_min, portrait_max, IM_COL32(9, 14, 17, 238));
         const auto fill_color = BarColor(view);
         const auto fill_right = bar_min.x + portrait_width * std::clamp(shown, 0.f, 1.f);
         if (fill_right > bar_min.x) {
-            PaintFill(draw_list, {bar_min.x, bar_min.y + 1.f}, {fill_right, portrait_max.y}, fill_color, shown, 1.14f, 0.86f);
+            const auto upper = Scale(fill_color, 1.08f);
+            const auto lower = Scale(fill_color, 0.69f);
+            draw_list->AddRectFilledMultiColor({bar_min.x, bar_min.y + 1.f}, {fill_right, portrait_max.y}, upper, upper, lower, lower);
+            draw_list->AddRectFilled({bar_min.x, bar_min.y + 1.f}, {fill_right, bar_min.y + 2.f}, IM_COL32(255, 255, 218, 48));
         }
         draw_list->AddLine(bar_min, {portrait_max.x, bar_min.y}, IM_COL32(0, 0, 0, 255));
 
@@ -1063,7 +1112,7 @@ namespace {
 
         const auto health_text = HealthText(view);
         const auto text_size = font->CalcTextSizeA(font_size * 0.8f * TextSizes::unitHealth, FLT_MAX, 0.f, health_text.c_str());
-        Outlined(draw_list, font, font_size * 0.8f * TextSizes::unitHealth, {(portrait_min.x + portrait_max.x - text_size.x) / 2.f, (bar_min.y + portrait_max.y - text_size.y) / 2.f}, IM_COL32(244, 244, 240, 255), health_text.c_str());
+        GwUi::ShadowText(draw_list, font, font_size * 0.8f * TextSizes::unitHealth, {std::round((portrait_min.x + portrait_max.x - text_size.x) / 2.f), std::round((bar_min.y + portrait_max.y - text_size.y) / 2.f)}, IM_COL32_WHITE, health_text.c_str());
 
         // Only the health bar is outlined; the portrait itself has no border. The Border color setting controls this outline.
         draw_list->AddRect(bar_min, portrait_max, settings.border_color.value);
@@ -1071,7 +1120,7 @@ namespace {
             draw_list->AddRect({portrait_min.x - 1.f, portrait_min.y - 1.f}, {portrait_max.x + 1.f, portrait_max.y + 1.f}, settings.target_color.value, 0.f, 0, 2.f);
         }
 
-        // One dark rounded panel holding the profession icon, the level and the secondary profession, like the Guild Wars 2 frames
+        // Join the badge to the portrait and taper the strip below the last label.
         const auto emblem = 15.f * scale;
         const auto level_size = font_size * 0.8f * TextSizes::unitLevel;
         char level[12];
@@ -1081,16 +1130,20 @@ namespace {
         const auto secondary_size = 11.f * scale;
         const auto pad = 2.f * scale;
         const auto gap = 1.f * scale;
-        const auto panel_width = column_width - 1.f;
         const auto panel_height = pad + emblem + gap + level_extent.y + (has_secondary ? gap + secondary_size : 0.f) + pad;
         const ImVec2 panel_min{origin.x, origin.y};
-        const ImVec2 panel_max{origin.x + panel_width, origin.y + std::min(panel_height, height)};
-        draw_list->AddRectFilled(panel_min, panel_max, IM_COL32(0, 0, 0, 165), 3.f * scale);
+        const ImVec2 panel_max{portrait_min.x, origin.y + std::min(panel_height, height)};
+        constexpr auto ink = IM_COL32(7, 11, 14, 198);
+        constexpr auto clear = IM_COL32(7, 11, 14, 0);
+        draw_list->AddRectFilled(panel_min, panel_max, ink);
+        if (panel_max.y < portrait_max.y) {
+            draw_list->AddRectFilledMultiColor({origin.x, panel_max.y}, {portrait_min.x, std::min(portrait_max.y, panel_max.y + 12.f * scale)}, ink, ink, clear, clear);
+        }
         const auto centre_x = (panel_min.x + panel_max.x) / 2.f;
         auto cursor_y = panel_min.y + pad;
         ProfessionIcon(draw_list, primary, {centre_x - emblem / 2.f, cursor_y}, emblem, expanded ? IM_COL32(255, 225, 153, 255) : IM_COL32_WHITE);
         cursor_y += emblem + gap;
-        Outlined(draw_list, font, level_size, {centre_x - level_extent.x / 2.f, cursor_y}, LEVEL_GOLD, level);
+        GwUi::ShadowText(draw_list, font, level_size, {std::round(centre_x - level_extent.x / 2.f), std::round(cursor_y)}, LEVEL_GOLD, level);
         cursor_y += level_extent.y + gap;
         if (has_secondary) {
             ProfessionIcon(draw_list, secondary, {centre_x - secondary_size / 2.f, cursor_y}, secondary_size, IM_COL32(255, 255, 255, 225));
@@ -1106,7 +1159,7 @@ namespace {
         }
 
         if (settings.show_debuffs) {
-            DrawAuraRows(draw_list, {portrait_max.x + 6.f * scale, origin.y + 2.f * scale}, auras, 3.f * scale, scale);
+            DrawAuraRows(draw_list, {portrait_max.x + aura_margin, origin.y}, auras, cell);
         }
         if (expanded) {
             DrawHeroSkills(member, scale, column_width, dead);
@@ -1134,8 +1187,9 @@ namespace {
         HandleInteraction(member.agent_id);
         ImGui::SameLine(0.f, DEBUFF_MARGIN * scale);
         const auto auras = settings.show_debuffs ? CollectAuras(member.agent_id) : Auras{};
-        const auto row_height = expanded ? std::max(height, AuraHeight(auras, ICON_GAP * scale, scale)) : height;
-        ImGui::Dummy({AuraWidth(auras, ICON_GAP * scale, scale), row_height});
+        const float cell = (settings.aura_size + ICON_GAP) * scale;
+        const auto row_height = expanded ? std::max(height, AuraHeight(auras, cell)) : height;
+        ImGui::Dummy({static_cast<float>(AuraColumns(auras)) * cell, row_height});
 
         auto& shown = displayed_health.try_emplace(member.agent_id, agent->hp).first->second;
         const bool dead = agent->GetIsDead() || agent->hp <= 0.f;
@@ -1150,7 +1204,7 @@ namespace {
         PaintClassic(view);
 
         if (settings.show_debuffs) {
-            DrawAuraRows(view.draw_list, {view.max.x + DEBUFF_MARGIN * scale, origin.y}, auras, ICON_GAP * scale, scale);
+            DrawAuraRows(view.draw_list, {view.max.x + DEBUFF_MARGIN * scale, origin.y}, auras, cell);
         }
         if (expanded) {
             DrawHeroSkills(member, scale, 2.f * scale, dead);
@@ -1217,6 +1271,19 @@ void UnitFrames::Update(float)
         settings.imported_toolbox_settings = true;
         ImportToolboxSettings();
     }
+    if (!settings.portrait_background_updated) {
+        settings.portrait_background_updated = true;
+        // Only migrate the old cloud-only preset. Keep manually tuned tiles intact.
+        if (settings.tile_brightness == 0.f && settings.tile_opacity == 0.f && settings.cloud_opacity == 0.33f &&
+            settings.cloud_zoom == 1.f && settings.cloud_pattern == 1 && settings.cloud_brightness == 1.1f &&
+            settings.cloud_offset_x == 0.f && settings.cloud_offset_y == 0.f && settings.cloud_alternate && settings.tint_by_profession) {
+            const Options defaults;
+            settings.tile_brightness = defaults.tile_brightness;
+            settings.tile_opacity = defaults.tile_opacity;
+            settings.cloud_opacity = defaults.cloud_opacity;
+            settings.cloud_zoom = defaults.cloud_zoom;
+        }
+    }
     TendPartyWindow(settings.show_native_party_window);
 }
 
@@ -1257,7 +1324,7 @@ void UnitFrames::Draw(IDirect3DDevice9*)
     ImGui::PushStyleColor(ImGuiCol_WindowBg, 0);
     ImGui::PushStyleColor(ImGuiCol_Border, 0);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0.f, settings.spacing * scale});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0.f, settings.style == 1 ? std::round(settings.spacing * scale) : settings.spacing * scale});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, {1.f, 1.f});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
 
