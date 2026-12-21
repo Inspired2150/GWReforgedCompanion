@@ -32,7 +32,6 @@
 #include "../core/WorldMap.h"
 #include "../ui/CompanionWindow.h"
 #include "../ui/GwUi.h"
-#include "Navigation.h"
 #include "QuestTracker.h"
 
 namespace {
@@ -973,25 +972,15 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                 }
                 y += 2.f;
                 // the objective's words and the place you stand in may say which way to go (the portals of an outpost)
-                bool way_shown = false;
                 for (const auto& objective : steps) {
                     const auto way = objective->completed ? std::string() : QuestHints::ForObjective(objective->text.string(), GameData::MapName(map_id)->string());
                     if (!way.empty()) {
                         y += paint.Text(italic, SMALL, TEXT_LEFT, y, EVENT_COLOR, way, right - TEXT_LEFT) + 3.f;
-                        way_shown = true;
                         break;
                     }
                 }
                 if (!where.empty()) {
                     link(font, "Travel to " + where + ".", SOFT_COLOR, known ? GW::Constants::MapID::None : goes_to); // a place that is shut cannot be travelled to
-                }
-                if (!way_shown && led && goes_to == map_id && !(std::isfinite(led->marker.x) && std::isfinite(led->marker.y))) {
-                    // the game says nothing here; the line, if there is one, is to where it has pointed before
-                    const auto way = Navigation::Snapshot();
-                    const char* words = !(way.has_destination && way.is_quest) ? "The game does not say where in this zone it goes, so there is no line to follow."
-                                        : way.unreachable ? "The game does not say where in this zone it goes. It last pointed somewhere you cannot walk to from here: part of this zone is shut off. Is this the right portal?"
-                                                          : "The game does not say where in this zone it goes. The line leads to where it last pointed.";
-                    y += paint.Text(italic, SMALL, TEXT_LEFT, y, DONE_COLOR, words, right - TEXT_LEFT) + 3.f;
                 }
                 if (!hub.empty()) {
                     link(italic, "There is no way on foot from here. Travel to " + hub + " by the map first.", EVENT_COLOR, hub_id);
