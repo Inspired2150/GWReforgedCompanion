@@ -40,7 +40,30 @@ namespace {
 
     std::mutex mutex;
     ImVec2 menu_min{}, menu_max{};
-    bool button_visible = false;
+    enum class ButtonState { Waiting, Missing, Hidden, InvalidSize, InvalidLayout, Moving, Ready };
+    ButtonState button_state = ButtonState::Waiting;
+
+    // Report sustained failures once, not the normal few frames of UI reconstruction.
+    void ReportButton(ButtonState state)
+    {
+        static ButtonState last = ButtonState::Waiting;
+        static ULONGLONG since = 0;
+        static bool reported = false;
+        if (state != last) {
+            last = state;
+            since = GetTickCount64();
+        }
+        if (state == ButtonState::Waiting || state == ButtonState::Ready) {
+            if (reported && state == ButtonState::Ready)
+                Log::Log("menu bar: native button recovered");
+            reported = false;
+        }
+        else if (!reported && GetTickCount64() - since >= 1000) {
+            constexpr const char* reasons[] = {"waiting", "missing or rebuilding", "hidden", "invalid size", "invalid layout", "not at top left", "ready"};
+            Log::Log("menu bar: native button %s on map %u, using shortcut fallback", reasons[static_cast<size_t>(state)], static_cast<unsigned>(GW::Map::GetMapID()));
+            reported = true;
+        }
+    }
 
     // Move only the live frame. WindowID_Menu belongs to the player's saved layout.
     struct Placement {
@@ -84,26 +107,28 @@ namespace {
 
     // Keep the native hit target and its drop-down under the fixed gear.
     // The layout coordinates are bottom-up and can differ from screen pixels.
-    bool AnchorButton()
+    ButtonState AnchorButton()
     {
         const auto bar = GW::UI::GetFrameByLabel(L"StartMenuBar");
-        if (!ValidButton(bar) || !bar->IsVisible())
-            return false;
+        if (!ValidButton(bar))
+            return ButtonState::Missing;
+        if (!bar->IsVisible())
+            return ButtonState::Hidden;
         const auto& p = bar->position;
         const auto a = p.GetTopLeftOnScreen(bar);
         const auto b = p.GetBottomRightOnScreen(bar);
         const float wide = b.x - a.x, tall = b.y - a.y;
         if (!(wide >= 8 && wide <= 300 && tall >= 8 && tall <= 60))
-            return false;
+            return ButtonState::InvalidSize;
         if (std::abs(a.x) <= 1.f && std::abs(a.y) <= 1.f)
-            return true;
+            return ButtonState::Ready;
         const float w = p.right - p.left, h = p.top - p.bottom;
         if (!(w > 0 && h > 0 && std::isfinite(w) && std::isfinite(h)))
-            return false;
+            return ButtonState::InvalidLayout;
         const float left = p.left - a.x * w / wide;
         const float top = p.top + a.y * h / tall;
         if (!std::isfinite(left) || !std::isfinite(top))
-            return false;
+            return ButtonState::InvalidLayout;
         original = {bar->frame_id, {p.left, p.bottom, p.right, p.top}};
         float rect[]{left, top - h, left + w, top};
         Place(bar, rect);
@@ -113,16 +138,17 @@ namespace {
             Log::Log("menu bar: anchored native button from %.0f,%.0f to %.0f,%.0f", a.x, a.y, corner.x, corner.y);
             logged = true;
         }
-        return true;
+        // SetFramePosition can take a tick to move the actual hit target.
+        return std::abs(corner.x) <= 1.f && std::abs(corner.y) <= 1.f ? ButtonState::Ready : ButtonState::Moving;
     }
 
     // game thread, every frame: the box round the game's menu while it is open. It drops from the button and is made of
     // the bar's children; the Companion draws after the game, so it has to leave that box out of its own drawing.
-    void FindMenu()
+    void FindMenu(const ButtonState state)
     {
         ImVec2 min{}, max{};
         const auto bar = GW::UI::GetFrameByLabel(L"StartMenuBar");
-        if (bar && bar->IsCreated() && !bar->IsBeingDestroyed() && bar->IsVisible()) {
+        if ((state == ButtonState::Waiting || state == ButtonState::Ready || state == ButtonState::Moving) && ValidButton(bar) && bar->IsVisible()) {
             const auto bar_foot = bar->position.GetBottomRightOnScreen(bar).y;
             bool any = false;
             for (uint32_t id = 1; id < 4096; id++) {
@@ -146,6 +172,7 @@ namespace {
             }
         }
         std::scoped_lock lock(mutex);
+        button_state = state;
         menu_min = min;
         menu_max = max;
     }
@@ -171,20 +198,21 @@ void MenuBar::Init()
 void MenuBar::Update(float)
 {
     if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
+        ReportButton(ButtonState::Waiting);
         std::scoped_lock lock(mutex);
         menu_min = menu_max = {};
-        button_visible = false;
+        button_state = ButtonState::Waiting;
         return;
     }
+    ButtonState state = ButtonState::Waiting;
     if (!options.enabled) {
         RestoreButton();
-        FindMenu();
-        return;
     }
-    const bool visible = AnchorButton();
-    FindMenu();
-    std::scoped_lock lock(mutex);
-    button_visible = visible;
+    else {
+        state = AnchorButton();
+    }
+    ReportButton(state);
+    FindMenu(state);
 }
 
 void MenuBar::Shutdown()
@@ -211,10 +239,10 @@ void MenuBar::Draw(IDirect3DDevice9*)
     if (!options.enabled || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading)
         return;
     ImVec2 open_min, open_max;
+    bool native_gear;
     {
         std::scoped_lock lock(mutex);
-        if (!button_visible)
-            return;
+        native_gear = button_state == ButtonState::Ready;
         open_min = menu_min;
         open_max = menu_max;
     }
@@ -249,11 +277,18 @@ void MenuBar::Draw(IDirect3DDevice9*)
         }
     };
 
-    // the gear: the game's own button is under it, and takes the click (wherever no other icon lies over the button)
+    // Only the gear needs the native button. Keep the shortcuts available across UI rebuilds.
     {
         const bool over = free && mouse.x >= 0 && mouse.x < first && mouse.y >= 0 && mouse.y < side;
         picture(gear, side, over ? "gw2/menu/menu_hover.png" : "gw2/menu/menu.png", over, true);
-        if (over && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        if (over && !native_gear) {
+            ImGui::SetNextFrameWantCaptureMouse(true);
+            GwTooltip::Tip("Options [F11]");
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                GW::GameThread::Enqueue([] { GW::UI::Keypress(GW::UI::ControlAction_OpenOptions); });
+            }
+        }
+        else if (over && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             GwTooltip::Tip("Menu");
         }
     }
