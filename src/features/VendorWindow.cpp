@@ -23,6 +23,7 @@
 
 #include "../core/Fonts.h"
 #include "../core/GameTooltip.h"
+#include "../core/GwTooltip.h"
 #include "../core/GameDat.h"
 #include "../core/GameData.h"
 #include "../core/Text.h"
@@ -1059,6 +1060,23 @@ namespace {
         return "";
     }
 
+    // The material under the mouse in a row's price, while the row is drawn: its own tooltip takes the row's place
+    std::optional<Ingredient> hovered_material;
+
+    // A material's own item tooltip, as the bags show it (with what is in the vault), and how many the offer takes
+    void MaterialTip(const Ingredient& cost)
+    {
+        const auto slot = static_cast<uint32_t>(cost.slot);
+        const auto have = ItemTracking::OfMaterial(slot);
+        const auto note = std::format("{} needed. You carry {}, and {} are in the vault.", cost.amount, have.carried, have.stored);
+        if (const auto item = GW::Items::GetItemById(ItemTracking::SampleOfMaterial(slot))) {
+            InventoryWindow::ShopTooltip(item, note.c_str());
+            return;
+        }
+        const auto& name = InventoryWindow::ShopText(ItemTools::MaterialLabel(cost.slot));
+        GwTooltip::Tip("%s\n%u needed. You have none, in your bags or the vault.", name.empty() ? "Material" : name.c_str(), cost.amount);
+    }
+
     std::string Requirements(const Row& row)
     {
         std::string result;
@@ -1135,6 +1153,9 @@ namespace {
                 }
                 plus = true;
                 right -= 16;
+                // the amount and the picture together are what the mouse points at
+                if (ImGui::IsMouseHoveringRect(At(right-width-3,6),At(right+17,32)))
+                    hovered_material = *it;
                 auto icon = GameDat::Texture(it->file,1);
                 if (!icon || !*icon)
                     icon = GameDat::Texture(it->file,0);
@@ -1506,6 +1527,7 @@ void Draw()
                 }
 
                 float price_left = 469-indent;
+                hovered_material.reset();
                 if (shop.trader && !row.price) {
                     if (selected == &row) {
                         const auto hint = shop.quoting ? "Requesting..." : "Get quote";
@@ -1516,7 +1538,10 @@ void Draw()
                 else if (!exchange)
                     price_left = line.PriceLine(row,price_left);
                 line.ItemName(name,price_left,ItemTools::RarityColor(item));
-                if (over) {
+                if (over && hovered_material && !exchange) {
+                    MaterialTip(*hovered_material);
+                }
+                else if (over) {
                     const auto materials = Requirements(row);
                     const auto cost = exchange ? shop.cost : shop.trader
                         ? (row.price ? std::format("{} {} for {} gold", Label(mode), shop.lot, *row.price) : "Double-click to request a trader quote.")
