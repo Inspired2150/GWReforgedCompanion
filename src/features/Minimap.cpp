@@ -665,6 +665,31 @@ void Minimap::Init()
 
 namespace {
     bool game_minimap_hidden = false;
+    struct DistrictChoice;
+    const DistrictChoice* CurrentDistrict();
+
+    void SetGameDistrictHidden(bool hidden)
+    {
+        // The game can recreate this control when zoning. Only restore a frame we hid.
+        static uint32_t hidden_id = 0;
+        if (!hidden && !hidden_id)
+            return;
+        const auto frame = GW::UI::GetFrameByLabel(L"District");
+        if (!frame || !frame->IsCreated()) {
+            hidden_id = 0;
+            return;
+        }
+        if (hidden_id != frame->frame_id)
+            hidden_id = 0;
+        if (hidden) {
+            if (frame->IsVisible() && GW::UI::SetFrameVisible(frame, false))
+                hidden_id = frame->frame_id;
+        }
+        else if (hidden_id && CurrentDistrict()) {
+            if (frame->IsVisible() || GW::UI::SetFrameVisible(frame, true))
+                hidden_id = 0;
+        }
+    }
 
     void SetGameMinimapHidden(const bool hidden)
     {
@@ -696,10 +721,12 @@ void Minimap::Update(float)
     }
     // The game shows its compass again on its own now and then, so keep it hidden while ours is up
     SetGameMinimapHidden(options.visible && options.hide_game_minimap);
+    SetGameDistrictHidden(options.visible && options.show_district && CurrentDistrict());
 }
 
 void Minimap::Shutdown()
 {
+    SetGameDistrictHidden(false);
     SetGameMinimapHidden(false);
     GW::StoC::RemoveCallbacks(&agent_ping_entry);
     GW::StoC::RemoveCallbacks(&title_entry);
@@ -1457,7 +1484,7 @@ void Minimap::DrawPage()
     SliderFloat("Height", &options.height, 120.f, 600.f, "%.0f px", "Dimensions are in screen pixels at 1080p and above.");
     SliderFloat("Zoom", &options.zoom, 600.f, 7000.f, "%.0f gw", "How much ground the map covers, in game units. The mouse wheel over the minimap changes it too.");
     Toggle("Zone name", &options.show_zone_name);
-    Toggle("District selector", &options.show_district, "In towns and outposts, click the district in the bottom right to change region or district number.");
+    Toggle("District selector", &options.show_district, "Replace the game's district dropdown in towns and outposts. Click the district in the bottom right to travel.");
     Toggle("Difficulty switch", &options.show_mode, "When Hard Mode is available, click Normal or Hard on the minimap to switch modes.");
     Toggle("Reputation bar", &options.show_reputation, "Show the last reputation or faction gained above the minimap. Hover the bar for exact progress.");
     Toggle("Bag slots beside it", &options.show_bag_slots, "A dot for every slot of your bags, lit for as many as are filled. Point at it for the numbers.");
