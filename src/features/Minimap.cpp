@@ -26,6 +26,7 @@
 #include <GWCA/Utilities/Hooker.h>
 
 #include "../core/EncString.h"
+#include "../core/Fonts.h"
 #include "../core/GameData.h"
 #include "../core/GameMapIcons.h"
 #include "../core/GroundPicture.h"
@@ -835,54 +836,110 @@ namespace {
         if (!ImGui::IsPopupOpen(popup))
             return;
 
-        GwUi::PushTheme();
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {12.f, 10.f});
-        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 0.f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.f);
-        const float unit = ImGui::GetFontSize();
-        const float width = std::max(210.f, ImGui::CalcTextSize("Asia - Traditional Chinese").x + 3.f * unit);
         const auto display = ImGui::GetIO().DisplaySize;
-        const bool above = anchor.y > 10.f * unit;
-        ImGui::SetNextWindowPos({std::clamp(anchor.x, std::min(display.x, width + 30.f), display.x),
-                                 above ? anchor.y - 3.f : anchor.y + 2.f * unit}, ImGuiCond_Always, {1.f, above ? 1.f : 0.f});
-        if (ImGui::BeginPopup(popup, ImGuiWindowFlags_NoMove)) {
+        const float u = std::clamp(TextSizes::zone / 16.f, 0.9f, 1.25f) * std::clamp(HudLayout::Scale(display.y), 0.8f, 1.f);
+        const float width = 260.f * u, height = 172.f * u;
+        const auto font = Fonts::Quest();
+        const float x = std::clamp(anchor.x - width, 0.f, std::max(0.f, display.x - width));
+        const float y = anchor.y >= height + 4.f ? anchor.y - height - 4.f : std::min(anchor.y + 32.f, display.y - height);
+        ImGui::SetNextWindowPos({x, y});
+        ImGui::SetNextWindowSize({width, height});
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {6.f * u, 4.f * u});
+        ImGui::PushFont(font, 15.f * u / ImGui::GetStyle().FontScaleMain);
+        constexpr auto flags = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar;
+        if (ImGui::BeginPopup(popup, flags)) {
             if (here != map)
                 ImGui::CloseCurrentPopup();
-            const auto ink = ImGui::GetWindowDrawList();
-            const auto at = ImGui::GetWindowPos();
-            const auto dims = ImGui::GetWindowSize();
-            GwUi::HudFrame(ink, at, {at.x + dims.x, at.y + dims.y}, 1.f);
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(GwUi::kGold), "Change district");
-            ImGui::Separator();
-            ImGui::SetNextItemWidth(width);
-            if (ImGui::BeginCombo("##region", selected->name, ImGuiComboFlags_HeightLarge)) {
-                for (const auto& choice : districts) {
-                    if (ImGui::Selectable(choice.name, selected == &choice)) {
-                        selected = &choice;
-                        number = selected == &current ? active : 1;
+            auto* draw = ImGui::GetWindowDrawList();
+            const auto corner = ImGui::GetWindowPos();
+            const auto at = [&](float left, float top) {
+                return ImVec2{corner.x + std::round(left * u), corner.y + std::round(top * u)};
+            };
+            const auto label = [&](float left, float top, const char* text, ImU32 color, float size = 15.f) {
+                GwUi::ShadowText(draw, font, size * u, at(left, top), color, text);
+            };
+            const auto button = [&](const char* text, float left, float top, float w, bool enabled) {
+                const auto a = at(left, top), b = at(left + w, top + 25.f);
+                ImGui::SetCursorScreenPos(a);
+                ImGui::BeginDisabled(!enabled);
+                const bool pressed = ImGui::InvisibleButton(text, {b.x - a.x, b.y - a.y});
+                const bool hot = ImGui::IsItemHovered();
+                ImGui::EndDisabled();
+                const auto fill = !enabled ? IM_COL32(124, 122, 115, 210) : hot ? IM_COL32(255, 246, 204, 255) : IM_COL32(222, 213, 190, 255);
+                draw->AddRectFilled(a, b, fill);
+                draw->AddRect(a, b, IM_COL32_BLACK);
+                const auto size = font->CalcTextSizeA(15.f * u, FLT_MAX, 0.f, text);
+                draw->AddText(font, 15.f * u, {std::round((a.x + b.x - size.x) / 2.f), std::round((a.y + b.y - size.y) / 2.f)},
+                              enabled ? IM_COL32_BLACK : IM_COL32(50, 49, 45, 255), text);
+                return enabled && pressed;
+            };
+
+            draw->AddRectFilled(corner, at(260, 172), IM_COL32(9, 12, 14, 185));
+            GwTooltip::Box(draw, corner, at(260, 172));
+            if (const auto art = Textures::FromAsset("gw2/inventory/title_bar.png"); art && *art)
+                draw->AddImage(*art, at(1, 1), at(259, 35), {0.f, 0.f}, {0.5f, 0.83f});
+            label(13, 7, "Change district", GwUi::kCream, 20.f);
+            const auto location = std::format("Current    {} {}", current.code, active);
+            label(14, 39, location.c_str(), GwUi::kGold, 14.f);
+
+            ImGui::SetCursorScreenPos(at(13, 60));
+            if (ImGui::InvisibleButton("##region", {234.f * u, 26.f * u}))
+                ImGui::OpenPopup("##regions");
+            const bool hot = ImGui::IsItemHovered() || ImGui::IsPopupOpen("##regions");
+            draw->AddRectFilled(at(13, 60), at(247, 86), IM_COL32(0, 0, 0, 212));
+            draw->AddRect(at(13, 60), at(247, 86), hot ? GwUi::kGold : IM_COL32(120, 110, 93, 150));
+            label(20, 65, selected->name, GwUi::kCream);
+            draw->AddTriangleFilled(at(228, 70), at(240, 70), at(234, 77), hot ? GwUi::kGold : GwUi::kCream);
+            if (ImGui::IsPopupOpen("##regions")) {
+                const float list_height = std::round(23.f * u) * static_cast<float>(std::size(districts)) + 8.f;
+                const float list_top = corner.y > list_height ? at(0, 60).y - list_height : std::min(at(0, 86).y, display.y - list_height);
+                ImGui::SetNextWindowPos({at(13, 0).x, std::max(0.f, list_top)});
+                ImGui::SetNextWindowSize({234.f * u, list_height});
+                if (ImGui::BeginPopup("##regions", flags)) {
+                    const auto start = ImGui::GetWindowPos();
+                    const ImVec2 end{start.x + ImGui::GetWindowWidth(), start.y + ImGui::GetWindowHeight()};
+                    const auto list = ImGui::GetWindowDrawList();
+                    list->AddRectFilled(start, end, IM_COL32_BLACK);
+                    GwTooltip::Box(list, start, end);
+                    ImGui::SetCursorPos({4.f, 4.f});
+                    for (const auto& choice : districts) {
+                        const auto row = ImGui::GetCursorScreenPos();
+                        const float h = std::round(23.f * u);
+                        if (ImGui::InvisibleButton(choice.code, {end.x - row.x - 4.f, h})) {
+                            selected = &choice;
+                            number = selected == &current ? active : 1;
+                            ImGui::CloseCurrentPopup();
+                        }
+                        if (ImGui::IsItemHovered() || selected == &choice)
+                            list->AddRectFilled(row, {end.x - 4.f, row.y + h}, IM_COL32(179, 143, 67, ImGui::IsItemHovered() ? 150 : 78));
+                        GwUi::ShadowText(list, font, 15.f * u, {row.x + 5.f, row.y + 4.f * u}, selected == &choice ? GwUi::kGold : GwUi::kCream, choice.name);
+                        ImGui::SetCursorPosX(4.f);
                     }
-                    if (selected == &choice)
-                        ImGui::SetItemDefaultFocus();
+                    ImGui::EndPopup();
                 }
-                ImGui::EndCombo();
             }
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("District");
-            ImGui::SameLine(width * 0.43f + ImGui::GetStyle().WindowPadding.x);
-            ImGui::SetNextItemWidth(width * 0.57f);
-            ImGui::InputInt("##number", &number, 1, 10);
-            number = std::clamp(number, 1, 9999);
+
             const auto count = selected == &current ? GW::Map::GetDistrictCount() : 0u;
+            const auto caption = count > 1 && count >= static_cast<size_t>(active) ? std::format("District (1-{})", count) : std::string("District");
+            label(14, 99, caption.c_str(), GwUi::kCream);
+            if (button("-", 127, 94, 26, number > 1))
+                --number;
+            ImGui::SetCursorScreenPos(at(157, 94));
+            ImGui::SetNextItemWidth(60.f * u);
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 210));
+            ImGui::PushStyleColor(ImGuiCol_Text, GwUi::kCream);
+            ImGui::InputInt("##number", &number, 0, 0, ImGuiInputTextFlags_AutoSelectAll);
+            ImGui::PopStyleColor(2);
+            number = std::clamp(number, 1, 9999);
+            if (button("+", 221, 94, 26, number < 9999))
+                ++number;
+            GwUi::Ornament(draw, at(13, 126), 234.f * u);
             const bool leader = GW::PartyMgr::GetIsLeader();
-            if (!leader)
-                ImGui::TextDisabled("Party leader only");
-            else if (count > 1 && count >= static_cast<size_t>(active))
-                ImGui::TextDisabled("Districts 1 - %u", static_cast<unsigned>(count));
-            else
-                ImGui::TextDisabled("Current  %s %d", current.code, active);
-            ImGui::SameLine(width - 4.5f * unit + ImGui::GetStyle().WindowPadding.x);
-            ImGui::BeginDisabled(!leader || here != map || (selected == &current && number == active));
-            if (GwUi::Button("Travel", 4.5f * unit)) {
+            const bool same = selected == &current && number == active;
+            const auto action = !leader ? std::string("Party leader only") : same ? std::string("Already here") : std::format("Travel to {} {}", selected->code, number);
+            if (button(action.c_str(), 13, 134, 234, leader && here == map && !same)) {
                 GW::GameThread::Enqueue([here, destination = selected->id, target = number] {
                     const auto from = CurrentDistrict();
                     if (from && GW::Map::GetMapID() == here && GW::PartyMgr::GetIsLeader() &&
@@ -891,11 +948,10 @@ namespace {
                 });
                 ImGui::CloseCurrentPopup();
             }
-            ImGui::EndDisabled();
             ImGui::EndPopup();
         }
+        ImGui::PopFont();
         ImGui::PopStyleVar(3);
-        GwUi::PopTheme();
     }
 
     float ReputationHeight(float screen)
