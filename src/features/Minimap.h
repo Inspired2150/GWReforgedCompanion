@@ -33,6 +33,7 @@ public:
         bool wide_layout = false;
         float bottom = 32.f;     // how far above the bottom edge it sits when docked
         bool show_zone_name = true;
+        bool show_reputation = true;
         bool show_bag_slots = true; // a dot for every slot of your bags, lit where one is filled, to the left of the map
         float zoom = 7000.f;     // game units from the middle to the edge, of a square the same area as the map
         bool lock_rotation = true;      // north stays at the top instead of turning with the camera

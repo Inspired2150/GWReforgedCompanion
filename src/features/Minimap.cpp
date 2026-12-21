@@ -9,6 +9,7 @@
 #include <GWCA/GameEntities/Item.h>
 #include <GWCA/GameEntities/Party.h>
 #include <GWCA/GameEntities/Quest.h>
+#include <GWCA/GameEntities/Title.h>
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/CameraMgr.h>
@@ -48,6 +49,127 @@
 namespace {
     Minimap::Options options;
     ImVec2 menu_world{};
+
+    using GW::Constants::TitleID;
+    struct ReputationTrack {
+        TitleID title;
+        const char* name;
+        ImU32 color;
+    };
+    constexpr ReputationTrack tracks[] = {
+        {TitleID::Asuran, "Asura", IM_COL32(147, 87, 190, 255)},
+        {TitleID::Deldrimor, "Deldrimor", IM_COL32(196, 132, 47, 255)},
+        {TitleID::Vanguard, "Ebon Vanguard", IM_COL32(176, 66, 45, 255)},
+        {TitleID::Norn, "Norn", IM_COL32(68, 148, 193, 255)},
+        {TitleID::Sunspear, "Sunspear", IM_COL32(210, 165, 49, 255)},
+        {TitleID::Lightbringer, "Lightbringer", IM_COL32(192, 155, 94, 255)},
+        {TitleID::Kurzick, "Kurzick allegiance", IM_COL32(132, 156, 35, 255)},
+        {TitleID::Luxon, "Luxon allegiance", IM_COL32(185, 74, 52, 255)},
+        {TitleID::None, "Kurzick faction", IM_COL32(132, 156, 35, 255)},
+        {TitleID::None, "Luxon faction", IM_COL32(185, 74, 52, 255)},
+    };
+    constexpr size_t no_track = std::size(tracks);
+    constexpr size_t kurzick = no_track - 2, luxon = no_track - 1;
+    struct Progress {
+        uint32_t points = 0, start = 0, goal = 0;
+        bool capped = false;
+
+        float Fraction() const
+        {
+            if (capped)
+                return 1.f;
+            if (points <= start || goal <= start)
+                return 0.f;
+            return std::min(1.f, static_cast<float>(points - start) / static_cast<float>(goal - start));
+        }
+    };
+    struct Reputation {
+        size_t index = no_track;
+        Progress progress;
+    };
+    std::mutex reputation_mutex;
+    Reputation reputation;
+    GW::HookEntry title_entry, faction_entry;
+    // Break ties in packet order when several rewards arrive in the same game tick.
+    std::atomic<size_t> last_update{no_track};
+    void OnTitle(GW::HookStatus*, const GW::Packet::StoC::UpdateTitle* packet)
+    {
+        for (size_t i = 0; i < kurzick; ++i) {
+            if (static_cast<uint32_t>(tracks[i].title) == packet->title_id)
+                last_update = i;
+        }
+    }
+
+    void OnFaction(GW::HookStatus*, const GW::Packet::StoC::PlayerAttrUpdate* packet)
+    {
+        using Attr = GW::Packet::StoC::PlayerAttrId;
+        if (packet->modifier <= 0)
+            return;
+        if (packet->attr_id == static_cast<uint32_t>(Attr::Kurzick_Faction))
+            last_update = kurzick;
+        else if (packet->attr_id == static_cast<uint32_t>(Attr::Luxon_Faction))
+            last_update = luxon;
+    }
+
+    void UpdateReputation()
+    {
+        // Keep the selected track across travel, but never count the initial totals as gains.
+        static std::wstring character;
+        static size_t selected = no_track;
+        static std::array<std::optional<uint32_t>, no_track> previous{};
+        if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading || !GW::Map::GetIsMapLoaded()) {
+            previous = {};
+            last_update = no_track;
+            return;
+        }
+        const auto world = GW::GetWorldContext();
+        const auto name = GW::PlayerMgr::GetPlayerName();
+        if (!world || !name || !*name || !GW::Agents::GetControlledCharacter())
+            return;
+        if (character != name) {
+            character = name;
+            previous = {};
+            selected = no_track;
+        }
+        std::array<Progress, no_track> values{};
+        for (size_t i = 0; i < kurzick; ++i) {
+            const auto title = GW::PlayerMgr::GetTitleTrack(tracks[i].title);
+            if (!title)
+                continue;
+            const bool capped = title->max_title_rank && title->current_title_tier_index < world->title_tiers.size() &&
+                world->title_tiers[title->current_title_tier_index].tier_number == title->max_title_rank;
+            values[i] = {title->current_points, title->points_needed_current_rank, title->points_needed_next_rank, capped};
+        }
+        values[kurzick] = {world->current_kurzick, 0, world->max_kurzick};
+        values[luxon] = {world->current_luxon, 0, world->max_luxon};
+        const auto latest = last_update.exchange(no_track);
+        size_t gained = no_track;
+        for (size_t i = 0; i < values.size(); ++i) {
+            const auto& value = values[i];
+            if (!value.capped && value.goal <= value.start)
+                continue;
+            if (previous[i] && value.points > *previous[i] && (gained == no_track || i == latest))
+                gained = i;
+            previous[i] = value.points;
+        }
+        if (gained != no_track)
+            selected = gained;
+        std::scoped_lock lock(reputation_mutex);
+        reputation = selected == no_track || !previous[selected] ? Reputation{} : Reputation{selected, values[selected]};
+    }
+
+    Reputation CurrentReputation()
+    {
+        // The meter and minimap must reserve the same space on the frame a reward arrives.
+        static int frame = -1;
+        static Reputation current;
+        if (frame != ImGui::GetFrameCount()) {
+            std::scoped_lock lock(reputation_mutex);
+            current = options.show_reputation ? reputation : Reputation{};
+            frame = ImGui::GetFrameCount();
+        }
+        return current;
+    }
 
     // Party pings and drawings, received from the compass UI messages and drawn on the minimap for a few seconds.
     struct PingMarker {
@@ -533,6 +655,8 @@ void Minimap::Init()
     Settings::Register("Minimap", &options);
     CompanionWindow::RegisterPage("Minimap", ICON_FA_MAP, "The map around you, with the line to your destination", [this] { DrawPage(); }, 18.f);
     GW::StoC::RegisterPacketCallback<GW::Packet::StoC::AgentPinged>(&agent_ping_entry, OnAgentPinged, 0x8000);
+    GW::StoC::RegisterPacketCallback<GW::Packet::StoC::UpdateTitle>(&title_entry, OnTitle, 0x8000);
+    GW::StoC::RegisterPacketCallback<GW::Packet::StoC::PlayerAttrUpdate>(&faction_entry, OnFaction, 0x8000);
     GW::UI::RegisterUIMessageCallback(&compass_entry, GW::UI::UIMessage::kCompassDraw, OnCompassMessage);
     GW::UI::RegisterUIMessageCallback(&compass_entry, GW::UI::UIMessage::kCompassPing, OnCompassMessage);
 }
@@ -559,6 +683,7 @@ namespace {
 
 void Minimap::Update(float)
 {
+    UpdateReputation();
     if (!options.wide_layout) {
         // Migrate only the old defaults. A later manual resize to a square must stick.
         if (options.width == 362.f && (options.height == 363.f || options.height == 171.f)) {
@@ -575,6 +700,8 @@ void Minimap::Shutdown()
 {
     SetGameMinimapHidden(false);
     GW::StoC::RemoveCallbacks(&agent_ping_entry);
+    GW::StoC::RemoveCallbacks(&title_entry);
+    GW::StoC::RemoveCallbacks(&faction_entry);
     GW::UI::RemoveUIMessageCallback(&compass_entry);
     ping_markers.clear();
     compass_drawings.clear();
@@ -651,6 +778,58 @@ namespace {
     }
 } // namespace
 
+namespace {
+    float ReputationHeight(float screen)
+    {
+        return std::max(4.f, std::round(6.f * screen));
+    }
+
+    void DrawReputation(ImDrawList* draw, const Reputation& current, float width, float screen)
+    {
+        const auto& track = tracks[current.index];
+        const auto& progress = current.progress;
+        const float height = ReputationHeight(screen);
+        const auto origin = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("##reputation", {width, height + 2.f});
+        const ImVec2 end{origin.x + width, origin.y + height};
+        const ImVec2 a{origin.x + 1.f, origin.y + 1.f}, b{end.x - 1.f, end.y - 1.f};
+        draw->AddRectFilled(origin, end, IM_COL32(13, 8, 4, 235));
+        draw->AddRectFilled(a, b, IM_COL32(89, 68, 46, 255));
+        static const auto grain = Textures::FromAsset("gw2/target/fill.png");
+        static const auto trough = Textures::FromAsset("gw2/target/track.png");
+        if (*trough)
+            draw->AddImage(*trough, a, b, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(255, 228, 198, 155));
+        const float fraction = progress.Fraction();
+        const float edge = a.x + std::round((b.x - a.x) * fraction);
+        if (edge > a.x) {
+            draw->AddRectFilled(a, {edge, b.y}, track.color);
+            if (*grain)
+                draw->AddImage(*grain, a, {edge, b.y}, {0.f, 0.f}, {fraction, 1.f}, track.color);
+        }
+        // A thin lit ridge above a shaded lower lip, with the glint confined to the last few pixels.
+        const float ridge = a.y + 1.f;
+        constexpr auto clear = IM_COL32(20, 10, 4, 0);
+        constexpr auto shade = IM_COL32(20, 10, 4, 190);
+        draw->AddRectFilled({a.x, a.y}, {b.x, ridge}, IM_COL32(255, 224, 172, 44));
+        draw->AddRectFilledMultiColor({a.x, ridge}, b, clear, clear, shade, shade);
+        if (edge > a.x) {
+            const float tip = std::max(a.x, edge - std::round(9.f * screen));
+            constexpr auto fade = IM_COL32(255, 240, 212, 0);
+            constexpr auto bright = IM_COL32(255, 240, 212, 203);
+            draw->AddRectFilledMultiColor({tip, a.y}, {edge, b.y}, fade, bright, IM_COL32(255, 232, 198, 60), fade);
+            draw->AddRectFilled({std::max(a.x, edge - 2.f), a.y}, {edge, ridge + 1.f}, IM_COL32(255, 252, 227, 214));
+        }
+        if (ImGui::IsItemHovered()) {
+            if (progress.capped)
+                GwTooltip::Tip("%s\n%u points · Maximum rank", track.name, progress.points);
+            else if (current.index >= kurzick)
+                GwTooltip::Tip("%s\n%u / %u", track.name, progress.points, progress.goal);
+            else
+                GwTooltip::Tip("%s\n%u / %u points\n%u to next rank", track.name, progress.points, progress.goal, progress.goal - std::min(progress.points, progress.goal));
+        }
+    }
+}
+
 ImVec2 Minimap::DisplaySize()
 {
     const auto screen = HudLayout::Scale(ImGui::GetIO().DisplaySize.y);
@@ -664,7 +843,8 @@ std::optional<ImVec2> Minimap::DockedOrigin()
     const auto display = ImGui::GetIO().DisplaySize;
     const auto screen = HudLayout::Scale(display.y);
     const auto box = DisplaySize();
-    return ImVec2{display.x - box.x, display.y - std::floor(options.bottom * screen) - box.y};
+    const float extra = CurrentReputation().index == no_track ? 0.f : ReputationHeight(screen) + 2.f;
+    return ImVec2{display.x - box.x, display.y - std::floor(options.bottom * screen) - box.y - extra};
 }
 
 void Minimap::Draw(IDirect3DDevice9*)
@@ -715,6 +895,8 @@ void Minimap::Draw(IDirect3DDevice9*)
                 draw_list->AddCircleFilled({grip.x + box.x / 2.f + static_cast<float>(dot) * 6.f * scale, grip.y + 6.5f * scale}, 1.5f * scale, GwUi::kGoldDim);
             }
         }
+        if (const auto current = CurrentReputation(); current.index != no_track)
+            DrawReputation(draw_list, current, box.x, screen);
         const auto origin = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("##minimap", box, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
         const bool hovered = ImGui::IsItemHovered();
@@ -1030,6 +1212,7 @@ void Minimap::DrawPage()
     SliderFloat("Height", &options.height, 120.f, 600.f, "%.0f px", "Dimensions are in screen pixels at 1080p and above.");
     SliderFloat("Zoom", &options.zoom, 600.f, 7000.f, "%.0f gw", "How much ground the map covers, in game units. The mouse wheel over the minimap changes it too.");
     Toggle("Zone name", &options.show_zone_name);
+    Toggle("Reputation bar", &options.show_reputation, "Show the last reputation or faction gained above the minimap. Hover the bar for exact progress.");
     Toggle("Bag slots beside it", &options.show_bag_slots, "A dot for every slot of your bags, lit for as many as are filled. Point at it for the numbers.");
     Toggle("Lock rotation", &options.lock_rotation, "North stays at the top. Switch off to turn the minimap with the camera.");
     Toggle("Hide the game's own minimap", &options.hide_game_minimap, "Takes the original compass off the screen while this minimap is showing.");
