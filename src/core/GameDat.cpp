@@ -480,7 +480,19 @@ namespace {
         IDirect3DTexture9** slot;
         uint32_t file_id;
         uint32_t stream_id;
+        GameDat::Finish finish;
     };
+
+    void Silver(std::vector<uint32_t>& pixels)
+    {
+        for (auto& pixel : pixels) {
+            const auto r = (pixel >> 16) & 255u, g = (pixel >> 8) & 255u, b = pixel & 255u;
+            const auto light = (54 * r + 183 * g + 19 * b + 128) >> 8;
+            // Cool the midtones without tinting black shadows or white reflections.
+            const auto cool = std::min(light, 255u - light) / 12;
+            pixel = (pixel & 0xff000000u) | ((light - cool) << 16) | (light << 8) | (light + cool);
+        }
+    }
 
     std::mutex textures_mutex;
     std::map<uint64_t, IDirect3DTexture9**> textures;
@@ -492,6 +504,8 @@ namespace {
         std::vector<uint32_t> argb;
         int width = 0, height = 0;
         if (DecodeTexture(wanted.file_id, wanted.stream_id, argb, width, height)) {
+            if (wanted.finish == GameDat::Finish::Silver)
+                Silver(argb);
             Textures::QueueArgb(wanted.slot, std::move(argb), width, height);
         }
         else if (!loaded.load(std::memory_order_acquire)) {
@@ -551,12 +565,13 @@ bool GameDat::ReadImage(const uint32_t file_id, std::vector<uint32_t>& argb, int
     return DecodeTexture(file_id, 0, argb, width, height);
 }
 
-IDirect3DTexture9** GameDat::Texture(const uint32_t file_id, const uint32_t stream_id)
+IDirect3DTexture9** GameDat::Texture(const uint32_t file_id, const uint32_t stream_id, const Finish finish)
 {
     if (!file_id) {
         return nullptr;
     }
-    const auto key = (static_cast<uint64_t>(stream_id) << 32) | file_id;
+    // Reserve the high bit for finishes, separate from the dye IDs in bits 48-55.
+    const auto key = (static_cast<uint64_t>(finish) << 63) | (static_cast<uint64_t>(stream_id) << 32) | file_id;
     {
         std::scoped_lock lock(textures_mutex);
         if (const auto found = textures.find(key); found != textures.end()) {
@@ -568,7 +583,7 @@ IDirect3DTexture9** GameDat::Texture(const uint32_t file_id, const uint32_t stre
         std::scoped_lock lock(textures_mutex);
         textures[key] = slot;
     }
-    const Wanted wanted{slot, file_id, stream_id};
+    const Wanted wanted{slot, file_id, stream_id, finish};
     Worker::Enqueue([wanted] { Decode(wanted); });
     return slot;
 }

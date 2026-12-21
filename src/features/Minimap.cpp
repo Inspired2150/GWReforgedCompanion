@@ -1374,17 +1374,16 @@ void Minimap::Draw(IDirect3DDevice9*)
             if (district)
                 draw_list->AddLine({mode_end.x, mode_min.y + 5.f * screen}, {mode_end.x, mode_end.y - 5.f * screen}, IM_COL32(222, 205, 157, 105));
             const float y = max.y - label_size - 6.f * screen;
-            if (const auto icon = Textures::FromAsset("gw2/completion/challenge.png"); !hard && icon && *icon)
-                draw_list->AddImage(*icon, {mode_min.x + 2.f * screen, y - screen}, {mode_min.x + 20.f * screen, y + label_size + screen});
             const auto tint = over_mode ? IM_COL32_WHITE : hard ? IM_COL32(255, 119, 90, 255) : GwUi::kCream;
-            GwUi::ShadowText(draw_list, ImGui::GetFont(), label_size, {mode_min.x + (hard ? 27.f : 23.f) * screen, y}, tint, hard ? "Hard" : "Normal");
+            GwUi::ShadowText(draw_list, ImGui::GetFont(), label_size, {mode_min.x + 27.f * screen, y}, tint, hard ? "Hard" : "Normal");
             if (over_mode)
                 GwTooltip::Tip("%s Mode\nClick to switch to %s Mode", hard ? "Hard" : "Normal", hard ? "Normal" : "Hard");
         }
-        // Use the game's red mission helm. Outside town it is a passive marker, with no button or backdrop.
-        if (hard) {
+        // Outside town only the red helmet remains, as a passive indicator.
+        if (show_mode || hard) {
             constexpr uint32_t hard_mode_helm = 0x45563;
-            const auto helm = GameDat::Texture(hard_mode_helm);
+            constexpr uint32_t gold_mission_helm = 284013;
+            const auto helm = hard ? GameDat::Texture(hard_mode_helm) : GameDat::Texture(gold_mission_helm, 0, GameDat::Finish::Silver);
             // The first helm is centered at U=0.25. Crop the empty sides too, or it renders at half width.
             if (helm && *helm) {
                 const float side = std::round((show_mode ? 25.f : 38.f) * screen);
