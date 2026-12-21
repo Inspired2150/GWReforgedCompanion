@@ -19,4 +19,7 @@ namespace Prices {
     // What a trader pays for the whole stack in gold: the price of ten for the common materials (which the trader deals
     // in ten at a time), times how many there are. 0 when there is no price.
     uint32_t StackWorth(const GW::Item* item);
+
+    // What a trader pays for a material by its model (for ten of the common ones), without an item of it; 0 when not known.
+    uint32_t ForMaterialModel(uint32_t model_id);
 } // namespace Prices

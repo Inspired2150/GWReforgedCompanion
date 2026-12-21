@@ -8,9 +8,12 @@
 #include <GWCA/Managers/ItemMgr.h>
 
 #include "GameDat.h"
+#include "GwTooltip.h"
+#include "Prices.h"
 #include "Log.h"
 #include "Settings.h"
 #include "../features/InventoryWindow.h"
+#include "../features/ItemTools.h"
 
 // what is saved in settings.json (outside an unnamed namespace, so that the settings can read it by its fields)
 namespace ItemTracking {
@@ -268,6 +271,55 @@ uint32_t ItemTracking::SampleOfCollectable(const std::string& name)
         }
     }
     return 0;
+}
+
+namespace {
+    // the materials' models, by their slots (GWCA's item ids); 0 for the slots no material uses
+    constexpr uint32_t material_models[] = {921, 948, 940, 953, 954, 925, 946, 0, 955, 929, 934, 933, 941, 926, 927, 928, 930, 949, 950,
+                                            923, 931, 932, 937, 938, 935, 936, 922, 945, 0, 939, 942, 943, 944, 951, 952, 956, 6532, 6533};
+
+    std::string WithCommas(const uint32_t value)
+    {
+        auto digits = std::to_string(value);
+        for (auto at = static_cast<int>(digits.size()) - 3; at > 0; at -= 3) {
+            digits.insert(static_cast<size_t>(at), ",");
+        }
+        return digits;
+    }
+} // namespace
+
+void ItemTracking::MaterialTooltip(const uint32_t slot, const uint32_t file, const std::string& note)
+{
+    if (const auto item = GW::Items::GetItemById(SampleOfMaterial(slot))) {
+        InventoryWindow::ShopTooltip(item, note.c_str());
+        return;
+    }
+    // none to show: the same panel, from what is known of the material
+    GwTooltip::Panel panel;
+    panel.icon = Picture(file);
+    const auto& name = InventoryWindow::ShopText(ItemTools::MaterialLabel(static_cast<GW::Constants::MaterialSlot>(slot)));
+    panel.name = name.empty() ? std::string("Material") : name;
+    const bool common = slot <= static_cast<uint32_t>(GW::Constants::MaterialSlot::Feather);
+    panel.lines.push_back({{{common ? "Common crafting material" : "Rare crafting material", IM_COL32(70, 230, 60, 255)}}, 4.f});
+    panel.lines.push_back({{{"Material", IM_COL32_WHITE}}, 8.f});
+    if (const auto price = slot < std::size(material_models) && material_models[slot] ? Prices::ForMaterialModel(material_models[slot]) : 0u) {
+        panel.lines.push_back({{{std::format("Trader pays {} gold{}", WithCommas(price), common ? " for 10" : ""), IM_COL32(242, 190, 80, 255)}}, 8.f});
+    }
+    if (!note.empty()) {
+        panel.lines.push_back({{{note, IM_COL32(255, 176, 128, 255)}}, 8.f});
+    }
+    GwTooltip::Show({panel});
+}
+
+ImU32 ItemTracking::AmountColor(const uint32_t amount, const Have have)
+{
+    if (have.carried >= amount) {
+        return IM_COL32(120, 225, 90, 255);
+    }
+    if (have.carried + have.stored >= amount) {
+        return IM_COL32(255, 214, 92, 255);
+    }
+    return IM_COL32(255, 72, 56, 255);
 }
 
 ItemTracking::Have ItemTracking::OfGold()

@@ -52,6 +52,12 @@ namespace ItemTracking {
     // One of that material or collectable that you have (in the bags if you carry any), for its tooltip; 0 when you have none.
     [[nodiscard]] uint32_t SampleOfMaterial(uint32_t slot);
     [[nodiscard]] uint32_t SampleOfCollectable(const std::string& name);
+    // A material's tooltip: the item's own when you have one, else one put together like it (picture, name, kind, what a
+    // trader pays), with `note` at the bottom. Render thread, while the mouse is on it.
+    void MaterialTooltip(uint32_t slot, uint32_t file, const std::string& note);
+    // The colour of an amount needed: green when your bags hold it, yellow when the vault makes it up, red otherwise.
+    [[nodiscard]] ImU32 AmountColor(uint32_t amount, Have have);
+
     // Whether everything is in your bags and purse.
     [[nodiscard]] bool Ready(const Entry& entry);
 } // namespace ItemTracking

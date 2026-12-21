@@ -1128,8 +1128,10 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                 y += std::max(30.f, TITLE + 12.f);
 
                 // each requirement: what you have of it in your bags, against what it takes; the vault's share after it
-                const auto need = [&](IDirect3DTexture9* picture, const uint32_t amount, const ItemTracking::Have have, const std::string& what, const uint32_t sample) {
+                const auto need = [&](IDirect3DTexture9* picture, const uint32_t amount, const ItemTracking::Have have, const std::string& what, const uint32_t sample,
+                                      const ItemTracking::Material* material) {
                     const bool enough = have.carried >= amount;
+                    const auto color = ItemTracking::AmountColor(amount, have);
                     auto text = std::format("{}/{} {}", std::min(have.carried, 999999u), amount, what);
                     if (!enough && have.stored) {
                         text += std::format(" ({} in the vault)", have.stored);
@@ -1139,12 +1141,16 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                         paint.draw_list->AddImage(picture, paint.At(x, y + 1.f), paint.At(x + 16.f, y + 17.f));
                         x += 20.f;
                     }
-                    paint.Text(font, LINE, x, y + 1.f, enough ? DONE_COLOR : IM_COL32(255, 132, 104, 255), paint.Fit(font, LINE, text, right - x));
+                    paint.Text(font, LINE, x, y + 1.f, color, paint.Fit(font, LINE, text, right - x));
                     // the item's own tooltip, which says how many are in the vault; just the counts when you have none
                     const auto line_height = std::max(18.f, LINE + 4.f);
                     if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(paint.At(TEXT_LEFT, y), paint.At(right, y + line_height))) {
-                        if (const auto item = sample ? GW::Items::GetItemById(sample) : nullptr) {
-                            InventoryWindow::ShopTooltip(item, std::format("{} needed. You carry {}, and {} are in the vault.", amount, have.carried, have.stored).c_str());
+                        const auto note = std::format("{} needed. You carry {}, and {} are in the vault.", amount, have.carried, have.stored);
+                        if (material) {
+                            ItemTracking::MaterialTooltip(material->slot, material->file, note);
+                        }
+                        else if (const auto item = sample ? GW::Items::GetItemById(sample) : nullptr) {
+                            InventoryWindow::ShopTooltip(item, note.c_str());
                         }
                         else {
                             GwTooltip::Tip("%s\n%u needed. You have none, in your bags or the vault.", what.c_str(), amount);
@@ -1155,20 +1161,21 @@ void QuestTracker::Draw(IDirect3DDevice9*)
                 for (const auto& material : entry.materials) {
                     const auto& what = InventoryWindow::ShopText(ItemTools::MaterialLabel(static_cast<GW::Constants::MaterialSlot>(material.slot)));
                     need(ItemTracking::Picture(material.file), material.amount, ItemTracking::OfMaterial(material.slot), what.empty() ? std::string("materials") : what,
-                         ItemTracking::SampleOfMaterial(material.slot));
+                         ItemTracking::SampleOfMaterial(material.slot), &material);
                 }
                 if (entry.collect_amount) {
-                    need(nullptr, entry.collect_amount, ItemTracking::OfCollectable(entry.collect), entry.collect, ItemTracking::SampleOfCollectable(entry.collect));
+                    need(nullptr, entry.collect_amount, ItemTracking::OfCollectable(entry.collect), entry.collect, ItemTracking::SampleOfCollectable(entry.collect), nullptr);
                 }
                 if (entry.gold) {
                     const auto gold = ItemTracking::OfGold();
                     const bool enough = gold.carried >= entry.gold;
+                    const auto color = ItemTracking::AmountColor(entry.gold, gold);
                     auto text = std::format("{} gold", WithCommas(entry.gold));
                     if (!enough) {
                         text = std::format("{} of {} gold{}", WithCommas(gold.carried), WithCommas(entry.gold), gold.stored ? std::format(" ({} in the vault)", WithCommas(gold.stored)) : std::string());
                     }
                     paint.Image("gw2/inventory/coin_gold.png", TEXT_LEFT, y + 1.f, 16.f, 16.f);
-                    paint.Text(font, LINE, TEXT_LEFT + 20.f, y + 1.f, enough ? DONE_COLOR : IM_COL32(255, 132, 104, 255), paint.Fit(font, LINE, text, right - TEXT_LEFT - 20.f));
+                    paint.Text(font, LINE, TEXT_LEFT + 20.f, y + 1.f, color, paint.Fit(font, LINE, text, right - TEXT_LEFT - 20.f));
                     y += std::max(18.f, LINE + 4.f);
                 }
                 y += 6.f;

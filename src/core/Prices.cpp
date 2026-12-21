@@ -377,6 +377,13 @@ uint32_t Prices::StackWorth(const GW::Item* item)
     return static_cast<uint32_t>(std::min<uint64_t>(by_ten ? price * count / 10 : price * count, 0xFFFFFFFFull));
 }
 
+uint32_t Prices::ForMaterialModel(const uint32_t model_id)
+{
+    const auto key = (static_cast<uint32_t>(GW::Constants::ItemType::Materials_Zcoins) << 16) | (model_id & 0xffff);
+    const auto found = info_by_modifier.find(key);
+    return found != info_by_modifier.end() ? PriceOf(found->second.id) : 0;
+}
+
 uint32_t Prices::ForItem(const GW::Item* item, std::string* name, const unsigned index)
 {
     if (!item) {

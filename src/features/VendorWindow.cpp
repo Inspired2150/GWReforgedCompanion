@@ -1068,25 +1068,7 @@ namespace {
     {
         const auto slot = static_cast<uint32_t>(cost.slot);
         const auto have = ItemTracking::OfMaterial(slot);
-        const auto note = std::format("{} needed. You carry {}, and {} are in the vault.", cost.amount, have.carried, have.stored);
-        if (const auto item = GW::Items::GetItemById(ItemTracking::SampleOfMaterial(slot))) {
-            InventoryWindow::ShopTooltip(item, note.c_str());
-            return;
-        }
-        const auto& name = InventoryWindow::ShopText(ItemTools::MaterialLabel(cost.slot));
-        GwTooltip::Tip("%s\n%u needed. You have none, in your bags or the vault.", name.empty() ? "Material" : name.c_str(), cost.amount);
-    }
-
-    std::string Requirements(const Row& row)
-    {
-        std::string result;
-        for (const auto& cost : row.ingredients) {
-            const auto& name = InventoryWindow::ShopText(ItemTools::MaterialLabel(cost.slot));
-            if (!result.empty())
-                result += " + ";
-            result += std::format("{} {}", cost.amount, name.empty() ? "..." : name);
-        }
-        return result;
+        ItemTracking::MaterialTooltip(slot, cost.file, std::format("{} needed. You carry {}, and {} are in the vault.", cost.amount, have.carried, have.stored));
     }
 
     struct Canvas {
@@ -1170,7 +1152,7 @@ namespace {
                     }
                 }
                 right -= width+2;
-                Text(right,y,size,digits.c_str(),it->missing ? IM_COL32(255,45,32,255) : IM_COL32_WHITE);
+                Text(right,y,size,digits.c_str(),ItemTracking::AmountColor(it->amount, ItemTracking::OfMaterial(static_cast<uint32_t>(it->slot))));
             }
             return right;
         }
@@ -1542,14 +1524,11 @@ void Draw()
                     MaterialTip(*hovered_material);
                 }
                 else if (over) {
-                    const auto materials = Requirements(row);
-                    const auto cost = exchange ? shop.cost : shop.trader
-                        ? (row.price ? std::format("{} {} for {} gold", Label(mode), shop.lot, *row.price) : "Double-click to request a trader quote.")
-                        : row.price ? std::format("{}: {} gold", row.estimated ? "Estimated purchase price" : Label(mode), *row.price) : "Open the original window to check this price.";
-                    auto note = materials.empty() ? cost : cost + "\n" + materials;
-                    if (can_track)
-                        note += ItemTracking::IsTracked(item->model_id, name) ? "\nTracked. Right-click to stop tracking it." : "\nRight-click to track what it needs.";
-                    InventoryWindow::ShopTooltip(item, note.c_str());
+                    // only what the row does not already show: a collector's cost, a trader's quote
+                    const auto note = exchange ? shop.cost : shop.trader
+                        ? (row.price ? std::format("{} {} for {} gold", Label(mode), shop.lot, *row.price) : std::string("Double-click to request a trader quote."))
+                        : std::string();
+                    InventoryWindow::ShopTooltip(item, note.empty() ? nullptr : note.c_str());
                 }
             }
             if (!stripe)
