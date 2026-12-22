@@ -207,7 +207,8 @@ press **Add enemy**. Pick a color to apply it to every enemy with that name.
 
 **Hero pages and contacts**
 - The [Build page (K)](#build-k) replaces Skills and Attributes. Turn it off in settings to use the game's own window.
-- The Hero window's party tabs and add-hero list show profession artwork.
+- In an outpost, click **+** above Equipment or Build to add a hero. The list sorts by profession and name.
+  Hover a profession icon to see its name and available hero count. Click it to filter, or choose **All** to reset.
 - **Quest Log (J)** lets you search quests, review objectives and rewards, travel or abandon a quest.
   Mission objectives appear first during a mission. You can switch back to the game's Quest Log in settings.
 - **Training (H)** shows your level, skill points, experience, factions, titles and unlocked skills.

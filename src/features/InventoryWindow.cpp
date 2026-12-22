@@ -893,9 +893,16 @@ namespace {
     }
 
     // The heroes you have that are not with you
-    std::vector<const GW::HeroInfo*> HeroesAtHome(const std::vector<Member>& members)
+    struct HeroChoice {
+        GW::Constants::HeroID id;
+        GW::Constants::Profession profession;
+        uint32_t level;
+        std::string name;
+    };
+
+    std::vector<HeroChoice> HeroesAtHome(const std::vector<Member>& members)
     {
-        std::vector<const GW::HeroInfo*> heroes;
+        std::vector<HeroChoice> heroes;
         const auto world = GW::GetWorldContext();
         if (!world) {
             return heroes;
@@ -903,9 +910,15 @@ namespace {
         for (const auto& hero : world->hero_info) {
             const bool along = std::ranges::any_of(members, [&hero](const Member& member) { return member.hero_id == hero.hero_id; });
             if (hero.hero_id != GW::Constants::HeroID::NoHero && !along) {
-                heroes.push_back(&hero);
+                heroes.push_back({hero.hero_id, hero.primary, hero.level, HeroName(hero.hero_id, &hero)});
             }
         }
+        std::ranges::sort(heroes, [](const HeroChoice& a, const HeroChoice& b) {
+            if (a.profession != b.profession)
+                return a.profession < b.profession;
+            const int order = _stricmp(a.name.c_str(), b.name.c_str());
+            return order ? order < 0 : a.id < b.id;
+        });
         return heroes;
     }
 
@@ -4780,8 +4793,9 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
     window_rect[2].store(static_cast<int>(max.x));
     window_rect[3].store(static_cast<int>(max.y));
 
-    // the list of heroes to add, when a plus was pressed: four to a row under the tabs
+    // The picker shares its bounds with the input mask on both Equipment and Build.
     static bool picking = false;
+    static size_t profession_filter = 0, picker_page = 0;
 
     // The mouse is ours everywhere on the window, but for two places left to the game: its title bar, to drag by, and the
     // part of its figure frame between its columns of slots, where dragging turns the figure. Where one of its hidden slots
@@ -4802,12 +4816,17 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         ImGui::SetNextFrameWantCaptureMouse(true);
     }
 
-    std::vector<const GW::HeroInfo*> at_home;
-    constexpr float PICK_LEFT = 425.f;
+    std::vector<HeroChoice> at_home;
+    static constexpr const char* filter_names[] = {"All heroes", "Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish"};
+    std::array<size_t, std::size(filter_names)> counts{};
+    constexpr float PICK_LEFT = 316.f;
     constexpr float PICK_TOP = 140.f;
-    constexpr float PICK_WIDE = 188.f;
-    constexpr float PICK_TALL = 46.f;
-    float pick_right = PICK_LEFT;
+    constexpr float PICK_WIDE = 250.f;
+    constexpr float PICK_TALL = 58.f;
+    constexpr float PICK_HEADER = 50.f;
+    constexpr size_t columns = 3, per_page = columns * 10;
+    constexpr float pick_right = PICK_LEFT + PICK_WIDE * columns + 12.f;
+    size_t pages = 0;
     float pick_bottom = PICK_TOP;
     over_covered = {};
     if (picking) {
@@ -4815,8 +4834,20 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
         picking = !at_home.empty() && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost;
     }
     if (picking) {
-        pick_right = PICK_LEFT + PICK_WIDE * 4.f + 12.f;
-        pick_bottom = PICK_TOP + PICK_TALL * static_cast<float>((at_home.size() + 3) / 4) + 12.f;
+        counts[0] = at_home.size();
+        for (const auto& hero : at_home) {
+            const auto index = static_cast<size_t>(hero.profession);
+            if (index && index < counts.size())
+                ++counts[index];
+        }
+        if (!counts[profession_filter])
+            profession_filter = 0;
+        if (profession_filter)
+            std::erase_if(at_home, [](const HeroChoice& hero) { return static_cast<size_t>(hero.profession) != profession_filter; });
+        pages = (at_home.size() + per_page - 1) / per_page;
+        picker_page = std::min(picker_page, pages - 1);
+        const auto rows = (std::min(per_page, at_home.size()) + columns - 1) / columns;
+        pick_bottom = PICK_TOP + PICK_HEADER + PICK_TALL * static_cast<float>(rows) + 5.f;
         const auto a = P(PICK_LEFT, PICK_TOP);
         const auto b = P(pick_right, pick_bottom);
         over_covered = {a.x, a.y, b.x, b.y};
@@ -4951,47 +4982,83 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
             const auto list_max = P(pick_right, pick_bottom);
             const bool outside = !within(list_min, list_max);
             over_covered = {}; // from here the list is what the mouse is on
-            draw_list->AddRectFilled(list_min, list_max, IM_COL32(16, 14, 13, 250));
-            draw_list->AddRect(list_min, list_max, IM_COL32(120, 104, 76, 255));
-            static const char* const professions[] = {"", "Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish"};
-            for (size_t i = 0; i < at_home.size(); i++) {
-                const auto& hero = *at_home[i];
-                const float x = PICK_LEFT + 6.f + PICK_WIDE * static_cast<float>(i % 4);
-                const float y = PICK_TOP + 6.f + PICK_TALL * static_cast<float>(i / 4);
+            draw_list->AddRectFilled(list_min, list_max, IM_COL32(9, 12, 14, 246));
+            if (const auto wash = Art("cloud_wash.png"))
+                draw_list->AddImage(wash, list_min, list_max, {0, 0}, {1, 1}, IM_COL32(95, 119, 124, 54));
+            draw_list->AddRect(list_min, list_max, IM_COL32(126, 111, 82, 230));
+            const auto stroke = Textures::FromAsset("gw2/inventory/brush_blob.png", Textures::Variant::WhiteMask);
+            const auto highlight = [&](ImVec2 a, ImVec2 b) {
+                if (stroke && *stroke)
+                    draw_list->AddImage(*stroke, a, b, {0, 0}, {1, 1}, IM_COL32(232, 184, 89, 84));
+                else
+                    draw_list->AddRectFilled(a, b, IM_COL32(232, 184, 89, 52));
+            };
+            size_t preview = profession_filter;
+            for (size_t i = 0; i < counts.size(); ++i) {
+                const float x = PICK_LEFT + 9.f + (i ? 12.f : 0.f) + 40.f * static_cast<float>(i);
+                const float w = i ? 37.f : 49.f;
+                const auto a = P(x, PICK_TOP + 6.f), b = P(x + w, PICK_TOP + 43.f);
+                const bool hot = Over(a, b);
+                if (hot)
+                    preview = i;
+                if (profession_filter == i || (hot && counts[i]))
+                    highlight(a, b);
+                if (profession_filter == i)
+                    draw_list->AddLine(P(x + 2, PICK_TOP + 43), P(x + w - 2, PICK_TOP + 43), IM_COL32(246, 202, 117, 255), 2.f * k);
+                if (!i)
+                    text(x + (w - text_width(17, "All", bold)) / 2, PICK_TOP + 15, 17, CREAM, "All", bold);
+                else if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(i)); icon && *icon)
+                    draw_list->AddImage(*icon, P(x + 6, PICK_TOP + 12), P(x + 31, PICK_TOP + 37), {0, 0}, {1, 1}, IM_COL32(255,255,255,counts[i] ? 255 : 65));
+                if (hot && counts[i] && clicked()) {
+                    profession_filter = profession_filter == i ? 0 : i;
+                    picker_page = 0;
+                }
+            }
+            text(PICK_LEFT + 480, PICK_TOP + 15, 16, CREAM, std::format("{} ({})", filter_names[preview], counts[preview]));
+            if (pages > 1) {
+                const auto arrow = [&](float x, bool next) {
+                    const bool hot = Over(P(x - 16, PICK_TOP + 6), P(x + 16, PICK_TOP + 43));
+                    const bool available = next ? picker_page + 1 < pages : picker_page > 0;
+                    const float dx = next ? 5.f : -5.f;
+                    draw_list->AddTriangleFilled(P(x - dx, PICK_TOP + 17), P(x + dx, PICK_TOP + 25), P(x - dx, PICK_TOP + 33),
+                                                 !available ? IM_COL32(98,92,80,255) : hot ? IM_COL32_WHITE : CREAM);
+                    return hot && available && clicked();
+                };
+                if (arrow(pick_right - 99, false))
+                    --picker_page;
+                if (arrow(pick_right - 24, true))
+                    ++picker_page;
+                text(pick_right - 77, PICK_TOP + 15, 16, CREAM, std::format("{} / {}", picker_page + 1, pages));
+            }
+            const auto first = picker_page * per_page;
+            for (size_t i = 0; i < per_page && first + i < at_home.size(); ++i) {
+                const auto& hero = at_home[first + i];
+                const float x = PICK_LEFT + 8.f + PICK_WIDE * static_cast<float>(i % columns);
+                const float y = PICK_TOP + PICK_HEADER + PICK_TALL * static_cast<float>(i / columns);
                 const auto cell_min = P(x, y);
-                const auto cell_max = P(x + PICK_WIDE - 4.f, y + PICK_TALL - 2.f);
+                const auto cell_max = P(x + PICK_WIDE - 4.f, y + PICK_TALL - 4.f);
                 const bool over = Over(cell_min, cell_max);
-                draw_list->AddRectFilled(cell_min, cell_max, over ? IM_COL32(92, 76, 48, 255) : IM_COL32(34, 31, 28, 235));
-                const std::string shown = HeroName(hero.hero_id, &hero);
-                const Member as_member{0, hero.hero_id, static_cast<uint32_t>(hero.primary)};
-                // across the card, the painting of their profession's primary attribute, darkened where the words lie
-                if (const auto calling = CallingArt(0, as_member.profession)) {
-                    draw_list->AddImage(calling, cell_min, cell_max);
-                    constexpr float stops[][2] = {{0.f, 0.f}, {36.f, 60.f}, {52.f, 165.f}, {110.f, 150.f}, {PICK_WIDE - 4.f, 40.f}};
-                    for (size_t stop = 1; stop < std::size(stops); stop++) {
-                        const auto from = IM_COL32(0, 0, 0, static_cast<int>(stops[stop - 1][1]));
-                        const auto to = IM_COL32(0, 0, 0, static_cast<int>(stops[stop][1]));
-                        draw_list->AddRectFilledMultiColor(P(x + stops[stop - 1][0], y), P(x + stops[stop][0], y + PICK_TALL - 2.f), from, to, to, from);
-                    }
-                    if (over) {
-                        draw_list->AddRectFilled(cell_min, cell_max, IM_COL32(255, 232, 180, 34));
-                    }
-                    draw_list->AddRect(cell_min, cell_max, over ? IM_COL32(236, 208, 140, 255) : IM_COL32(70, 60, 44, 255));
+                draw_list->AddRectFilled(cell_min, cell_max, IM_COL32(36, 40, 41, 151));
+                if (over)
+                    highlight(cell_min, cell_max);
+                draw_list->AddRectFilled(cell_min, P(x + 3, y + 54), GameData::ProfessionColor(hero.profession));
+                const Member as_member{0, hero.id, static_cast<uint32_t>(hero.profession)};
+                const auto portrait = PortraitOf(as_member);
+                const auto icon = GameData::ProfessionIcon(hero.profession);
+                if (portrait && *portrait) {
+                    const auto uv = PortraitOffset(hero.id);
+                    draw_list->AddImage(*portrait, P(x + 5, y + 2), P(x + 55, y + 52), {0.18f + uv.x, 0.08f + uv.y}, {0.82f + uv.x, 0.66f + uv.y});
                 }
-                if (const auto portrait = PortraitOf(as_member); portrait && *portrait) {
-                    const auto uv = PortraitOffset(as_member.hero_id);
-                    draw_list->AddImage(*portrait, P(x + 2.f, y + 2.f), P(x + 42.f, y + 42.f), {0.18f + uv.x, 0.08f + uv.y}, {0.82f + uv.x, 0.66f + uv.y});
+                if (icon && *icon) {
+                    const float ix = portrait && *portrait ? x + 215 : x + 18;
+                    draw_list->AddImage(*icon, P(ix, y + 15), P(ix + 24, y + 39));
                 }
-                else if (const auto icon = GameData::ProfessionIcon(static_cast<GW::Constants::Profession>(hero.primary)); icon && *icon) {
-                    draw_list->AddImage(*icon, P(x + 8.f, y + 8.f), P(x + 36.f, y + 36.f));
-                }
-                const auto primary = static_cast<uint32_t>(hero.primary);
-                const float fit = std::min(16.25f * TextSizes::inventoryHero, 16.25f * 136.f / std::max(1.f, text_width(16.25f, shown)));
-                text(x + 46.f, y + 3.f, fit, CREAM, shown);
-                text(x + 46.f, y + 23.f, 13.75f * TextSizes::inventoryHero, IM_COL32(178, 170, 150, 255), std::format("Level {} {}", hero.level, primary < std::size(professions) ? professions[primary] : ""));
-                if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                const float fit = std::min(17.f * TextSizes::inventoryHero, 17.f * 146.f / std::max(1.f, text_width(17, hero.name, bold)));
+                text(x + 63, y + 5, fit, IM_COL32(255, 246, 222, 255), hero.name, bold);
+                text(x + 63, y + 29, 14.f * TextSizes::inventoryHero, IM_COL32(209, 181, 125, 255), std::format("Level {}", hero.level));
+                if (over && clicked()) {
                     picking = false;
-                    GW::GameThread::Enqueue([id = hero.hero_id] { GW::PartyMgr::AddHero(id); });
+                    GW::GameThread::Enqueue([id = hero.id] { GW::PartyMgr::AddHero(id); });
                 }
             }
             // a press anywhere else puts the list away (the plus that opened it sees to itself)
@@ -5056,6 +5123,7 @@ void InventoryWindow::DrawInventory(IDirect3DDevice9* device)
                         hint("Add a hero");
                         if (clicked()) {
                             picking = !picking;
+                            profession_filter = picker_page = 0;
                         }
                     }
                 }
