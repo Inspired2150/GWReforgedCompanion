@@ -173,8 +173,9 @@ press **Add enemy**. Pick a color to apply it to every enemy with that name.
   by the dotted strip in its title bar.
 - Choose **Achievements** (the trophy in Inventory) to see all five Hall of Monuments tracks.
   **Point goals** explains how to earn each milestone. **Collection** shows individual unlocks or miniature counts
-  by rarity. Select **Missing only** to plan your next dedication. After logging out and back in, use **Refresh**
-  to check the account score. The guide also works with Hall of Monuments lookup disabled under World Completion.
+  by rarity. Select **Missing only** to plan your next dedication. **Refresh** checks the latest calculator data.
+  New dedications appear after you log out of your character. Companion checks again when you return.
+  The guide also works with Hall of Monuments lookup disabled under World Completion.
 - The Bags window (B) is laid out like Guild Wars 2's: all your bags as one grid, with a search box that leaves only what matches,
   a sort, a size you can drag both ways, a row for your kits and keys, your equipment pack as a section of its own, and your gold and faction points along the bottom.
   A button identifies everything at once. Double-click an identification or salvage kit, and then click the item to use it on. Drag an item out of the bags onto

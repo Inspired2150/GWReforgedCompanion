@@ -35,6 +35,21 @@
 
 namespace {
     WorldCompletion::Options options;
+    GW::HookEntry hall_session;
+    bool returning_to_game = false;
+
+    void OnHallSession(GW::HookStatus* status, GW::UI::UIMessage message, void*, void*)
+    {
+        if (status->blocked)
+            return;
+        if (message == GW::UI::UIMessage::kLogout)
+            returning_to_game = true;
+        else if (returning_to_game) {
+            // The calculator publishes dedications at logout, even if the name stays the same.
+            returning_to_game = false;
+            HallOfMonuments::Refresh();
+        }
+    }
 
     enum Category { Missions, Cities, Vanquishes, Skills, EliteSkills, Bonuses, CategoryCount };
 
@@ -894,8 +909,15 @@ bool Features::HidesForWorldMap()
 
 void WorldCompletion::Init()
 {
+    for (const auto message : {GW::UI::UIMessage::kLogout, GW::UI::UIMessage::kMapLoaded})
+        GW::UI::RegisterUIMessageCallback(&hall_session, message, OnHallSession);
     Settings::Register("World Completion", &options);
     CompanionWindow::RegisterPage("World Completion", ICON_FA_GLOBE, "Your progress, on the world map", [this] { DrawPage(); }, 16.f);
+}
+
+void WorldCompletion::Shutdown()
+{
+    GW::UI::RemoveUIMessageCallback(&hall_session);
 }
 
 bool WorldCompletion::HallEnabled()

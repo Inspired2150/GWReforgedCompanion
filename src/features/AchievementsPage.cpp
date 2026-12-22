@@ -120,13 +120,17 @@ namespace {
         if (const auto art = Textures::FromAsset("gw2/completion/world_medal.png"); art && *art)
             p.draw_list->AddImage(*art, p.At(171, 111), p.At(235, 175));
         Write(p, 245, 117, 24, GOLD, "Hall of Monuments");
-        Write(p, 245, 146, 16, CREAM, "Account progress");
+        const auto check = !enabled ? "Guide only" : stats.loading ? "Checking account progress..."
+            : stats.failed ? (stats.ready ? "Refresh failed. Last checked at " + stats.checked_at : "Refresh failed")
+            : stats.ready ? (stats.unchanged ? "No changes as of " : "Account progress updated at ") + stats.checked_at
+            : std::string("Waiting for account progress...");
+        Write(p, 245, 150, 16, stats.failed ? GOLD : CREAM, check);
         Right(p, 924, 123, 23, GOLD, stats.ready ? std::format("{} / 50", stats.total) : "-- / 50");
         Bar(p, 464, 139, 359, stats.total, 50);
         if (Button(p, "##refresh", 944, 127, 120, 31, stats.loading ? "Loading..." : "Refresh", false, enabled && !stats.loading))
             Hall::Refresh();
         if (ImGui::IsItemHovered())
-            Tip("Fetch account progress from hom.guildwars2.com.\nLog out and back in after a new dedication.");
+            Tip("Check the latest score from hom.guildwars2.com.\nNew dedications appear after you leave your character.\nCompanion checks again when you return.");
 
         for (int i = 0; i < Hall::Count; ++i) {
             const auto& item = sections[i];
@@ -147,7 +151,7 @@ namespace {
         }
         Plate(p, 165, 627, 434, 776);
         Write(p, 178, 637, 18, GOLD, "Visiting the Hall");
-        Wrapped(p, 178, 665, 243, 16, CREAM, "Enter from the Eye of the North. Place a Monumental Tapestry at each monument except Honor. Log out and back in to update your score.");
+        Wrapped(p, 178, 665, 243, 16, CREAM, "Enter from the Eye of the North. Place a Monumental Tapestry at each monument except Honor.");
         Plate(p, 446, 188, 1078, 776);
         Write(p, 461, 196, 22, GOLD, sections[selected].name);
         if (Button(p, "##goals", 621, 193, 128, 29, "Point goals", !collection))

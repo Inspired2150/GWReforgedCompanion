@@ -61,7 +61,7 @@ namespace {
         }
         bool ok = false;
         if (const auto connection = WinHttpConnect(session, host.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0)) {
-            if (const auto request = WinHttpOpenRequest(connection, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)) {
+            if (const auto request = WinHttpOpenRequest(connection, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE | WINHTTP_FLAG_REFRESH)) {
                 if (WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(request, nullptr)) {
                     DWORD status = 0;
                     DWORD size = sizeof(status);
@@ -189,6 +189,11 @@ namespace {
             result.error = "character not found";
         }
         result.ready = !result.failed;
+        if (result.ready) {
+            SYSTEMTIME now{};
+            GetLocalTime(&now);
+            result.checked_at = std::format("{:02}:{:02}:{:02}", now.wHour, now.wMinute, now.wSecond);
+        }
         result.loading = false;
         {
             std::scoped_lock lock(mutex);
@@ -199,6 +204,8 @@ namespace {
                     stats.error = result.error;
                 }
                 else {
+                    result.unchanged = stats.ready && stats.titles == result.titles && stats.companions == result.companions &&
+                        stats.weapons == result.weapons && stats.armor == result.armor && stats.minis == result.minis;
                     stats = result;
                 }
             }
@@ -240,8 +247,7 @@ void HallOfMonuments::Update(const bool enabled)
 void HallOfMonuments::Refresh()
 {
     std::scoped_lock lock(mutex);
-    if (!fetching)
-        refresh = true;
+    refresh = true;
 }
 
 HallOfMonuments::Stats HallOfMonuments::Get()

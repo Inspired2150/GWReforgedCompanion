@@ -20,6 +20,8 @@ namespace HallOfMonuments {
         bool ready = false;
         bool loading = false;
         bool failed = false;
+        std::string checked_at;
+        bool unchanged = false;
         uint32_t total = 0;
         std::array<uint32_t, 5> points{}; // Honor, Devotion, Fellowship, Valor, Resilience
         std::array<uint32_t, 5> maximum{18, 8, 8, 8, 8};
