@@ -19,7 +19,6 @@
 
 #include "../core/EncString.h"
 #include "../core/Fonts.h"
-#include "../core/GameFrame.h"
 #include "../core/GameData.h"
 #include "../core/Log.h"
 #include "../core/Settings.h"
@@ -547,7 +546,7 @@ namespace {
         uint32_t hidden_id = 0;
         bool logged = false;
 
-        void Hide(bool hide)
+        void Hide(bool hide, bool restore_visible = true)
         {
             const auto frame = GW::UI::GetFrameByLabel(label);
             if (!frame || !frame->IsCreated() || frame->IsBeingDestroyed()) {
@@ -559,11 +558,11 @@ namespace {
                     Log::Log("Combat display: replacing %ls (frame hash %u)", label, frame->relation.frame_hash_id);
                     logged = true;
                 }
-                GW::UI::SetFrameVisible(frame, false);
-                hidden_id = frame->frame_id;
+                if (GW::UI::SetFrameVisible(frame, false))
+                    hidden_id = frame->frame_id;
             }
             else if (!hide && hidden_id) {
-                if (frame->frame_id == hidden_id) {
+                if (restore_visible && frame->frame_id == hidden_id) {
                     GW::UI::SetFrameVisible(frame, true);
                 }
                 hidden_id = 0;
@@ -571,7 +570,14 @@ namespace {
         }
     };
     NativeMonitor player_monitor{L"SkillWarmup"}, target_monitor{L"SkillMonitor"}, damage_monitor{L"DamageMonitor"};
-    GameFrame game_display{2044388929u};
+    NativeMonitor game_display{L"Target"};
+
+    void HideTargetBar(bool hide)
+    {
+        // A pre-existing bar can be visible before the first target update.
+        // Only consult the selection when restoring, to avoid showing an empty bar.
+        game_display.Hide(hide, !hide && (GW::Agents::GetTargetId() || GW::Agents::GetEvaluatedTargetId()));
+    }
 } // namespace
 
 void TargetFrame::Init()
@@ -593,9 +599,7 @@ void TargetFrame::Shutdown()
     player_monitor.Hide(false);
     target_monitor.Hide(false);
     damage_monitor.Hide(false);
-    if (GW::Agents::GetTargetId()) {
-        game_display.SetHidden(false);
-    }
+    HideTargetBar(false);
     GW::StoC::RemoveCallbacks(&hook_entry);
     std::scoped_lock lock(mutex);
     warmups.clear();
@@ -657,10 +661,7 @@ void TargetFrame::Update(float)
             const auto life = static_cast<ULONGLONG>(std::clamp(options.incoming_seconds, 1.f, 20.f) * 1000.f);
             std::erase_if(incoming, [now, life](const Hit& hit) { return !options.incoming_skills || now - hit.time >= life; });
         }
-        // without a target the game has nothing to show, so there is nothing to bring back either
-        if (GW::Agents::GetTargetId()) {
-            game_display.SetHidden(options.visible && options.hide_game_display);
-        }
+        HideTargetBar(options.visible && options.hide_game_display);
     }
 }
 
