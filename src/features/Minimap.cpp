@@ -32,6 +32,7 @@
 #include "../core/GameMapIcons.h"
 #include "../core/GroundPicture.h"
 #include "../core/Input.h"
+#include "../core/Log.h"
 #include "../core/MapIcons.h"
 #include "../core/MapGrid.h"
 #include "../core/MarkerLibrary.h"
@@ -694,17 +695,140 @@ namespace {
         }
     }
 
+    // The start of what the game keeps for its compass. It makes the parts when it first lays the compass out, and the
+    // hero orders only if the party is known by then. Its keys for sending heroes somewhere do nothing without them.
+    struct CompassParts {
+        uint32_t flagging;
+        uint32_t h0004[6];
+        uint32_t frame_id;
+        uint32_t h0020[8];
+        void* hero_orders;
+        void* canvas;
+    };
+    static_assert(offsetof(CompassParts, frame_id) == 0x1C && offsetof(CompassParts, hero_orders) == 0x40 && offsetof(CompassParts, canvas) == 0x44);
+
+    // Whether there is anyone for the player to send about: the game's own conditions for making the hero orders.
+    bool HasHeroOrders()
+    {
+        if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Explorable) {
+            return false;
+        }
+        if (const auto world = GW::GetWorldContext(); world && world->hero_flags.valid() && world->hero_flags.size()) {
+            return true;
+        }
+        const auto party = GW::PartyMgr::GetPartyInfo();
+        return party && party->henchmen.valid() && party->henchmen.size() && GW::PartyMgr::GetIsLeader();
+    }
+
+    // Whether the compass has all it needs to go on taking orders while it is out of sight.
+    bool CompassIsBuilt(GW::UI::Frame* frame, const bool orders)
+    {
+        const auto parts = static_cast<const CompassParts*>(GW::UI::GetFrameContext(frame));
+        if (!parts) {
+            return false;
+        }
+        if (parts->frame_id != frame->frame_id) {
+            return true; // not laid out as we know it: there is nothing to wait for that we could tell
+        }
+        return parts->canvas && (parts->hero_orders || !orders);
+    }
+
+    // Has the game lay its compass out again, as it does when its window is moved, and failing that when it is resized.
+    void LayOutCompass(GW::UI::Frame* frame, const bool resize)
+    {
+        if (!resize) {
+            GW::UI::UIPacket::kUIPositionChanged moved{GW::UI::WindowID_Compass, GW::UI::GetWindowPosition(GW::UI::WindowID_Compass)};
+            if (moved.position && moved.position->visible()) {
+                GW::UI::SendUIMessage(GW::UI::UIMessage::kUIPositionChanged, &moved);
+            }
+            return;
+        }
+        const auto& position = frame->position;
+        const float width = position.content_right - position.content_left, height = position.content_top - position.content_bottom;
+        if (!(std::isfinite(width) && std::isfinite(height) && width >= 16.f && height >= 16.f)) {
+            return;
+        }
+        struct {
+            GW::UI::UIPacket::kResize size{};
+            uint32_t rest[16]{}; // the packet is longer than what is known of it
+        } packet;
+        packet.size.content_width = packet.size.content_width2 = width;
+        packet.size.content_height = packet.size.content_height2 = height;
+        GW::UI::SendFrameUIMessage(frame, GW::UI::UIMessage::kResize, &packet);
+    }
+
+    // True once the compass can be hidden without losing the hero orders. Until then it is left (or put back) on the
+    // screen, where the game lays it out; a frame or two, as a rule.
+    bool CompassCanHide(GW::UI::Frame* frame)
+    {
+        struct Wait {
+            uint32_t frame_id = 0;
+            GW::Constants::MapID map{};
+            bool orders = false;
+            ULONGLONG since = 0;
+            int tries = 0;
+            bool given_up = false;
+        };
+        static Wait wait;
+        const auto map = GW::Map::GetMapID();
+        const bool orders = HasHeroOrders();
+        if (wait.frame_id != frame->frame_id || wait.map != map || wait.orders != orders) {
+            wait = {frame->frame_id, map, orders};
+        }
+        const auto now = GetTickCount64();
+        if (CompassIsBuilt(frame, orders)) {
+            if (wait.since) {
+                Log::Log("minimap: the game's compass was ready for hero orders after %llu ms on map %u", now - wait.since, static_cast<unsigned>(map));
+                wait.since = 0;
+            }
+            wait.tries = 0;
+            wait.given_up = false;
+            return true;
+        }
+        if (wait.given_up) {
+            return true;
+        }
+        if (!wait.since) {
+            wait.since = now;
+        }
+        if (!frame->IsVisible()) {
+            GW::UI::SetFrameVisible(frame, true);
+        }
+        const auto waited = now - wait.since;
+        if (wait.tries < 2 && waited > 400ull * (wait.tries + 1)) {
+            LayOutCompass(frame, wait.tries == 1);
+            wait.tries++;
+        }
+        else if (waited > 2500) {
+            Log::Log("minimap: the game's compass never made its %s on map %u; hiding it regardless", orders ? "hero orders" : "canvas", static_cast<unsigned>(map));
+            wait.given_up = true;
+            return true;
+        }
+        return false;
+    }
+
     void SetGameMinimapHidden(const bool hidden)
     {
         const auto frame = GW::UI::GetFrameByLabel(L"Compass");
-        if (!frame || !frame->IsCreated()) {
+        if (!frame || !frame->IsCreated() || frame->IsBeingDestroyed()) {
             return;
         }
-        if (hidden && frame->IsVisible()) {
-            GW::UI::SetFrameVisible(frame, false);
-            game_minimap_hidden = true;
+        if (hidden) {
+            // Zoning makes the compass anew. Hidden before its first layout, it never gets its hero orders.
+            if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading || !GW::Map::GetIsMapLoaded() || GW::Map::GetIsInCinematic()) {
+                return;
+            }
+            // one the player has switched off in the game's own options is not ours to bring back
+            const auto saved = GW::UI::GetWindowPosition(GW::UI::WindowID_Compass);
+            if (!frame->IsVisible() && !game_minimap_hidden && saved && !saved->visible()) {
+                return;
+            }
+            if (CompassCanHide(frame) && frame->IsVisible()) {
+                GW::UI::SetFrameVisible(frame, false);
+                game_minimap_hidden = true;
+            }
         }
-        else if (!hidden && game_minimap_hidden) {
+        else if (game_minimap_hidden) {
             GW::UI::SetFrameVisible(frame, true);
             game_minimap_hidden = false;
         }
