@@ -3,7 +3,8 @@
 #include "../core/Feature.h"
 
 // The icon row stays at the top left. The live Menu button sits under the
-// gear to handle clicks and anchor the game's own drop-down.
+// gear to handle clicks and anchor the game's own drop-down; where it does not
+// reach, a click on the gear presses it.
 class MenuBar : public Feature {
 public:
     static MenuBar& Instance()
@@ -25,6 +26,7 @@ public:
     void Update(float delta) override;
     void Shutdown() override;
     void Draw(IDirect3DDevice9* device) override;
+    bool WndProc(UINT message, WPARAM wparam, LPARAM lparam) override;
 
     // The native drop-down also opens when the Companion menu bar is disabled.
     static bool PopupRect(ImVec2& min, ImVec2& max);

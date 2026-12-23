@@ -40,8 +40,23 @@ namespace {
 
     std::mutex mutex;
     ImVec2 menu_min{}, menu_max{};
+    ImVec2 button_min{}, button_max{}; // the game's button, while it is where the gear is
+    float gear_side = 0.f;             // the gear as it was last drawn, from the corner
+    ULONGLONG gear_drawn = 0;
     enum class ButtonState { Waiting, Missing, Hidden, InvalidSize, InvalidLayout, Moving, Ready };
-    ButtonState button_state = ButtonState::Waiting;
+    constexpr uint32_t FrameLimit = 8192; // a long session goes well past 4096
+
+    // Where the game has its button, for the log
+    std::string Whereabouts()
+    {
+        const auto bar = GW::UI::GetFrameByLabel(L"StartMenuBar");
+        if (!bar)
+            return "no button";
+        const auto& p = bar->position;
+        const auto a = p.GetTopLeftOnScreen(bar), b = p.GetBottomRightOnScreen(bar);
+        return std::format("on screen {:.0f},{:.0f}-{:.0f},{:.0f}, layout {:#x} {:.1f},{:.1f},{:.1f},{:.1f}, state {:#x}, view {:.0f}x{:.0f}", a.x, a.y, b.x, b.y, p.flags, p.left, p.bottom, p.right, p.top,
+                           bar->frame_state, p.viewport_width, p.viewport_height);
+    }
 
     // Report sustained failures once, not the normal few frames of UI reconstruction.
     void ReportButton(ButtonState state)
@@ -60,7 +75,7 @@ namespace {
         }
         else if (!reported && GetTickCount64() - since >= 1000) {
             constexpr const char* reasons[] = {"waiting", "missing or rebuilding", "hidden", "invalid size", "invalid layout", "not at top left", "ready"};
-            Log::Log("menu bar: native button %s on map %u, using shortcut fallback", reasons[static_cast<size_t>(state)], static_cast<unsigned>(GW::Map::GetMapID()));
+            Log::Log("menu bar: native button %s on map %u (%s)", reasons[static_cast<size_t>(state)], static_cast<unsigned>(GW::Map::GetMapID()), Whereabouts().c_str());
             reported = true;
         }
     }
@@ -107,63 +122,138 @@ namespace {
 
     // Keep the native hit target and its drop-down under the fixed gear.
     // The layout coordinates are bottom-up and can differ from screen pixels.
+    // The game takes a new position at once but only moves the button when it next lays its frames out, and there can be
+    // several updates before it does. Working from the old place on the screen again in that time would move the button
+    // twice as far, and back again, for ever: nothing is worked out until both have come to rest.
     ButtonState AnchorButton()
     {
+        struct Rest {
+            uint32_t id = 0;
+            float at[8]{};
+            ULONGLONG since = 0;
+            int tries = 0;
+        };
+        static Rest rest;
         const auto bar = GW::UI::GetFrameByLabel(L"StartMenuBar");
-        if (!ValidButton(bar))
+        if (!ValidButton(bar)) {
+            rest = {};
             return ButtonState::Missing;
+        }
         if (!bar->IsVisible())
             return ButtonState::Hidden;
         const auto& p = bar->position;
         const auto a = p.GetTopLeftOnScreen(bar);
         const auto b = p.GetBottomRightOnScreen(bar);
         const float wide = b.x - a.x, tall = b.y - a.y;
-        if (!(wide >= 8 && wide <= 300 && tall >= 8 && tall <= 60))
+        if (!(wide >= 8 && wide <= 400 && tall >= 8 && tall <= 120))
             return ButtonState::InvalidSize;
-        if (std::abs(a.x) <= 1.f && std::abs(a.y) <= 1.f)
+        const auto now = GetTickCount64();
+        const float at[8]{p.left, p.bottom, p.right, p.top, a.x, a.y, b.x, b.y};
+        if (rest.id != bar->frame_id || !std::ranges::equal(at, rest.at)) {
+            const int tries = rest.id == bar->frame_id ? rest.tries : 0;
+            rest = {bar->frame_id, {}, now, tries};
+            std::ranges::copy(at, rest.at);
+        }
+        if (std::abs(a.x) <= 1.f && std::abs(a.y) <= 1.f) {
+            if (now - rest.since > 1000)
+                rest.tries = 0;
             return ButtonState::Ready;
-        const float w = p.right - p.left, h = p.top - p.bottom;
-        if (!(w > 0 && h > 0 && std::isfinite(w) && std::isfinite(h)))
+        }
+        // longer and longer between tries, if something keeps putting it back
+        if (now - rest.since < 100ull << std::min(rest.tries, 5))
+            return ButtonState::Moving;
+
+        float left, top, w, h, from[4]{p.left, p.bottom, p.right, p.top};
+        if (p.flags == 6) {
+            // measured from the left and the bottom, as we place it ourselves
+            w = p.right - p.left;
+            h = p.top - p.bottom;
+            left = p.left - a.x * w / wide;
+            top = p.top + a.y * h / tall;
+        }
+        else {
+            // kept by the player against another edge: the numbers are distances from that one, so go by the screen
+            const auto parent = bar->relation.GetParent();
+            const float room = parent ? parent->position.content_top - parent->position.content_bottom : 0.f;
+            w = p.screen_right - p.screen_left;
+            h = p.screen_top - p.screen_bottom;
+            left = 0.f;
+            top = room;
+            from[0] = a.x * w / wide;
+            from[3] = room - a.y * h / tall;
+            from[2] = from[0] + w;
+            from[1] = from[3] - h;
+            if (!(room > h))
+                return ButtonState::InvalidLayout;
+        }
+        if (!(w > 0 && h > 0 && std::isfinite(w) && std::isfinite(h) && std::isfinite(left) && std::isfinite(top)))
             return ButtonState::InvalidLayout;
-        const float left = p.left - a.x * w / wide;
-        const float top = p.top + a.y * h / tall;
-        if (!std::isfinite(left) || !std::isfinite(top))
-            return ButtonState::InvalidLayout;
-        original = {bar->frame_id, {p.left, p.bottom, p.right, p.top}};
+        if (original.id != bar->frame_id || p.flags != 6) { // not where we had put it before the window changed size
+            original.id = bar->frame_id;
+            std::ranges::copy(from, original.rect);
+        }
         float rect[]{left, top - h, left + w, top};
         Place(bar, rect);
-        const auto corner = bar->position.GetTopLeftOnScreen(bar);
-        static bool logged = false;
-        if (!logged) {
-            Log::Log("menu bar: anchored native button from %.0f,%.0f to %.0f,%.0f", a.x, a.y, corner.x, corner.y);
-            logged = true;
+        rest.since = now;
+        rest.tries++;
+        static int logged = 0;
+        if (logged < 5) {
+            Log::Log("menu bar: moving the native button to the top left, try %d (was at %.0f,%.0f, %.0fx%.0f)", rest.tries, a.x, a.y, wide, tall);
+            logged++;
         }
-        // SetFramePosition can take a tick to move the actual hit target.
-        return std::abs(corner.x) <= 1.f && std::abs(corner.y) <= 1.f ? ButtonState::Ready : ButtonState::Moving;
+        return ButtonState::Moving;
     }
 
-    // game thread, every frame: the box round the game's menu while it is open. It drops from the button and is made of
-    // the bar's children; the Companion draws after the game, so it has to leave that box out of its own drawing.
+    // Game thread. Opens the game's menu, or closes it, by pressing its button wherever that is.
+    void PressMenuButton()
+    {
+        const auto bar = GW::UI::GetFrameByLabel(L"StartMenuBar");
+        if (ValidButton(bar) && bar->IsVisible() && !bar->IsDisabled()) {
+            // the drop-down is the button's first child, there only while it is open
+            const bool open = ValidButton(GW::UI::GetChildFrame(bar, 0));
+            struct {
+                uint32_t button = 0, flags = 0;
+                float x = 4.f, y = 4.f;
+                uint32_t rest[4] = {1, 1, 0, 0};
+            } press;
+            GW::UI::SendFrameUIMessage(bar, GW::UI::UIMessage::kMouseClick, &press);
+            if (open || ValidButton(GW::UI::GetChildFrame(bar, 0)))
+                return;
+        }
+        Log::Log("menu bar: the game's menu did not open, showing its options instead (%s)", Whereabouts().c_str());
+        GW::UI::Keypress(GW::UI::ControlAction_OpenOptions);
+    }
+
+    // game thread, every frame: the box round the game's menu while it is open. It drops from the button (or stands on it,
+    // low on the screen) and is made of the bar's children; the Companion draws after the game, so it has to leave that
+    // box out of its own drawing.
     void FindMenu(const ButtonState state)
     {
-        ImVec2 min{}, max{};
+        ImVec2 min{}, max{}, own_min{}, own_max{};
         const auto bar = GW::UI::GetFrameByLabel(L"StartMenuBar");
-        if ((state == ButtonState::Waiting || state == ButtonState::Ready || state == ButtonState::Moving) && ValidButton(bar) && bar->IsVisible()) {
-            const auto bar_foot = bar->position.GetBottomRightOnScreen(bar).y;
+        if (ValidButton(bar) && bar->IsVisible()) {
+            const auto bar_head = bar->position.GetTopLeftOnScreen(bar);
+            const auto bar_foot = bar->position.GetBottomRightOnScreen(bar);
+            if (state == ButtonState::Ready) {
+                own_min = {bar_head.x, bar_head.y};
+                own_max = {bar_foot.x, bar_foot.y};
+            }
             bool any = false;
-            for (uint32_t id = 1; id < 4096; id++) {
+            for (uint32_t id = 1; ValidButton(GW::UI::GetChildFrame(bar, 0)) && id < FrameLimit; id++) {
                 const auto frame = GW::UI::GetFrameById(id);
                 if (!frame || frame == bar || !frame->IsCreated() || frame->IsBeingDestroyed() || !frame->IsVisible() || !Within(frame, bar)) {
                     continue;
                 }
                 const auto a = frame->position.GetTopLeftOnScreen(frame);
                 const auto b = frame->position.GetBottomRightOnScreen(frame);
-                if (b.y <= bar_foot + 8.f || b.x - a.x > 700.f || b.y - a.y > 1000.f || b.x - a.x < 4.f) {
+                const bool below = b.y > bar_foot.y + 8.f, above = a.y < bar_head.y - 8.f;
+                if ((!below && !above) || b.x - a.x > 700.f || b.y - a.y > 1000.f || b.x - a.x < 4.f) {
                     continue;
                 }
-                const ImVec2 top{a.x, std::max(a.y, bar_foot)};
+                const ImVec2 top{a.x, below ? std::max(a.y, bar_foot.y) : a.y};
+                const ImVec2 foot{b.x, below ? b.y : std::min(b.y, bar_head.y)};
                 min = any ? ImVec2{std::min(min.x, top.x), std::min(min.y, top.y)} : top;
-                max = any ? ImVec2{std::max(max.x, b.x), std::max(max.y, b.y)} : ImVec2{b.x, b.y};
+                max = any ? ImVec2{std::max(max.x, foot.x), std::max(max.y, foot.y)} : foot;
                 any = true;
             }
             if (any) {
@@ -172,9 +262,10 @@ namespace {
             }
         }
         std::scoped_lock lock(mutex);
-        button_state = state;
         menu_min = min;
         menu_max = max;
+        button_min = own_min;
+        button_max = own_max;
     }
 
     IDirect3DTexture9* Art(const char* path)
@@ -200,8 +291,7 @@ void MenuBar::Update(float)
     if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
         ReportButton(ButtonState::Waiting);
         std::scoped_lock lock(mutex);
-        menu_min = menu_max = {};
-        button_state = ButtonState::Waiting;
+        menu_min = menu_max = button_min = button_max = {};
         return;
     }
     ButtonState state = ButtonState::Waiting;
@@ -239,10 +329,8 @@ void MenuBar::Draw(IDirect3DDevice9*)
     if (!options.enabled || GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading)
         return;
     ImVec2 open_min, open_max;
-    bool native_gear;
     {
         std::scoped_lock lock(mutex);
-        native_gear = button_state == ButtonState::Ready;
         open_min = menu_min;
         open_max = menu_max;
     }
@@ -257,6 +345,11 @@ void MenuBar::Draw(IDirect3DDevice9*)
     const bool menu_open = open_max.x > open_min.x;
     const bool in_menu = menu_open && mouse.x >= open_min.x && mouse.x < open_max.x && mouse.y >= open_min.y && mouse.y < open_max.y;
     const bool free = !in_menu && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
+    {
+        std::scoped_lock lock(mutex);
+        gear_side = side;
+        gear_drawn = GetTickCount64();
+    }
     const auto draw_list = ImGui::GetBackgroundDrawList();
     draw_list->AddDrawCmd();
     const auto first_command = draw_list->CmdBuffer.Size - 1;
@@ -277,18 +370,11 @@ void MenuBar::Draw(IDirect3DDevice9*)
         }
     };
 
-    // Only the gear needs the native button. Keep the shortcuts available across UI rebuilds.
+    // A click on the gear is seen to in WndProc, which can still leave it to the game's button underneath.
     {
         const bool over = free && mouse.x >= 0 && mouse.x < first && mouse.y >= 0 && mouse.y < side;
         picture(gear, side, over ? "gw2/menu/menu_hover.png" : "gw2/menu/menu.png", over, true);
-        if (over && !native_gear) {
-            ImGui::SetNextFrameWantCaptureMouse(true);
-            GwTooltip::Tip("Options [F11]");
-            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                GW::GameThread::Enqueue([] { GW::UI::Keypress(GW::UI::ControlAction_OpenOptions); });
-            }
-        }
-        else if (over && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        if (over && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             GwTooltip::Tip("Menu");
         }
     }
@@ -312,6 +398,28 @@ void MenuBar::Draw(IDirect3DDevice9*)
     if (menu_open) {
         GameTooltip::CutOut(draw_list, first_command, open_min, open_max);
     }
+}
+
+bool MenuBar::WndProc(const UINT message, const WPARAM wparam, const LPARAM lparam)
+{
+    if (message != WM_LBUTTONDOWN && message != WM_LBUTTONDBLCLK) {
+        return false;
+    }
+    const float x = static_cast<short>(LOWORD(lparam)), y = static_cast<short>(HIWORD(lparam));
+    {
+        std::scoped_lock lock(mutex);
+        if (!options.enabled || (wparam & MK_RBUTTON) || GetTickCount64() - gear_drawn > 200 || x < 0.f || y < 0.f || x >= gear_side || y >= gear_side) {
+            return false;
+        }
+        // The game's own button is right here: it does the rest. It can be smaller than the gear, or somewhere else.
+        if (x >= button_min.x && x < button_max.x && y >= button_min.y && y < button_max.y) {
+            return false;
+        }
+    }
+    if (message == WM_LBUTTONDOWN) { // the second half of a double click would only shut it again
+        GW::GameThread::Enqueue(PressMenuButton);
+    }
+    return true;
 }
 
 void MenuBar::DrawSettings()
