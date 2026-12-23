@@ -31,7 +31,7 @@ public:
         bool show_npcs = true;
         bool show_mobs = true;
         bool show_tameable = true;     // charmable animals, marked with a paw
-        bool show_toggles = true;      // the little on-map strip that switches the marker families
+        bool show_toggles = true;      // the legend on the map, which also switches them
         bool show_all_quests = true;
         bool show_toolbox_markers = true;
         bool click_to_target = true;

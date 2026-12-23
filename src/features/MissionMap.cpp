@@ -24,6 +24,7 @@
 #include <glaze/glaze.hpp>
 
 #include "../core/EncString.h"
+#include "../core/Fonts.h"
 #include "../core/GameData.h"
 #include "../core/Input.h"
 #include "../core/MarkerLibrary.h"
@@ -1711,68 +1712,148 @@ namespace {
         Hover(destination, radius, state.is_quest ? "Your quest marker" : "Your marker");
     }
 
+    // The legend in the corner of the map, which also switches the marker families: painted slate, lettering and tick
+    // boxes as in the World Completion panel and the options window, with each family's own marker beside its name.
+    struct LegendRow {
+        const char* label;
+        const char* help;
+        bool* enabled;
+        MapIcons::Icon icon;
+        const char* art;   // a picture of its own, for a family that is not drawn with a map icon
+        float icon_size;   // the art fills its square to different extents
+    };
+
+    void LegendText(ImDrawList* draw_list, const float size, const ImVec2& at, const ImU32 color, const char* text)
+    {
+        const auto font = Fonts::Quest();
+        const ImVec2 pos{std::floor(at.x), std::floor(at.y)};
+        const auto alpha = static_cast<int>(color >> IM_COL32_A_SHIFT);
+        for (const auto& offset : {ImVec2(-1.f, 0.f), ImVec2(1.f, 0.f), ImVec2(0.f, -1.f), ImVec2(0.f, 1.f)}) {
+            draw_list->AddText(font, size, {pos.x + offset.x, pos.y + offset.y}, IM_COL32(16, 4, 2, 120 * alpha / 255), text);
+        }
+        draw_list->AddText(font, size, {pos.x + 1.f, pos.y + 2.f}, IM_COL32(0, 0, 0, 150 * alpha / 255), text);
+        draw_list->AddText(font, size, pos, color, text);
+    }
+
+    // True while the mouse is over it.
+    bool DrawLegend(const ImVec2& corner, const std::span<const LegendRow> rows)
+    {
+        constexpr const char* title = "Legend";
+        const auto font = Fonts::Quest();
+        const auto text_size = std::round(ImGui::GetFontSize() * TextSizes::mapDetail * 0.95f);
+        const auto title_size = std::round(text_size * 1.06f);
+        const auto u = text_size / 15.f;
+        const auto px = [u](const float units) { return std::round(units * u); };
+
+        // across a row: the marker, its name, the tick box
+        const auto side = px(13.f), icon_room = px(22.f), gap = px(7.f), box = px(14.f), row_height = px(23.f);
+        float label_width = 0.f;
+        for (const auto& row : rows) {
+            label_width = std::max(label_width, std::ceil(font->CalcTextSizeA(text_size, FLT_MAX, 0.f, row.label).x));
+        }
+        const auto rows_top = px(34.f);
+        const ImVec2 size{side * 2.f + icon_room + gap + label_width + px(16.f) + box, rows_top + row_height * static_cast<float>(rows.size()) + px(9.f)};
+
+        ImGui::SetNextWindowPos({std::round(corner.x - size.x), std::round(corner.y)}, ImGuiCond_Always);
+        ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, {1.f, 1.f});
+        constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus;
+        bool hovered = false;
+        const char* help = nullptr;
+        if (ImGui::Begin("##mission_map_legend", nullptr, flags)) {
+            const auto draw_list = ImGui::GetWindowDrawList();
+            const auto min = ImGui::GetWindowPos();
+            const ImVec2 max{min.x + size.x, min.y + size.y};
+            const auto backdrop = Textures::FromAsset("gw2/completion/backdrop.png");
+            if (backdrop && *backdrop) {
+                // the ragged edge of the paint stands a little outside the panel
+                const auto bleed = px(5.f);
+                draw_list->PushClipRect({min.x - bleed, min.y - bleed}, {max.x + bleed, max.y + bleed});
+                draw_list->AddImage(*backdrop, {min.x - bleed, min.y - bleed}, {max.x + bleed, max.y + bleed}, {0.f, 0.f}, {1.f, 1.f}, IM_COL32(232, 255, 222, 214));
+                draw_list->PopClipRect();
+            }
+            else {
+                draw_list->AddRectFilled(min, max, IM_COL32(40, 44, 40, 214));
+            }
+
+            LegendText(draw_list, title_size, {min.x + side, min.y + px(8.f)}, IM_COL32(214, 196, 166, 255), title);
+            // a hairline under the heading, thinning out to the right
+            const auto line_y = min.y + px(28.f), line = std::max(1.f, px(1.f));
+            draw_list->AddRectFilledMultiColor({min.x + side, line_y}, {max.x - side, line_y + line}, IM_COL32(214, 196, 166, 120), IM_COL32(214, 196, 166, 0), IM_COL32(214, 196, 166, 0), IM_COL32(214, 196, 166, 120));
+
+            for (size_t i = 0; i < rows.size(); i++) {
+                const auto& row = rows[i];
+                const ImVec2 row_min{min.x + px(4.f), min.y + rows_top + row_height * static_cast<float>(i)};
+                const ImVec2 row_max{max.x - px(4.f), row_min.y + row_height};
+                ImGui::SetCursorScreenPos(row_min);
+                if (ImGui::InvisibleButton(row.label, {row_max.x - row_min.x, row_height})) {
+                    *row.enabled = !*row.enabled;
+                }
+                const bool over = ImGui::IsItemHovered();
+                const bool on = *row.enabled;
+                if (over) {
+                    help = row.help;
+                    const auto middle_x = std::round((row_min.x + row_max.x) / 2.f);
+                    constexpr ImU32 lit = IM_COL32(255, 244, 214, 34), clear = IM_COL32(255, 244, 214, 0);
+                    draw_list->AddRectFilledMultiColor(row_min, {middle_x, row_max.y}, clear, lit, lit, clear);
+                    draw_list->AddRectFilledMultiColor({middle_x, row_min.y}, row_max, lit, clear, clear, lit);
+                }
+                const auto middle = row_min.y + row_height / 2.f;
+                const ImVec2 icon_at{std::round(min.x + side + icon_room / 2.f), std::round(middle)};
+                const auto icon_size = px(row.icon_size);
+                const auto icon_tint = on ? IM_COL32_WHITE : IM_COL32(150, 150, 150, 95);
+                if (row.art) {
+                    if (const auto art = Textures::FromAsset(row.art); art && *art) {
+                        const auto half = icon_size / 2.f;
+                        draw_list->AddImage(*art, {icon_at.x - half, icon_at.y - half}, {icon_at.x + half, icon_at.y + half}, {0.f, 0.f}, {1.f, 1.f}, icon_tint);
+                    }
+                }
+                else {
+                    MapIcons::Draw(draw_list, row.icon, icon_at, icon_size, icon_tint);
+                }
+                const auto color = over ? IM_COL32(255, 255, 255, 255) : on ? IM_COL32(222, 220, 214, 255) : IM_COL32(168, 164, 154, 175);
+                LegendText(draw_list, text_size, {min.x + side + icon_room + gap, middle - text_size / 2.f}, color, row.label);
+
+                // the tick box's art is 32 across, the box itself 14 of that from the ninth
+                const auto tick = Textures::FromAsset(on ? (over ? "gw2/options/check_on_hover.png" : "gw2/options/check_on.png") : (over ? "gw2/options/check_off_hover.png" : "gw2/options/check_off.png"));
+                const ImVec2 box_at{max.x - side - box, std::round(middle - box / 2.f)};
+                if (tick && *tick) {
+                    const auto k = box / 14.f;
+                    const ImVec2 art{box_at.x - 9.f * k, box_at.y - 9.f * k};
+                    draw_list->AddImage(*tick, art, {art.x + 32.f * k, art.y + 32.f * k}, {0.f, 0.f}, {1.f, 1.f}, on || over ? IM_COL32_WHITE : IM_COL32(255, 255, 255, 170));
+                }
+                else {
+                    draw_list->AddRect(box_at, {box_at.x + box, box_at.y + box}, color);
+                    if (on) {
+                        draw_list->AddRectFilled({box_at.x + 3.f, box_at.y + 3.f}, {box_at.x + box - 3.f, box_at.y + box - 3.f}, color);
+                    }
+                }
+            }
+            hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+        }
+        ImGui::End();
+        ImGui::PopStyleVar(3);
+        if (help) {
+            GwTooltip::Tip("%s", help);
+        }
+        return hovered;
+    }
+
     bool DrawToggles(const View& view)
     {
         if (!options.show_toggles) {
             return false;
         }
-        struct Toggle {
-            const char* label;
-            bool* enabled;
-            ImU32 color;
+        const LegendRow rows[] = {
+            {"Enemies", "Red skulls for enemies in range, horned ones for bosses,\ngray ones for the fallen.", &options.show_mobs, MapIcons::Icon::Skull, nullptr, 17.f},
+            {"Elite skills", "The bosses elite skills can be captured from.", &options.show_bosses, MapIcons::Icon::Boss, "gw2/completion/elite_skills.png", 20.f},
+            {"Chests and shrines", "Those you have seen. Faint until you see them again.", &options.show_chests_and_shrines, MapIcons::Icon::Chest, nullptr, 21.f},
+            {"NPCs", "Merchants, collectors and others you have seen.", &options.show_npcs, MapIcons::Icon::Merchant, nullptr, 21.f},
         };
-        const Toggle toggles[] = {
-            {"Mobs", &options.show_mobs, MOB_COLOR},
-            {"Chests", &options.show_chests_and_shrines, CHEST_COLOR},
-            {"NPCs", &options.show_npcs, NPC_COLOR},
-            {"Elites", &options.show_bosses, BOSS_COLOR},
-        };
-        const auto scale = GwUi::Scale();
-        ImGui::SetNextWindowPos({view.bottom_right.x - 8.f * scale, view.top_left.y + 8.f * scale}, ImGuiCond_Always, {1.f, 0.f});
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(12, 16, 22, 205));
-        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(185, 222, 230, 70));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 7.f * scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {5.f * scale, 5.f * scale});
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0.f, 2.f * scale});
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, {0.f, 0.f});
-        constexpr auto flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus;
-        bool hovered = false;
-        if (ImGui::Begin("##mission_map_toggles", nullptr, flags)) {
-            const auto font_size = ImGui::GetFontSize() * TextSizes::mapDetail * 0.9f;
-            const auto row_height = font_size + 6.f * scale;
-            const auto dot_area = 16.f * scale;
-            float width = 0.f;
-            for (const auto& toggle : toggles) {
-                width = std::max(width, ImGui::GetFont()->CalcTextSizeA(font_size, FLT_MAX, 0.f, toggle.label).x);
-            }
-            width += dot_area + 8.f * scale;
-
-            const auto draw_list = ImGui::GetWindowDrawList();
-            for (const auto& toggle : toggles) {
-                const auto min = ImGui::GetCursorScreenPos();
-                if (ImGui::InvisibleButton(toggle.label, {width, row_height})) {
-                    *toggle.enabled = !*toggle.enabled;
-                }
-                if (ImGui::IsItemHovered()) {
-                    draw_list->AddRectFilled(min, {min.x + width, min.y + row_height}, IM_COL32(255, 255, 255, 28), 4.f * scale);
-                }
-                const ImVec2 dot{min.x + dot_area / 2.f, min.y + row_height / 2.f};
-                if (*toggle.enabled) {
-                    draw_list->AddCircleFilled(dot, 4.f * scale, toggle.color);
-                }
-                else {
-                    draw_list->AddCircle(dot, 4.f * scale, IM_COL32(130, 135, 140, 200), 0, 1.2f * scale);
-                }
-                const auto text_color = *toggle.enabled ? IM_COL32(232, 238, 242, 255) : IM_COL32(135, 140, 146, 255);
-                draw_list->AddText(ImGui::GetFont(), font_size, {min.x + dot_area + 2.f * scale, min.y + 3.f * scale}, text_color, toggle.label);
-            }
-            hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-        }
-        ImGui::End();
-        ImGui::PopStyleVar(5);
-        ImGui::PopStyleColor(2);
-        return hovered;
+        const auto inset = 12.f * GwUi::Scale();
+        return DrawLegend({view.bottom_right.x - inset, view.top_left.y + inset}, rows);
     }
 } // namespace
 
@@ -2267,7 +2348,7 @@ void MissionMap::DrawPage()
     Toggle("All quest markers", &options.show_all_quests, "Show a marker for every quest in your log that is on this map, not only the active one.");
     Toggle("Toolbox custom markers", &options.show_toolbox_markers, "Draw the markers, lines and polygons from your toolbox Markers.json.");
     Toggle("Click to target", &options.click_to_target, "Left-click the mission map to target the nearest agent to where you clicked.");
-    Toggle("Marker switches on the map", &options.show_toggles, "A small strip in the corner of the mission map for switching the marker families.");
+    Toggle("Legend on the map", &options.show_toggles, "In the corner of the mission map: what the markers are, with a tick box to switch each kind on or off.");
     EndCard();
 
     BeginCard("Terrain", ICON_FA_MOUNTAIN);
